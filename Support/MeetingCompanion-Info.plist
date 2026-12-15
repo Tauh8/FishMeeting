@@ -7,8 +7,8 @@
   <key>CFBundleExecutable</key><string>FishMeeting</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>FishMeeting.icns</string>
-  <key>CFBundleShortVersionString</key><string>1.17.0</string>
-  <key>CFBundleVersion</key><string>2200</string>
+  <key>CFBundleShortVersionString</key><string>1.17.1</string>
+  <key>CFBundleVersion</key><string>2201</string>
   <key>FishMeetingUpdaterEnabled</key><true/>
   <key>SUFeedURL</key><string>https://raw.githubusercontent.com/Tauh8/FishMeeting/main/updates/appcast.xml</string>
   <key>SUPublicEDKey</key><string>zOI4MDcUO/kEPX5sclPEy0WhJ3LsQekktdUajGiMUjY=</string>

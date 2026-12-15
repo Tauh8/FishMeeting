@@ -6,11 +6,17 @@ Open Settings → Models & Services to configure live or file recognition, speec
 
 [Download FishMeeting for Mac](https://github.com/Tauh8/FishMeeting/releases/latest) · [中文说明](README.md)
 
+## Meeting and classroom reminders
+
+**Joining a Tencent Meeting call?** When FishMeeting detects an active call, you can start recording from the reminder or dismiss it. When the call ends, you can stop or continue recording. Opening the app alone does not start recording.
+
+**Hearing your name in a meeting or an online class?** Add your name and nicknames, then enable name alerts. During recording, a match in the other participants’ speech can trigger a quiet highlight or a top-of-screen banner while FishMeeting is in the background. You can also enable a chime. Doubao live transcription supports name alerts from version 1.17.1.
+
 ## Feature tour
 
-![FishMeeting showing live transcription, speaker naming, slide capture, minutes and tasks, project filing, and recording import](docs/fishmeeting-demo.gif)
+![FishMeeting showing call and name alerts, live transcription, speaker naming, slide capture, minutes and tasks, project filing, and recording import](docs/fishmeeting-demo.gif)
 
-The 28-second tour uses a fictional meeting and the Chinese interface. Follow a conversation from live captions to named speakers and assigned tasks, then see how to file the meeting and import a recording.
+The 39-second tour uses fictional meeting and classroom scenarios in the Chinese interface.
 
 ## Install and update
 

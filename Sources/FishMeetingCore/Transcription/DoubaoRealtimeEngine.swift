@@ -39,12 +39,21 @@ final class LiveDoubaoSocket: DoubaoSocket {
 
 /// One independent socket per active source. Capture callbacks only copy into bounded queues.
 /// Conversion, network waits and draining the last utterance all happen away from capture.
-public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProviding {
+public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEngineEventProviding {
   public static let providerID = "volcengine-doubao-realtime"
   public static let model = "seed-asr-realtime-2.0"
   typealias SocketFactory = @Sendable (URLRequest) -> any DoubaoSocket
   private typealias Wire = DoubaoRealtimeProtocol
   private let output = AsyncStream.makeStream(of: TranscriptSegment.self)
+  private let observations = LiveDecodeObservationChannel()
+  private let audioEnds = Mutex<[AudioSource: TimeInterval]>([:])
+
+  public var decodeObservations: AsyncStream<LiveDecodeObservation> { observations.observations }
+
+  public func inputAudioEnd(for source: AudioSource) -> TimeInterval? {
+    audioEnds.withLock { $0[source] }
+  }
+
   private let notices = AsyncStream.makeStream(of: LiveEngineEvent.self)
   private let options: DoubaoLiveOptions
   private let archive: LiveReplayArchive
@@ -83,7 +92,7 @@ public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProvi
       for source in AudioSource.allCases {
         let (stream, queue) = AsyncStream.makeStream(of: Input.self, bufferingPolicy: .bufferingNewest(500))
         let track = Track(source: source, archive: archive, options: options, request: request, connect: connect,
-                          output: output.continuation, notices: notices.continuation)
+                          output: output.continuation, observations: observations, notices: notices.continuation)
         let task = Task.detached(priority: .userInitiated) { await track.run(stream) }
         workers[source] = Worker(queue: queue, task: task)
       }
@@ -96,6 +105,10 @@ public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProvi
       throw TranscriberEngineError.invalidState("豆包速记尚未启动或已经停止")
     }
     let input = Input(audio: try SendablePCMBuffer(copying: pcmBuffer), time: captureTime)
+    // Track submitted capture time, not the server's delayed transcript. Changing
+    // aliases mid-call must not replay a mention from already submitted audio.
+    let end = captureTime + Double(pcmBuffer.frameLength) / pcmBuffer.format.sampleRate
+    audioEnds.withLock { ends in ends[source] = max(ends[source] ?? end, end) }
     switch queue.yield(input) {
     case .dropped:
       notices.continuation.yield(.cloudInterruption(source, "网络积压，部分语音未能实时转写。"))
@@ -116,6 +129,7 @@ public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProvi
     }
     defer { deadline.cancel() }
     for worker in active { await worker.task.value }
+    observations.finish()
     output.continuation.finish()
     notices.continuation.finish()
   }
@@ -127,6 +141,7 @@ public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProvi
     let request: URLRequest
     let connect: SocketFactory
     let output: AsyncStream<TranscriptSegment>.Continuation
+    let observations: LiveDecodeObservationChannel
     let notices: AsyncStream<LiveEngineEvent>.Continuation
 
     func run(_ inputs: AsyncStream<Input>) async {
@@ -239,7 +254,18 @@ public final class DoubaoRealtimeEngine: TranscriberEngine, LiveEngineEventProvi
           let event = try Wire.Event.decode(try await socket.receive())
           if event.type == "session.closed" { return }
           for segment in timeline.acceptAll(event, sentSeconds: state.withLock({ $0.seconds })) {
-            track.output.yield(segment)
+            // RecordingSession consumes only the observations stream, including
+            // its embedded transcript. File import consumes only results. Never
+            // accumulate a second, unread copy of a long meeting.
+            if track.observations.hasConsumer {
+              track.observations.yield(LiveDecodeObservation(
+                source: segment.source, kind: segment.isFinal ? .final : .partial,
+                decodedRange: segment.t0...max(segment.t0, segment.t1),
+                text: segment.text, emittedSegment: segment
+              ))
+            } else {
+              track.output.yield(segment)
+            }
           }
         }
       } catch {
