@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>FishMeeting</title>
+    <link>https://github.com/Tauh8/FishMeeting/releases</link>
+    <item>
+      <title>FishMeeting 1.17.0</title>
+      <pubDate>Tue, 15 Dec 2026 06:09:42 GMT</pubDate>
+      <sparkle:version>2200</sparkle:version>
+      <sparkle:shortVersionString>1.17.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Tauh8/FishMeeting/releases/download/v1.17.0/FishMeeting-1.17.0-arm64.dmg" length="30637056" type="application/octet-stream" sparkle:edSignature="SV4IkO2Ata+y33duSlJpRRFrtyYC5hWA04ScYZuKoFVKucnkI1j8a773iT8hAqi6ADiz/QIXnvfSQkIqfRWECw=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: IeW6F9HvCXYAF9V7Gi2Kw/i5yiXgyC7TYWnXpzJBSXplZJtyGrRDFykOQhdGAECCcpX0uVpblDzRxHEInpIZAQ==
+length: 1099
+-->
