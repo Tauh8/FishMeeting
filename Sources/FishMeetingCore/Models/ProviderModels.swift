@@ -34,7 +34,7 @@ public enum LLMLane: String, CaseIterable, Hashable, Identifiable, Sendable {
   case fastSummary
   case slowSummary
   case minutes
-  /// 会中问答(10-09 实验性):wire 角色仍是 `liveSummaryLLM`;未单独保存时跟随慢路。
+  /// 会议助手:wire 角色仍是 `liveSummaryLLM`;未单独保存时跟随慢路。
   case meetingQA
 
   public var id: String { rawValue }
@@ -53,7 +53,7 @@ public enum LLMLane: String, CaseIterable, Hashable, Identifiable, Sendable {
     case .minutes:
       return "会后纪要"
     case .meetingQA:
-      return "会中问答"
+      return "会议助手"
     }
   }
 
@@ -1011,7 +1011,7 @@ public struct ProviderConfiguration: Codable, Equatable, Sendable {
   /// `roleSelections`**:那里按角色取第一条,同角色两条会让旧版本与 `selection(for:)` 取错。
   /// 旧版本忽略此键,把快路当作原会中配置;旧版本保存会丢掉它,慢路回到跟随快路。
   public var slowSummarySelection: RoleChannelSelection?
-  /// 会中问答的独立选择(10-09 实验性)。nil = 跟随慢路的有效选择;只在用户显式改这一路时写入,
+  /// 会议助手的独立选择。nil = 跟随慢路的有效选择;只在用户显式改这一路时写入,
   /// 不物化。不进 `selectionsBySlot`:它是可整块撤回的实验项,不该因为它挡住删渠道、改渠道,
   /// 失效时由 `ProviderSettingsStore` 清回 nil(回到跟随慢路)。旧版本忽略此键。
   public var meetingQASelection: RoleChannelSelection?
@@ -1118,7 +1118,7 @@ public struct ProviderConfiguration: Codable, Equatable, Sendable {
   }
 
   /// 每一处有效选择(含跟随快路的慢路),按界面顺序。引用完整性检查一律经由它,
-  /// 不得只扫 `roleSelections` 漏掉慢路。会中问答不在内(见 `meetingQASelection`)。
+  /// 不得只扫 `roleSelections` 漏掉慢路。会议助手不在内(见 `meetingQASelection`)。
   public var selectionsBySlot: [(slot: ProviderSelectionSlot, selection: RoleChannelSelection)] {
     ProviderSelectionSlot.allCases.filter { $0 != .meetingQA }.compactMap { slot in
       let selection = slot.lane.map { self.selection(for: $0) } ?? self.selection(for: slot.role)

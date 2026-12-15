@@ -41,7 +41,19 @@ extension MeetingLibraryView {
         }
         Divider()
         minutesGenerationBanner(selected)
-        tabBar(selected)
+        HStack(spacing: 8) {
+          tabBar(selected)
+          if assistantEnabled {
+            Spacer(minLength: 0)
+            Button {
+              AssistantWindow.shared.openArchive(selected.paths.directory)
+            } label: { Label("会议助手", systemImage: "sparkles") }
+              .buttonStyle(.v1Outline).fixedSize().padding(.trailing, 18)
+              .onReceive(NotificationCenter.default.publisher(for: .assistantNoteAdded)) { notification in
+                if notification.object as? URL == selected.paths.directory { model.reload() }
+              }
+          }
+        }
         if model.tab == .transcript, selected.hasAuthoritativeTranscript {
           transcriptToolRow(selected)
           if let error = phrasePlayer.error {
@@ -173,6 +185,7 @@ extension MeetingLibraryView {
             onViewportAnchor: { model.transcriptViewportSeconds = $0 },
             jumpRequest: $model.transcriptJumpRequest
           )
+          .environment(\.assistantArchive, selected.paths.directory)
           .environment(\.recordingInteraction, phrasePlayer.interaction(id: recordingID, paths: selected.paths))
           .task(id: recordingID) {
             guard selected.hasAudio, let snapshot = model.artifactCache[selected.id]?.transcript else {

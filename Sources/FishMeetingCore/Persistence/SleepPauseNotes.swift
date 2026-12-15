@@ -105,7 +105,7 @@ extension SleepPause {
   /// 按整秒时间戳(`[HH:MM:SS]`,向下取整到秒)排的条目,接缝按 `floor(meetingTime)` 比:
   /// 醒后第一段多半紧贴接缝开口,起点和接缝常在同一秒,时间戳相同;按精确时刻比会把它排到接缝前面。
   /// 代价是睡前最后不到 1 秒才开口的那一行会排到接缝后面,这比醒后马上有人说话少得多。
-  /// 实时转写区与会中问答用带小数的 `t0`,仍按精确 `meetingTime` 比。
+  /// 实时转写区与会议助手用带小数的 `t0`,仍按精确 `meetingTime` 比。
   private static func wholeSecondSeamTime(_ pause: SleepPause) -> TimeInterval {
     pause.meetingTime.rounded(.down)
   }

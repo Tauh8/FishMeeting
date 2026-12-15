@@ -1,29 +1,38 @@
 import FishMeetingCore
 import SwiftUI
 
-/// 通用设置里的会中问答开关(10-09 实验性,默认关)。撤回时连同 `GeneralSettingsPane` 里的一行引用删除。
 struct MeetingQASettingsCard: View {
-  // 默认值与 `MeetingQASettings.isEnabled` 键缺失分支一致(默认关)。
-  @AppStorage(MeetingQASettings.defaultsKey) private var enabled = false
+  @AppStorage(MeetingQASettings.defaultsKey) private var enabled = true
+  @AppStorage(AssistantPreference.proactive) private var proactive = false
+  @AppStorage(AssistantPreference.memory) private var memory = false
+  @AppStorage(AssistantPreference.profile) private var profile = ""
 
   var body: some View {
-    SettingsFormGroup(
-      "会中问答", hint: "会议进行中在右栏向 AI 提问；模型在「模型与服务」里选。"
-    ) {
-      SettingsFormRow("会中问答", labelDetail: "实验性功能", isFirst: true) {
-        Toggle("会中问答", isOn: $enabled)
-          .toggleStyle(.v1Switch)
-          .labelsHidden()
-          .runtimeAccessibilityIdentifier("settings.meeting-qa")
+    SettingsFormGroup("会议助手", hint: "按 ⌘J 随时提问。点名时的自动建议可在「点名提醒」中单独开启。") {
+      AssistantSetting(title: "会议助手", detail: "会中右栏与会议详情", value: $enabled)
+        .runtimeAccessibilityIdentifier("settings.meeting-qa")
+      if enabled {
+        Divider()
+        AssistantSetting(title: "主动检查", detail: "有新发言时，最多每两分钟交给模型检查一次分歧、风险与遗漏待办。按模型用量收费。", value: $proactive)
+        Divider()
+        AssistantSetting(title: "个人记忆", detail: "保存在这台 Mac 上。开启后随手动提问发给助手模型。", value: $memory)
+        if memory || !profile.isEmpty {
+          HStack {
+            TextField("姓名、角色、常用术语和回答偏好", text: $profile, axis: .vertical)
+              .lineLimit(2...5).textFieldStyle(.roundedBorder)
+              .onChange(of: profile) { _, value in if value.count > 1000 { profile = String(value.prefix(1000)) } }
+            Button("清空") { profile = "" }.disabled(profile.isEmpty)
+          }.padding(12)
+        }
       }
     }
     .runtimeAccessibilityIdentifier("settings.meeting-qa.card")
   }
 }
 
-/// 「模型与服务」中会中问答卡的一行。
+/// 「模型与服务」中会议助手卡的一行。
 struct MeetingQAWebSearchSettingsRow: View {
-  @AppStorage(MeetingQASettings.webSearchDefaultsKey) private var enabled = true
+  @AppStorage(MeetingQASettings.webSearchDefaultsKey) private var enabled = false
 
   var body: some View {
     let title = "允许联网搜索"

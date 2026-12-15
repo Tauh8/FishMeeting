@@ -1,10 +1,10 @@
 import FishMeetingCore
 import SwiftUI
 
-/// 会议菜单「问这场会」⌘J(10-09 实验性)。开关关着时不出现;会话进行中才可用。
+/// 会议菜单「问这场会」⌘J。开关关着时不出现;会话进行中才可用。
 /// 动作:由调用方先把主窗切到驾驶舱,这里再切到「问答」页并把光标放进输入框。
 public struct MeetingQAMenuItem: View {
-  @AppStorage(MeetingQASettings.defaultsKey) private var enabled = false
+  @AppStorage(MeetingQASettings.defaultsKey) private var enabled = true
   private let isSessionActive: Bool
   private let showCockpit: () -> Void
 
@@ -15,7 +15,7 @@ public struct MeetingQAMenuItem: View {
 
   public var body: some View {
     if enabled {
-      Button("问这场会") {
+      Button("会议助手") {
         showCockpit()
         MeetingQAControllerRegistry.shared.requestFocus()
       }

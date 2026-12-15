@@ -95,7 +95,7 @@ public struct LLMWebCitation: Equatable, Hashable, Sendable {
 }
 
 /// 联网的一问在服务端循环里续满上限仍没答完(Anthropic `pause_turn`)。
-/// 会中问答在正文出来前按超时降级;已有正文时按普通失败显示,沿用问答超时那句文案。
+/// 会议助手在正文出来前按超时降级;已有正文时按普通失败显示,沿用问答超时那句文案。
 public struct LLMWebSearchTurnLimitReached: LocalizedError, Equatable, Sendable {
   public init() {}
   public var errorDescription: String? { MeetingQAServiceError.timedOut.errorDescription }

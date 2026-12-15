@@ -242,6 +242,11 @@ private struct LivePhraseMenu: ViewModifier {
             Label("重放这句话", systemImage: "play.circle")
           }
         }
+        if MeetingQASettings.isEnabled(), let directory = session.currentMeetingDirectory {
+          Button {
+            AssistantRuntime.shared.focus(time: row.t0, question: "这句话是什么意思？结合前后文解释。", directory: directory)
+          } label: { Label("问会议助手", systemImage: "sparkles") }
+        }
         if let label = row.speaker {
           Button {
             draft = names[label] ?? ""
@@ -345,7 +350,7 @@ private struct TranscriptRow: View {
 }
 
 /// 睡眠暂停的接缝分隔行:居中一行 `type-meta` `color-ink-3`,两侧 `color-rule` 细线
-/// (与会中问答「新问题」分隔线同一写法,设计系统「电脑睡眠暂停」)。
+/// (与会议助手「新问题」分隔线同一写法,设计系统「电脑睡眠暂停」)。
 struct SleepPauseSeamDivider: View {
   let text: String
 

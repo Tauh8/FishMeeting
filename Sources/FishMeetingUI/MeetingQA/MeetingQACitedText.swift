@@ -2,7 +2,7 @@ import AppKit
 import FishMeetingCore
 import SwiftUI
 
-/// 带正文角标的回答正文（设计系统「会中问答 › 正文角标」，prd §3.4）。
+/// 带正文角标的回答正文（设计系统「会议助手 › 正文角标」，prd §3.4）。
 ///
 /// SwiftUI 的 `Text` 给不了每个角标各自的悬停提示、Tab 焦点和朗读名，所以这一段用 TextKit 画：
 /// 角标是 `type-micro`、`color-accent` 的上标编号，比正文基线上移 `space-2xs`，左右各留

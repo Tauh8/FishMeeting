@@ -455,6 +455,8 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
         recordingSession: recordingSession,
         summaryFeed: summaryFeed
       )
+      AssistantRuntime.shared.bind(coordinator: appCoordinator, session: recordingSession,
+        settings: providerSettings, notes: notesController, feed: summaryFeed as? LiveSummaryFeed)
       // 菜单栏、App 菜单的「结束会议」与顶栏按钮弹同一个结束选择;
       // 胶囊「结束记录」走直接结束(含闲聊未封口兜底),不再叠一层选择。
       appCoordinator.registerRequestStartMeetingHandler { startMeeting() }

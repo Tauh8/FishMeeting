@@ -14,29 +14,23 @@ Glance at the current topic to catch up, then look back at earlier decisions. As
 
 ![The discussion moves from launch metrics to user feedback. Five interviews appear on Lin Xia’s task list.](docs/meeting-highlights.gif)
 
-## Ask a question without unmuting.
+## “Xia, which plan would you go with?”
 
-> **What was the difference between the two launch plans?**
->
-> The first opens registration to everyone on Friday. The second starts with 200 people and waits for Monday’s review before expanding.
->
-> **Which one did we pick?**
->
-> The second. Invitations go out Thursday and access opens Friday at 10 a.m.
+You switched tabs to reply to a message. Now everyone’s waiting for your answer.
 
-Ask about the meeting so far. Click a timestamp to check the original words, or follow up about a decision from an earlier meeting in the same project.
+FishMeeting alerts you when your name comes up in the transcript. Once the speaker finishes, **Meeting Assistant** recaps the discussion and suggests a reply. Ask a follow-up and it carries over the original remark and the suggestion.
 
-![In-meeting Q&A compares the two launch plans, cites the transcript and answers a follow-up question.](docs/meeting-qa.gif)
+![A teammate calls Xia’s name. The assistant suggests starting with 200 people. Xia follows up to check which metric to review on Monday.](docs/name-alerts.gif)
 
-[In-meeting Q&A](使用说明.md#按自己的格式整理记录) is experimental. Enable it in General settings, then choose a Q&A model under Models & Services → Default Models.
+Add your name and nicknames in [Name Alerts](使用说明.md#有人叫我时如何快速接上话) and choose **Context and suggestions**. By default you’ll only get a notification. FishMeeting won’t unmute you or speak on your behalf.
 
-## Get a heads-up when someone calls your name.
+## “What time is the assignment due on Friday?”
 
-Your professor uses your full name. Your teammates use a nickname. Add both to [Name Alerts](使用说明.md#开会和上网课时提醒有人叫你).
+Press **⌘J** to ask what to hand in. Follow up about the report requirements. Click a timestamp to check your instructor’s exact words, all while class continues.
 
-While recording, FishMeeting can show a banner when the transcript picks up either name, even when you’re in another app. Switch to quiet highlighting when sharing your screen.
+![Meeting Assistant finds Friday’s 8 p.m. deadline for a one-page report, then highlights the instructor’s reminder to anonymize the interviewee.](docs/meeting-qa.gif)
 
-![FishMeeting shows a banner for a nickname at work and a full name during class.](docs/name-alerts.gif)
+In a meeting, right-click a remark to ask how the decision compares with last time. You can include a screenshot or earlier minutes from the same project. Continue in the meeting library afterwards and save an answer as a note or a task. [Explore Meeting Assistant](使用说明.md#会议助手)
 
 ## See what “this one” meant.
 
@@ -64,7 +58,7 @@ Your microphone stays off until you turn it on. No bot needs to join the call. [
 
 ## Your meeting. Your choice of AI.
 
-Use your own API keys and choose separate models for live summaries, Q&A and final minutes.
+Use your own API keys and choose separate models for live summaries, Meeting Assistant and final minutes.
 
 Connect **DeepSeek, Gemini, OpenAI, Claude, Doubao, Kimi, Qwen** or a custom OpenAI-compatible endpoint. Transcribe in the cloud with Doubao or locally on your Mac with Qwen3-ASR.
 
@@ -95,7 +89,7 @@ Sparkle 2 verifies both the update feed and the downloaded package with Ed25519.
 
 Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. The first upgrade retains the previous library and keeps using your existing Keychain entries.
 
-Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions may include relevant transcript excerpts and prior minutes from the same project. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Turn it off to keep images on your Mac. Name alerts depend on transcription accuracy and may be delayed.
+Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions include relevant transcript excerpts and any material you choose to share. Optional name-alert assistance uses up to 90 seconds of recent transcript. Proactive checks also share relevant excerpts with the model. Both are off by default. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Turn it off to keep images on your Mac. Name alerts depend on transcription accuracy and may be delayed.
 
 ## Build
 

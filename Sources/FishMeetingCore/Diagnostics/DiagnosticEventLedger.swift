@@ -99,7 +99,7 @@ public struct DiagnosticEventFields: Codable, Equatable, Sendable {
   /// 因此不做 token 消毒后放行,只认这几个已知字段名(10-06 PR #179 评审 F3)。
   /// 前五个是 Responses API 的字段;其余是 OpenAI 兼容 Chat Completions 实际会发送的字段
   /// (2026-10-19 事故补:那次整场 400 若带 `param` 就能当场定位,此前这条链路没有白名单)。
-  /// 最后一行是会中问答据以识别渠道明确拒绝联网的工具字段。
+  /// 最后一行是会议助手据以识别渠道明确拒绝联网的工具字段。
   public static let knownErrorParams: Set<String> = [
     "reasoning.summary", "reasoning.effort", "text.format", "input", "instructions", "model",
     "reasoning_effort", "enable_thinking", "thinking", "thinking.type", "thinking_budget",

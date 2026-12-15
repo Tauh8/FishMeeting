@@ -28,9 +28,9 @@ struct SummaryPaneView<Feed: SummaryFeed>: View {
   var transcriptSleepPauses: [SleepPause] = []
   var onMarkChatFrom: ((TimeInterval) -> Void)? = nil
   var onRemoveExclusion: ((UUID) -> Void)? = nil
-  /// 会中问答(10-09 实验性):nil 或开关关着时右栏与原来一样。
+  /// 会议助手:nil 或开关关着时右栏与原来一样。
   var meetingQA: MeetingQAHost? = nil
-  @AppStorage(MeetingQASettings.defaultsKey) private var meetingQAEnabled = false
+  @AppStorage(MeetingQASettings.defaultsKey) private var meetingQAEnabled = true
 
   var body: some View {
     LiveTranscriptPresentation(
@@ -46,7 +46,7 @@ struct SummaryPaneView<Feed: SummaryFeed>: View {
     )
   }
 
-  /// 会中问答开着时右栏顶部多一行「记录 / 问答」页签;关着时原样。
+  /// 会议助手开着时右栏顶部多一行「记录 / 问答」页签;关着时原样。
   @ViewBuilder
   private var sidebar: some View {
     if meetingQAEnabled, isSessionLive, let host = meetingQA {

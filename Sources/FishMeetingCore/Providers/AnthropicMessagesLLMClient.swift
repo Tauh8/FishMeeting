@@ -14,7 +14,7 @@ public enum AnthropicMessagesContract {
   /// 模型列表单页条数(官方 1–1000,默认只有 20)与翻页上限。
   static let modelPageLimit = 1_000
   static let maxModelPages = 10
-  /// 会中问答可以联网的一问挂的工具:基础版,不带动态过滤(不挂代码执行),一问最多搜 3 次。
+  /// 会议助手可以联网的一问挂的工具:基础版,不带动态过滤(不挂代码执行),一问最多搜 3 次。
   static let webSearchToolType = "web_search_20250305"
   static let webSearchMaxUses = 3
   /// `pause_turn` 最多续几次;再停就按超时降级(`LLMWebSearchTurnLimitReached`)。

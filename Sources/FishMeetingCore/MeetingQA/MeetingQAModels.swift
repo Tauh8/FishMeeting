@@ -108,7 +108,7 @@ public enum MeetingQATimeLabel {
 }
 
 extension MeetingPaths {
-  /// 会中问答记录(10-09 实验性)。会议包导出按名单挑文件,不在名单里;纪要、笔记、待办都不读它。
+  /// 会议助手记录。会议包导出按名单挑文件,不在名单里;纪要、笔记、待办都不读它。
   public var meetingQALog: URL { directory.appendingPathComponent("qa.jsonl") }
 }
 
@@ -130,23 +130,37 @@ public struct MeetingQALogEntry: Codable, Equatable, Sendable {
   public let outcome: String?
   public let web: MeetingQAWebLog?
   public let recordedAt: Date
+  /// Only questions scoped to this meeting may be reused automatically after a restart.
+  public var localOnly: Bool? = nil
+  public var slideMS: Int? = nil
+  public var pastIDs: [String: UUID]? = nil
+
+  public var webLinks: [LLMWebCitation] {
+    (web?.citations ?? []).compactMap {
+      guard ["https", "http"].contains($0.url.scheme?.lowercased() ?? ""), $0.url.host != nil else { return nil }
+      return LLMWebCitation(title: $0.title, url: $0.url)
+    }
+  }
 
   public static func turn(
     askedAt: TimeInterval, question: String, answer: String, sources: [MeetingQASource],
-    model: String, failed: Bool, web: MeetingQAWebLog? = nil, recordedAt: Date = Date()
+    model: String, failed: Bool, localOnly: Bool = false, slideMS: Int? = nil, web: MeetingQAWebLog? = nil, recordedAt: Date = Date()
   ) -> Self {
+    var pastIDs: [String: UUID] = [:]
     var seenWeb = false
     let tokens = sources.compactMap { source -> String? in
       if case .web = source {
         guard !seenWeb else { return nil }
         seenWeb = true
       }
+      if case .pastMeeting(let past) = source { pastIDs[source.token] = past.meetingID }
       return source.token
     }
     return Self(
       kind: turnKind, askedAt: askedAt, at: nil, question: question, answer: answer,
       sources: tokens, model: model,
-      outcome: failed ? CloudUsageRecord.failedOutcome : nil, web: web, recordedAt: recordedAt)
+      outcome: failed ? CloudUsageRecord.failedOutcome : nil, web: web, recordedAt: recordedAt, localOnly: localOnly, slideMS: slideMS,
+      pastIDs: pastIDs.isEmpty ? nil : pastIDs)
   }
 
   public static func reset(at: TimeInterval, recordedAt: Date = Date()) -> Self {
@@ -158,6 +172,15 @@ public struct MeetingQALogEntry: Codable, Equatable, Sendable {
 
 public enum MeetingQALog {
   private static let lock = NSLock()
+
+  public static func read(from paths: MeetingPaths) -> [MeetingQALogEntry] {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let data = try? Data(contentsOf: paths.meetingQALog) else { return [] }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return data.split(separator: 10).compactMap { try? decoder.decode(MeetingQALogEntry.self, from: Data($0)) }
+  }
 
   public static func append(_ entry: MeetingQALogEntry, to paths: MeetingPaths) throws {
     let encoder = JSONEncoder()

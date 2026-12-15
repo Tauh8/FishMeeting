@@ -65,7 +65,7 @@ public struct ChannelRoleCard<Extra: View>: View {
     lane.map { settingsStore.selection(for: $0) } ?? settingsStore.selection(for: role)
   }
 
-  /// 无障碍标识里的身份:快路沿用旧 `liveSummaryLLM`,慢路、会中问答各单独一个,其余照旧按角色。
+  /// 无障碍标识里的身份:快路沿用旧 `liveSummaryLLM`,慢路、会议助手各单独一个,其余照旧按角色。
   private var identifierKey: String {
     switch lane {
     case .slowSummary: return "liveSummarySlowLLM"

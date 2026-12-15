@@ -10,11 +10,13 @@ struct MeetingQATurn: Identifiable, Equatable {
     case failed(advice: LLMRecoveryAdvice?, message: String)
   }
 
-  let id: UUID
+  var id: UUID
   let question: String
   /// 提问时的会议计时(秒)。
   let askedAt: TimeInterval
   var state: State
+  var focus: Double?
+  var slide: Int?
   var webSearch: MeetingQAWebSearch = .ordinary
 }
 
@@ -40,12 +42,65 @@ struct MeetingQASnapshot {
   let meetingElapsed: TimeInterval?
 }
 
-/// 一场会一个控制器(会中问答,10-09 实验性)。由 `MeetingQAControllerRegistry` 按会议目录持有,
+/// 一场会一个控制器(会议助手)。由 `MeetingQAControllerRegistry` 按会议目录持有,
 /// 切页签、切到会议库、主窗重建都不丢;换场时整个换掉。
 @MainActor
 final class MeetingQAController: ObservableObject {
   @Published private(set) var items: [MeetingQAThreadItem] = []
   @Published var draft = ""
+  @Published var mode: AssistantMode = .automatic
+  @Published var project = false { didSet { if oldValue != project { session.reset() } } }
+  @Published var slide: AssistantSlide?
+  @Published var focusTime: Double?
+  @Published var followUpHint: String?
+  private var restored = false
+  private var historyScope = ""
+  private var activeID: UUID?
+  private var generationScope = ""
+  private var currentScope: String {
+    "\(project)-\(MeetingQASettings.allowsWebSearch())-\(AssistantPreference.profileText)"
+  }
+
+  func restore(_ snapshot: MeetingQASnapshot) async {
+    guard !restored, let meetingDirectory else { return }
+    let store = store
+    let (logs, past) = await Task.detached(priority: .utility) {
+      let paths = MeetingPaths(directory: meetingDirectory)
+      let logs = MeetingQALog.read(from: paths)
+      let meetings = logs.contains(where: { $0.pastIDs != nil })
+        ? MeetingQAContextBuilder.pastMeetings(meetingPaths: paths, store: store) : []
+      return (logs, meetings)
+    }.value
+    guard !restored, !Task.isCancelled else { return }
+    restored = true
+    let times = Set(snapshot.segments.map { Int($0.t0) })
+    var previous: [MeetingQAThreadItem] = []
+    for entry in logs {
+      if entry.kind == MeetingQALogEntry.resetKind {
+        previous.append(.divider(UUID()))
+      } else if let question = entry.question, let text = entry.answer, entry.outcome == nil {
+        var sources = (entry.sources ?? []).compactMap { token -> MeetingQASource? in
+          if token == "通用知识" { return .generalKnowledge }
+          if let id = entry.pastIDs?[token], let meeting = past.first(where: { $0.meetingID == id }) {
+            return .pastMeeting(meeting)
+          }
+          guard token.hasPrefix("本场 "), let time = MeetingQATimeLabel.parse(String(token.dropFirst(3))),
+            times.contains(Int(time)) else { return nil }
+          return .thisMeeting(time)
+        }
+        let links = entry.webLinks
+        sources += links.prefix(3).map { .web($0) }
+        previous.append(.turn(.init(id: UUID(), question: question, askedAt: entry.askedAt ?? 0,
+          state: .answered(.init(body: text, sources: sources, webCitations: links)), slide: entry.slideMS)))
+        if entry.localOnly == true, items.isEmpty, !project {
+          session.record(.init(question: question, answer: text))
+          historyScope = currentScope
+        } else { session.reset() }
+      }
+      if entry.kind == MeetingQALogEntry.resetKind { session.reset() }
+    }
+    if items.isEmpty { items = previous }
+  }
   /// ⌘J 每按一次加一,问答页据此把光标放进输入框。
   @Published private(set) var focusToken = 0
   /// 这一问会不会带上历史纪要;决定预置问题里多不多「上次会留了哪些事没了结？」。
@@ -92,19 +147,28 @@ final class MeetingQAController: ObservableObject {
 
   /// 直接发一问(预置问题走这里,不碰输入框里打了一半的字)。正在答时不送。
   func ask(_ question: String, snapshot: MeetingQASnapshot, settings: ProviderSettingsStore) {
-    guard !question.isEmpty, !isAnswering else { return }
-    let turn = MeetingQATurn(
+    guard !question.isEmpty, !isAnswering, snapshot.meetingDirectory?.standardizedFileURL == meetingDirectory?.standardizedFileURL else { return }
+    var turn = MeetingQATurn(
       id: UUID(), question: question, askedAt: elapsed(snapshot), state: .answering(partial: ""))
+    turn.focus = focusTime
+    turn.slide = slide?.id
+    focusTime = nil
+    slide = nil
     items.append(.turn(turn))
     run(turn: turn, snapshot: snapshot, settings: settings)
   }
 
   /// 重试 = 同一个问题重发,上下文按此刻重新组装。
   func retry(turnID: UUID, snapshot: MeetingQASnapshot, settings: ProviderSettingsStore) {
-    guard !isAnswering, let index = position(of: turnID), case .turn(var turn) = items[index] else {
+    guard snapshot.meetingDirectory?.standardizedFileURL == meetingDirectory?.standardizedFileURL,
+      !isAnswering, let index = position(of: turnID), case .turn(var turn) = items[index] else {
       return
     }
+    turn.id = UUID()
     turn.state = .answering(partial: "")
+    turn.slide = slide?.id
+    slide = nil
+    session.reset()
     turn.webSearch = .ordinary
     items[index] = .turn(turn)
     run(turn: turn, snapshot: snapshot, settings: settings)
@@ -112,7 +176,11 @@ final class MeetingQAController: ObservableObject {
 
   /// 「新问题」:线程里画一道分隔,之后的提问不带之前的问答。
   func reset(snapshot: MeetingQASnapshot) {
-    guard hasTurns, !isAnswering else { return }
+    guard !isAnswering else { return }
+    focusTime = nil
+    followUpHint = nil
+    slide = nil
+    guard hasTurns else { return }
     if case .divider = items.last { return }
     session.reset()
     items.append(.divider(UUID()))
@@ -124,6 +192,7 @@ final class MeetingQAController: ObservableObject {
 
   /// 重新判断有没有历史纪要可带,和组装材料用同一个判断。读盘放在后台。
   func refreshPastMinutes(snapshot: MeetingQASnapshot) async {
+    guard project else { hasPastMinutes = false; return }
     let paths = (snapshot.meetingDirectory ?? meetingDirectory).map(MeetingPaths.init(directory:))
     let store = store
     let found = await Task.detached(priority: .utility) {
@@ -136,15 +205,34 @@ final class MeetingQAController: ObservableObject {
   func cancel() {
     task?.cancel()
     task = nil
+    if let activeID, let index = position(of: activeID), case .turn(var turn) = items[index] {
+      turn.state = .failed(advice: nil, message: "已停止回答")
+      items[index] = .turn(turn)
+    }
+    activeID = nil
   }
 
   private func run(turn: MeetingQATurn, snapshot: MeetingQASnapshot, settings: ProviderSettingsStore)
   {
+    activeID = turn.id
+    var scope = AssistantScope()
+    scope.mode = mode
+    scope.focus = turn.focus
+    scope.slideMS = turn.slide
+    scope.project = project
+    scope.profile = AssistantPreference.profileText
+    generationScope = currentScope
+    if historyScope != generationScope || turn.slide != nil { session.reset() }
+    var history = session.recentHistory
+    if let hint = followUpHint, turn.focus != nil, !AssistantPreference.hidden {
+      history.append(.init(question: "点名时的背景和建议，仅供理解追问，请核对原话。", answer: hint))
+    }
+    followUpHint = nil
     let input = MeetingQAQuestion(
-      question: turn.question, askedAt: turn.askedAt, history: session.recentHistory,
+      question: turn.question, askedAt: turn.askedAt, history: Array(history.suffix(5)),
       segments: snapshot.segments, topics: snapshot.topics,
       meetingPaths: (snapshot.meetingDirectory ?? meetingDirectory).map(MeetingPaths.init(directory:)),
-      allowsWebSearch: MeetingQASettings.allowsWebSearch())
+      allowsWebSearch: MeetingQASettings.allowsWebSearch(), scope: scope)
     let client: any LLMClient
     do {
       // 每一问解析一次当时的选择,问到一半改设置不影响这一问。
@@ -185,13 +273,13 @@ final class MeetingQAController: ObservableObject {
   }
 
   private func updateWebSearch(turnID: UUID, policy: MeetingQAWebSearch) {
-    guard let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
+    guard activeID == turnID, let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
     turn.webSearch = policy
     items[index] = .turn(turn)
   }
 
   private func updatePartial(turnID: UUID, partial: String) {
-    guard let index = position(of: turnID), case .turn(var turn) = items[index],
+    guard activeID == turnID, let index = position(of: turnID), case .turn(var turn) = items[index],
       case .answering(let current) = turn.state,
       // 增量回调经各自的 Task 回到主线程,先后不保证;累计正文只会变长。
       partial.count > current.count
@@ -201,7 +289,9 @@ final class MeetingQAController: ObservableObject {
   }
 
   private func finish(turnID: UUID, question: String, answer: MeetingQAAnswer) {
-    guard let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
+    guard activeID == turnID, let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
+    activeID = nil
+    historyScope = turn.slide == nil ? generationScope : ""
     turn.state = .answered(answer)
     items[index] = .turn(turn)
     session.record(
@@ -213,9 +303,9 @@ final class MeetingQAController: ObservableObject {
   private func finish(
     turnID: UUID, question: String, error: Error, context: LLMFailureContext
   ) {
+    guard activeID == turnID, let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
     task = nil
-    guard let index = position(of: turnID), case .turn(var turn) = items[index] else { return }
-    if error is CancellationError { return }
+    activeID = nil
     let advice = LLMRecoveryAdvice.project(error, context: context)
     turn.state = .failed(
       advice: advice, message: advice?.message ?? error.localizedDescription)
@@ -231,23 +321,38 @@ final class MeetingQAController: ObservableObject {
   }
 }
 
-/// 按会议目录持有当前这一场的控制器。只留一场:换场即取消上一场还在跑的一问并丢弃。
+/// 保留近期会话，独立窗口和右栏共享同一份线程。
 @MainActor
 final class MeetingQAControllerRegistry {
   static let shared = MeetingQAControllerRegistry()
 
   private var current: MeetingQAController?
+  private var recent: [MeetingQAController] = []
+
+  func clearHints() {
+    for controller in recent { controller.followUpHint = nil }
+  }
+
+  func stopAll() {
+    for controller in recent { controller.cancel() }
+    recent.removeAll()
+    current = nil
+  }
   /// ⌘J 在问答页还没出现时按下(主窗刚打开):等控制器建好再补一次取焦。
   private var pendingFocus = false
 
   func controller(for directory: URL?) -> MeetingQAController {
     let key = directory?.standardizedFileURL
-    if let current, current.meetingDirectory == key {
-      return current
+    if let current, current.meetingDirectory == key, recent.first === current { return current }
+    let created = recent.first { $0.meetingDirectory == key } ?? MeetingQAController(meetingDirectory: key)
+    recent.removeAll { $0 === created }
+    recent.insert(created, at: 0)
+    if recent.count > 6, let index = recent.lastIndex(where: { $0 !== current && !$0.isAnswering }) {
+      recent.remove(at: index)
     }
-    current?.cancel()
-    let created = MeetingQAController(meetingDirectory: key)
-    current = created
+    if key == AssistantRuntime.shared.session?.currentMeetingDirectory?.standardizedFileURL || current == nil {
+      current = created
+    }
     return created
   }
 
@@ -255,7 +360,9 @@ final class MeetingQAControllerRegistry {
   func requestFocus() {
     UserDefaults.standard.set(
       MeetingQASidebarTab.qa.rawValue, forKey: MeetingQASettings.sidebarTabDefaultsKey)
-    if let current {
+    if let directory = AssistantRuntime.shared.session?.currentMeetingDirectory {
+      controller(for: directory).requestFocus()
+    } else if let current {
       current.requestFocus()
     } else {
       pendingFocus = true

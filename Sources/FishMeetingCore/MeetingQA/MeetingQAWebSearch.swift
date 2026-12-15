@@ -22,6 +22,10 @@ public enum MeetingQAWebSearch: Equatable, Sendable {
 
   public init(question: String, enabled: Bool, client: any LLMClient) {
     let text = question.lowercased()
+    if text.range(of: #"(不|别|禁止|无需|勿|仅限本场).{0,4}(搜|联网|上网|查|网上)|(?:do not|don't|no) (?:web|search|google)"#, options: .regularExpression) != nil {
+      self = .ordinary
+      return
+    }
     guard Self.keywords.contains(where: { text.contains($0) })
       || Self.englishPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     else {

@@ -862,7 +862,7 @@ public final class ProviderSettingsStore: ObservableObject {
     slot.lane.map { configuration.selection(for: $0) } ?? configuration.selection(for: slot.role)
   }
 
-  /// 按处写回选择:慢路、会中问答各写独立键,其余写 `roleSelections`(经 `upsert` 物化慢路)。
+  /// 按处写回选择:慢路、会议助手各写独立键,其余写 `roleSelections`(经 `upsert` 物化慢路)。
   private func storeSelection(_ selection: RoleChannelSelection, in slot: ProviderSelectionSlot) {
     switch slot {
     case .slowSummary:
@@ -878,7 +878,7 @@ public final class ProviderSettingsStore: ObservableObject {
     }
   }
 
-  /// 会中问答的单独选择不参与引用完整性检查;它引用的渠道被删、不再支持会中总结,
+  /// 会议助手的单独选择不参与引用完整性检查;它引用的渠道被删、不再支持会中总结,
   /// 或声明的模型里没有它用的模型时,清回 nil,回到跟随慢路。
   private func dropInvalidMeetingQASelection() {
     guard let qa = configuration.meetingQASelection else { return }

@@ -1,7 +1,7 @@
 import FishMeetingCore
 import SwiftUI
 
-/// 右栏页签(10-09 实验性)。默认「记录」,之后记住上次用的。
+/// 右栏页签。默认「记录」,之后记住上次用的。
 enum MeetingQASidebarTab: String {
   case records
   case qa
@@ -17,7 +17,7 @@ struct MeetingQAHost {
 }
 
 /// 右栏整栏页签「记录 / 问答」。「记录」就是原来的替你记与补充记录,原样传进来。
-/// 设计稿:`docs/design-system/screens/live-qa.html`,规格见设计系统 README「会中问答」。
+/// 设计稿:`docs/design-system/screens/live-qa.html`,规格见设计系统 README「会议助手」。
 struct MeetingQASidebar<Records: View>: View {
   let host: MeetingQAHost
   let segments: [TranscriptSegment]
@@ -53,6 +53,8 @@ struct MeetingQASidebar<Records: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       tabRow
+      AssistantCallCard(runtime: .shared)
+      AssistantReviewCard(runtime: .shared, jump: onJumpToTranscript)
       switch tab {
       case .records:
         records()
@@ -95,9 +97,13 @@ struct MeetingQASidebar<Records: View>: View {
   private var tabRow: some View {
     HStack(spacing: Tokens.V1.Space.md) {
       tabButton(.records, title: "记录", showsDot: hasNewRecords)
-      tabButton(.qa, title: "问答", showsDot: false)
+      tabButton(.qa, title: "会议助手", showsDot: false)
       Spacer(minLength: 0)
       if tab == .qa {
+        Button {
+          AssistantWindow.shared.openLive(controller, host: host, jump: onJumpToTranscript)
+        } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+          .buttonStyle(.plain).help("在独立窗口中打开")
         Button("新问题") { controller.reset(snapshot: snapshot()) }
           .buttonStyle(.v1Quiet.height(Tokens.V1.Size.controlSm))
           .disabled(!controller.hasTurns || controller.isAnswering)
@@ -157,7 +163,21 @@ struct MeetingQAPaneView: View {
   static let pastMeetingPreset = "上次会留了哪些事没了结？"
 
   private var presets: [String] {
-    Self.presets + (controller.hasPastMinutes ? [Self.pastMeetingPreset] : [])
+    let data = snapshot()
+    var result = [Self.presets[0]]
+    if let time = controller.focusTime {
+      result = ["\(MeetingQATimeLabel.format(time)) 这句话的背景是什么？", "怎么用一句话回应？"]
+    } else if controller.slide != nil {
+      result = ["这页画面的关键结论是什么？", "图里和发言有哪些不一致？"]
+    } else if let raw = data.segments.last(where: \.isFinal) {
+      let row = raw.named(AssistantRuntime.shared.session?.liveSpeakerNames ?? [:])
+      if AssistantCall.isQuestion(row.text) { result.append("刚才的问题怎么回答？") }
+      else if row.speaker != nil { result.append("\(row.speakerLabel)刚才的重点是什么？") }
+      else { result.append(Self.presets[1]) }
+      result.append(Self.presets[2])
+    } else { result = Self.presets }
+    if controller.hasPastMinutes { result.append(Self.pastMeetingPreset) }
+    return result
   }
 
   var body: some View {
@@ -169,6 +189,7 @@ struct MeetingQAPaneView: View {
       }
       composer
     }
+    .task { await controller.restore(snapshot()) }
     .onAppear { if controller.focusToken > 0 { inputFocused = true } }
     .onChange(of: controller.focusToken) { _, _ in inputFocused = true }
     // 问答页出现、开始有转写、话题变多、每问一次时重新判断有没有历史纪要可带。
@@ -179,14 +200,16 @@ struct MeetingQAPaneView: View {
     let current = snapshot()
     return [
       current.meetingDirectory?.path ?? "", String(current.segments.isEmpty),
-      String(current.topics.count), String(controller.items.count),
+      String(controller.project),
     ]
   }
 
   private var emptyState: some View {
     VStack(alignment: .leading, spacing: Tokens.V1.Space.sm) {
       Spacer(minLength: 0)
-      Text("只根据这场会、同项目之前的会和通用知识回答。说「搜一下」才联网。")
+      Image(systemName: "sparkles").font(.title).foregroundStyle(Color.accentColor)
+      Text("有什么想确认的？").font(.headline)
+      Text("可以问发言、决定或下一步，也可以右键转写，从一句话开始。")
         .font(Tokens.V1.Text.body.font)
         .foregroundStyle(Tokens.V1.Color.ink3)
         .fixedSize(horizontal: false, vertical: true)
@@ -321,9 +344,17 @@ struct MeetingQAPaneView: View {
             identifier: "dashboard.meeting-qa.answer.\(turn.id)")
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        if let ms = turn.slide {
+          Label("已附截图 · " + MeetingQATimeLabel.format(Double(ms) / 1000), systemImage: "photo")
+            .font(.caption).foregroundStyle(.secondary)
+        }
         if !answer.sources.isEmpty {
           sourceChips(answer.sources, answer: answer, turnID: turn.id)
         }
+        AssistantActions(answer: answer, turn: turn, directory: host.meetingDirectory) {
+          controller.focusTime = turn.focus
+          controller.ask(turn.question, snapshot: snapshot(), settings: host.settings)
+        }.disabled(controller.isAnswering || answer.body.isEmpty)
       }
     case .failed(let advice, let message):
       VStack(alignment: .leading, spacing: Tokens.V1.Space.xs) {
@@ -338,7 +369,9 @@ struct MeetingQAPaneView: View {
             .foregroundStyle(Tokens.V1.Color.warn)
             .fixedSize(horizontal: false, vertical: true)
         }
-        Button("重试") {
+        Button("模型设置") { AssistantRuntime.shared.coordinator?.showSettings(section: .providers) }
+          .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+        Button(turn.slide == nil ? "重试" : "不附图重试") {
           controller.retry(turnID: turn.id, snapshot: snapshot(), settings: host.settings)
         }
         .buttonStyle(.v1Outline.height(Tokens.V1.Size.controlSm))
@@ -389,6 +422,12 @@ struct MeetingQAPaneView: View {
         }
         .buttonStyle(.plain)
         .help("跳到转写原话")
+        Button {
+          if !AssistantWindow.shared.replay(seconds, in: host.meetingDirectory) {
+            onJumpToTranscript(seconds)
+          }
+        } label: { Image(systemName: "play.circle").foregroundStyle(Color.accentColor) }
+          .buttonStyle(.plain).help("回听这段原话，无录音时定位到转写")
       case .pastMeeting(let meeting):
         Button {
           host.onOpenMeeting(meeting.directory)
@@ -471,8 +510,24 @@ struct MeetingQAPaneView: View {
 
   private var composer: some View {
     VStack(alignment: .leading, spacing: Tokens.V1.Space.xs) {
-      presetRow
-      input
+      if let issue = host.settings.selectionIssue(for: .meetingQA) {
+        Button("配置会议助手模型  ›") { AssistantRuntime.shared.coordinator?.showSettings(section: .providers) }
+          .buttonStyle(.plain).foregroundStyle(Color.accentColor).help(issue)
+      }
+      if controller.items.isEmpty && controller.draft.isEmpty { presetRow }
+      AssistantTools(controller: controller, host: host)
+      HStack(alignment: .center, spacing: 8) {
+        input
+        if controller.isAnswering {
+          Button { controller.cancel() } label: { Image(systemName: "stop.circle.fill").font(.title2) }
+            .buttonStyle(.plain).help("停止回答")
+        } else {
+          Button { controller.submitDraft(snapshot: snapshot(), settings: host.settings) } label: {
+            Image(systemName: "arrow.up.circle.fill").font(.title2)
+          }.buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            .disabled(controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).help("发送")
+        }
+      }
     }
     .padding(.horizontal, Tokens.V1.Space.md)
     .padding(.vertical, Tokens.V1.Space.sm)
@@ -483,8 +538,8 @@ struct MeetingQAPaneView: View {
 
   private var input: some View {
     TextField(
-      "问这场会，或同项目之前的会", text: $controller.draft,
-      prompt: Text("问这场会，或同项目之前的会").foregroundColor(Tokens.V1.Color.ink3),
+      "问会议助手…", text: $controller.draft,
+      prompt: Text("问会议助手…").foregroundColor(Tokens.V1.Color.ink3),
       axis: .vertical
     )
     .textFieldStyle(.plain)
@@ -498,7 +553,7 @@ struct MeetingQAPaneView: View {
     .modifier(V1FormSurface(focused: inputFocused))
     .onSubmit { controller.submitDraft(snapshot: snapshot(), settings: host.settings) }
     .help(controller.isAnswering ? "这一问答完后才能接着问" : "回车提问")
-    .accessibilityLabel("问这场会，或同项目之前的会")
+    .accessibilityLabel("问会议助手…")
     .runtimeAccessibilityIdentifier("dashboard.meeting-qa.input")
   }
 }

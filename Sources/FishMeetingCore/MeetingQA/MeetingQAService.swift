@@ -11,13 +11,15 @@ public struct MeetingQAQuestion: Sendable {
   public let topics: [SummaryTopic]
   public let meetingPaths: MeetingPaths?
   public let allowsWebSearch: Bool
+  public let scope: AssistantScope
 
   public init(
     question: String, askedAt: TimeInterval, history: [MeetingQAExchange],
     segments: [TranscriptSegment], topics: [SummaryTopic], meetingPaths: MeetingPaths?,
-    allowsWebSearch: Bool = true
+    allowsWebSearch: Bool = false, scope: AssistantScope = .init()
   ) {
     self.question = question
+    self.scope = scope
     self.askedAt = askedAt
     self.history = history
     self.segments = segments
@@ -28,10 +30,12 @@ public struct MeetingQAQuestion: Sendable {
 }
 
 public enum MeetingQAServiceError: LocalizedError {
-  case timedOut
+  case timedOut, missingSlide, unavailable
 
   public var errorDescription: String? {
     switch self {
+    case .missingSlide: return "截图已被排除或不可用，请重新选择"
+    case .unavailable: return "会议资料不可用，未发送请求"
     case .timedOut: return "模型长时间没有回答，这一问已放弃"
     }
   }
@@ -55,10 +59,21 @@ public enum MeetingQAService {
     onFallback: @escaping @Sendable (MeetingQAWebOutcome) async -> Void = { _ in },
     onPartial: @escaping @Sendable (String) -> Void
   ) async throws -> MeetingQAAnswer {
-    let context = await Task.detached(priority: .userInitiated) {
-      MeetingQAContextBuilder.build(
+    let (context, images) = try await Task.detached(priority: .userInitiated) {
+      if let paths = input.meetingPaths, (try? store.read(from: paths)) == nil {
+        throw MeetingQAServiceError.unavailable
+      }
+      let images = try (input.scope.job == .chat ? input.scope.slideMS : nil).map {
+        [try AssistantSlide.image($0, paths: input.meetingPaths, store: store)]
+      } ?? []
+      let context = MeetingQAContextBuilder.build(
         segments: input.segments, topics: input.topics, meetingPaths: input.meetingPaths,
-        store: store)
+        store: store, query: input.question, at: input.askedAt, scope: input.scope)
+      if input.scope.job != .chat && context.anchors.isEmpty { throw MeetingQAServiceError.unavailable }
+      if input.scope.job == .mention, let focus = input.scope.focus, context.anchors[Int(focus)] == nil {
+        throw MeetingQAServiceError.unavailable
+      }
+      return (context, images)
     }.value
     try Task.checkCancellation()
     let meetingHash =
@@ -69,21 +84,30 @@ public enum MeetingQAService {
       role: ProviderRole.liveSummaryLLM.rawValue, purpose: CloudUsageRecord.meetingQAPurpose,
       origin: "liveMeeting", meetingHash: meetingHash)
     let policy = MeetingQAWebSearch(
-      question: input.question, enabled: input.allowsWebSearch, client: client)
+      question: input.question, enabled: input.allowsWebSearch && input.scope.job == .chat, client: client)
     var web: MeetingQAWebLog?
     var attached = policy == .attached
     if case .fallback(let reason) = policy { web = MeetingQAWebLog(outcome: reason) }
 
     func invoke(attached: Bool) async throws -> LLMResponse {
       try Task.checkCancellation()
+      var instructions = ""
+      if input.scope.job == .chat {
+        if !input.scope.profile.isEmpty { instructions += "【用户自述与偏好，仅供理解】\(input.scope.profile.prefix(1000))\n" }
+        if let ms = input.scope.slideMS { instructions += "【附图时间】\(MeetingQATimeLabel.format(Double(ms) / 1000))\n" }
+        if let time = input.scope.focus { instructions += "【重点片段】\(MeetingQATimeLabel.format(time))\n" }
+        if input.scope.mode == .quick { instructions += "一句话回答，另附来源。\n" }
+        if input.scope.mode == .deep { instructions += "对照不同时间的证据，列出结论、依据和仍需确认的事项。\n" }
+      }
       let request = LLMRequest(
-        systemPrompt: MeetingQAPrompt.system,
+        systemPrompt: MeetingQAPrompt.system + (input.scope.job == .chat ? "" :
+          "\n这次是自动检查，严格限于给出的转写，不使用常识补充。必须标注本场时间，引用最近相关原话。"),
         userPrompt: MeetingQAPrompt.user(
-          context: context, history: input.history, question: input.question,
+          context: context, history: context.restricted || input.scope.job != .chat ? [] : input.history, question: instructions + input.question,
           askedAt: input.askedAt, allowsWebSearch: attached),
-        allowsWebSearch: attached)
+        allowsWebSearch: attached, jpegImages: images)
       let options = LLMCallOptions(
-        context: callContext, progressTimeout: progressTimeout,
+        context: callContext, progressTimeout: input.scope.job == .mention ? 18 : progressTimeout,
         onStreamProgress: { progress in
           if case .writing(_, let accumulated) = progress {
             onPartial(MeetingQAAnswerParser.streamingBody(accumulated, allowsWebSearch: attached))
@@ -101,11 +125,12 @@ public enum MeetingQAService {
       if charge {
         recordUsage(response, webAttached: attached, client: client, store: store, paths: paths)
       }
+      guard input.scope.job == .chat && !Task.isCancelled else { return }
       try? MeetingQALog.append(
         .turn(
           askedAt: input.askedAt, question: input.question, answer: answer?.body ?? "",
           sources: answer?.sources ?? [], model: client.configuration.model, failed: answer == nil,
-          web: web),
+          localOnly: !input.scope.project && input.scope.slideMS == nil && input.scope.profile.isEmpty && !attached, slideMS: input.scope.slideMS, web: web),
         to: paths)
     }
 
@@ -132,6 +157,7 @@ public enum MeetingQAService {
       writeTurn(nil, response: nil, charge: !cancelled && !minutesFailureIsPreSend(error))
       throw error
     }
+    try Task.checkCancellation()
     let answer = MeetingQAAnswerParser.parse(
       response.text, context: context, allowsWebSearch: attached, webCitations: response.webCitations,
       allowsUnverifiedWebSource: response.allowsUnverifiedWebSource)
@@ -259,10 +285,11 @@ public enum MeetingQAService {
     if client.streamsProgress {
       return try await client.complete(request, options: options)
     }
+    let timeout = min(requestTimeout, options.progressTimeout ?? requestTimeout)
     let response = try await withThrowingTaskGroup(of: LLMResponse.self) { group in
       group.addTask { try await client.complete(request, options: options) }
       group.addTask {
-        try await Task.sleep(nanoseconds: UInt64(requestTimeout * 1_000_000_000))
+        try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
         throw MeetingQAServiceError.timedOut
       }
       guard let result = try await group.next() else { throw MeetingQAServiceError.timedOut }

@@ -132,8 +132,8 @@ public struct ProviderSettingsView: View {
   private let recoveryRequest: Binding<RecoverySettingsRequest?>?
   @State private var recoveryDestination: RecoverySettingsDestination?
   @State private var channelEditorRequest: ChannelEditorRequest?
-  /// 会中问答只在功能开启后显示。
-  @AppStorage(MeetingQASettings.defaultsKey) private var meetingQAEnabled = false
+  /// 会议助手只在功能开启后显示。
+  @AppStorage(MeetingQASettings.defaultsKey) private var meetingQAEnabled = true
 
   /// - Parameter secretDigest: 「这把 key 存了吗、末四位多少」的来源。
   ///   默认后台无交互获取尾号。验证程序注入 InMemorySecretDigest 跳过读取。
@@ -518,7 +518,7 @@ private struct MeetingModelChoice: View {
     case .fastSummary: "即时摘要"
     case .slowSummary: "话题整理"
     case .minutes: "会后纪要"
-    case .meetingQA: "会中问答"
+    case .meetingQA: "会议助手"
     }
   }
   private var hint: String {
@@ -526,7 +526,7 @@ private struct MeetingModelChoice: View {
     case .fastSummary: "约每 40 秒更新"
     case .slowSummary: "约每 150 秒更新"
     case .minutes: "提炼决策和待办"
-    case .meetingQA: "提问时使用"
+    case .meetingQA: "提问、点名建议和主动检查"
     }
   }
   private var symbol: String {

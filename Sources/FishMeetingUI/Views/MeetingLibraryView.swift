@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// 总结留痕与补充记录,不把四种产物压成一份大文档。
 public struct MeetingLibraryView: View {
   @StateObject var model: MeetingLibraryModel
+  @AppStorage(MeetingQASettings.defaultsKey) var assistantEnabled = true
   @StateObject var phrasePlayer = RecordedPhrasePlayer()
   @State var pendingEnglishRetry: MeetingLibraryItem?
   @State var recordingToTranscribe: MeetingLibraryItem?

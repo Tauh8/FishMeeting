@@ -30,6 +30,8 @@ struct NameAlertSettingsPane: View {
         styleGroup
           .disabled(!remindersEnabled)
           .opacity(remindersEnabled ? 1 : Tokens.V1.Feedback.disabledOpacity)
+        AssistantAlertSettings()
+          .disabled(!remindersEnabled)
         aliasGroup
           .disabled(!remindersEnabled)
           .opacity(remindersEnabled ? 1 : Tokens.V1.Feedback.disabledOpacity)

@@ -50,9 +50,6 @@ public struct MeetingQACitationMark: Hashable, Sendable {
 ///    时间写成区间「12:30–13:10」(取开头)、同一标记重复(去重)。
 /// 8. 「来源：无」:合法,表示没有依据。
 public enum MeetingQAAnswerParser {
-  /// 本场时间允许落在转写范围外的余量:转写行时间取整到秒,模型也可能指向句尾。
-  static let timeTolerance: TimeInterval = 2
-
   public static func parse(
     _ text: String, context: MeetingQAContext,
     allowsWebSearch: Bool = false, webCitations: [LLMWebCitation] = [],
@@ -156,11 +153,9 @@ public enum MeetingQAAnswerParser {
       if let end = time.firstIndex(where: { "–—-~～至".contains($0) }) {
         time = String(time[..<end]).trimmingCharacters(in: .whitespaces)
       }
-      guard let seconds = MeetingQATimeLabel.parse(time), let range = context.transcriptRange,
-        seconds >= range.lowerBound.rounded(.down) - timeTolerance,
-        seconds <= range.upperBound + timeTolerance
+      guard let seconds = MeetingQATimeLabel.parse(time), let actual = context.anchors[Int(seconds)]
       else { return nil }
-      return .thisMeeting(seconds)
+      return .thisMeeting(actual)
     }
     if token.hasPrefix("会议") {
       let number = token.dropFirst("会议".count).trimmingCharacters(in: .whitespaces)

@@ -522,7 +522,7 @@ public final class LiveSummaryFeed: SummaryFeed {
 
   /// 整场暂停开始与结束(manual-pause prd「暂停时的资源占用」)。暂停中两个通道都不发请求,
   /// 不靠模型回报的覆盖点判断有没有新内容:正在等下一轮的通道当场停掉,在飞的那一轮收完就停。
-  /// 继续时按正常节奏重开(快 40 秒、慢 150 秒后第一轮);暂停那段不算速记断流。会中问答不经这里。
+  /// 继续时按正常节奏重开(快 40 秒、慢 150 秒后第一轮);暂停那段不算速记断流。会议助手不经这里。
   public func setPaused(_ paused: Bool) {
     guard isActive, paused != isPaused else { return }
     isPaused = paused

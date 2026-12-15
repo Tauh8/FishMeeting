@@ -175,6 +175,7 @@ private final class TranscriptAccessibilityActionElement: NSAccessibilityElement
 
 /// SwiftUI 只在此 seam 与 AppKit 交接；真正的文档树始终是一份 TextKit 2 storage。
 struct TranscriptTextView: NSViewRepresentable {
+  @Environment(\.assistantArchive) private var assistantArchive
   @Environment(\.recordingInteraction) private var playback
   let rows: [TranscriptDisplayRow]
   var recognitionFlagIndexes: Set<Int> = []
@@ -256,6 +257,7 @@ struct TranscriptTextView: NSViewRepresentable {
     coordinator.updateScrollBinding(scrollOffset)
     textView.onViewportAnchor = onViewportAnchor
     textView.onViewportLine = onViewportLine
+    textView.assistantArchive = assistantArchive
     textView.playback = playback
     textView.actions = TranscriptTextActions(
       onSelectSpeaker: onSelectSpeaker,
@@ -943,7 +945,7 @@ private final class InteractiveTranscriptTextView: NSTextView {
       ]
     )
     // 接缝分隔行:居中一行 `type-meta` `color-ink-3`,两侧细线在 draw 里画
-    // (与会中问答「新问题」分隔线同一写法,设计系统「电脑睡眠暂停」)。
+    // (与会议助手「新问题」分隔线同一写法,设计系统「电脑睡眠暂停」)。
     let seamStyle = NSMutableParagraphStyle()
     seamStyle.alignment = .center
     // 上一条发言段后已有 `space-sm`,这里只补下方同样的 `space-sm`,上下对称。
@@ -1288,6 +1290,8 @@ private final class InteractiveTranscriptTextView: NSTextView {
     lineSelectionAnchor = nil
   }
 
+  var assistantArchive: URL?
+
   override func menu(for event: NSEvent) -> NSMenu? {
     if isBatchSelecting { return nil }
     let characterIndex = characterIndex(at: event)
@@ -1318,6 +1322,12 @@ private final class InteractiveTranscriptTextView: NSTextView {
     }
     let isSpeakerExcluded = styleSnapshot.excludedSpeakers.contains(line.originalSpeaker)
 
+    if let assistantArchive, let time = rendered.seconds, coveringRange == nil, !isSpeakerExcluded, MeetingQASettings.isEnabled() {
+      addAction("问会议助手", to: menu) {
+        AssistantWindow.shared.openArchive(assistantArchive, focus: time)
+      }
+      menu.addItem(.separator())
+    }
     if let coveringRange, let onRemoveExclusion = actions.onRemoveExclusion {
       addInformation("这段已被排除，不进纪要", to: menu)
       addAction("撤销这段的排除", to: menu) { onRemoveExclusion(coveringRange.id) }

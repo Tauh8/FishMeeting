@@ -1,6 +1,22 @@
 import FishMeetingCore
 import SwiftUI
 
+private struct AssistantAlertButton: View {
+  let event: NameAlertEvent
+  var strong = false
+  @AppStorage(MeetingQASettings.defaultsKey) private var enabled = true
+
+  var body: some View {
+    if enabled, AssistantRuntime.shared.session?.phase == .recording {
+      Button { AssistantRuntime.shared.followUp(event: event) } label: {
+        Image(systemName: "sparkles")
+          .foregroundStyle(strong ? Tokens.V1.Color.handleAccent : Color.accentColor)
+          .frame(width: 22, height: 24).contentShape(Rectangle())
+      }.buttonStyle(.plain).help("围绕这次点名提问").accessibilityLabel("请会议助手帮我回顾")
+    }
+  }
+}
+
 // MARK: - 名字区(C)
 
 /// 点名名字区:差异色块里放「有人叫你」与名字,「知道了」在色块外独立一列。
@@ -41,6 +57,7 @@ struct NameAlertNameRow: View {
       .accessibilityElement(children: .combine)
       .accessibilityLabel("有人叫你：\(event.aliasText)")
 
+      AssistantAlertButton(event: event)
       Button {
         onAcknowledge(eventID)
       } label: {
@@ -87,6 +104,7 @@ struct NameAlertNameZone: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
       .accessibilityLabel("有人叫你：\(event.aliasText)")
+      AssistantAlertButton(event: event)
       Button {
         onAcknowledge(eventID)
       } label: {
@@ -192,6 +210,7 @@ struct NameAlertStrongCard: View {
       .accessibilityElement(children: .combine)
       .accessibilityLabel("有人叫你：\(event.aliasText)")
 
+      AssistantAlertButton(event: event, strong: true)
       Rectangle()
         .fill(Tokens.V1.Color.handleRule2)
         .frame(width: Tokens.V1.Size.controlRuleWidth, height: Tokens.V1.Space.md)
@@ -746,6 +765,11 @@ private struct NameAlertToolbarMenuContent: View {
         )
       )
       Divider()
+      if MeetingQASettings.isEnabled() {
+        Toggle("隐私模式 · 暂停 AI 建议", isOn: Binding(
+          get: { AssistantPreference.hidden },
+          set: { UserDefaults.standard.set($0, forKey: AssistantPreference.privacy) }))
+      }
       Button("设置名字与提醒…", action: onOpenSettings)
     } label: {
       switch placement {

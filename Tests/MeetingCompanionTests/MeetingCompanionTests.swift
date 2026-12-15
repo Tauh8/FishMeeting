@@ -367,14 +367,14 @@ private struct MockLLM: HTTPTransport {
   #expect(detector.shouldSave(next, at: 14, manual: true) == true)
 }
 
-private final class FakeSystem: SystemAudioCapturing {
+final class FakeSystem: SystemAudioCapturing {
   func start(outputURL: URL, sessionEpochHostTime: UInt64, processIDs: [pid_t]?,
              bufferHandler: AudioPCMBufferHandler?) async throws {}
   func stop() async throws {}
   func rebuild() async throws {}
   func suspendForSleep() async throws {}
 }
-private final class FakeMic: MicrophoneAudioCapturing {
+final class FakeMic: MicrophoneAudioCapturing {
   let starts = Mutex(0)
   let permissions = Mutex(0)
   func requestPermission() async throws { permissions.withLock { $0 += 1 } }
