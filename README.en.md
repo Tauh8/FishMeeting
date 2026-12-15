@@ -4,6 +4,8 @@ FishMeeting is a meeting assistant for Apple silicon Macs running macOS 15 or la
 
 Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. The first upgrade retains the previous library and keeps using your existing Keychain entries.
 
+[Download FishMeeting for Mac](https://github.com/Tauh8/FishMeeting/releases/latest) · [中文说明](README.md)
+
 ## Install and update
 
 Download the DMG and SHA256SUMS from the [latest release](https://github.com/Tauh8/FishMeeting/releases/latest). In the download folder run `shasum -a 256 -c SHA256SUMS` and verify the result before opening the disk image. Drag FishMeeting to Applications. This build does not have an Apple Developer ID signature or notarization. For trusted, verified downloads, follow [Apple's instructions](https://support.apple.com/guide/mac-help/mh40616/mac) for opening the app.

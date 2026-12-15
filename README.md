@@ -41,6 +41,8 @@ xattr -d com.apple.quarantine "/Applications/FishMeeting.app"
 
 「设置 → 通用 → 应用更新」中可以手动检查，或让 FishMeeting 在启动时和使用期间每小时检查。发现新版会在右下角提示，不抢占当前窗口。可立即更新、明天提醒、取消下载或退出时安装。后台下载和测试版默认关闭。
 
+<img src="docs/update-panel.png" width="366" alt="右下角的更新提醒，提供明天提醒、退出时安装和立即更新三个操作">
+
 [更新清单](https://raw.githubusercontent.com/Tauh8/FishMeeting/main/updates/appcast.xml) 和 GitHub Releases 的 DMG 由 Sparkle 2 验证 Ed25519 签名。首次手动安装请按上面的步骤核对文件。
 
 ## 从源码运行
