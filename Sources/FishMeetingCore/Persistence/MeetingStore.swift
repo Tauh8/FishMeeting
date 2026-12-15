@@ -1,0 +1,2354 @@
+import Foundation
+
+public enum MeetingStoreError: LocalizedError, Sendable {
+  case finalized
+  case editedFormalMinutesAlreadyExists
+  case emptyTitle
+  case formalMinutesPairRecoveryFailed
+  case unsafeTranscriptPublicationPath
+  case transcriptPublicationRecoveryFailed
+  case transcriptChanged
+  case audioDeleted
+
+  public var errorDescription: String? {
+    switch self {
+    case .finalized:
+      return "会议纪要已定稿"
+    case .editedFormalMinutesAlreadyExists:
+      return "已有被编辑的完整版纪要，自动管线不会覆盖"
+    case .emptyTitle:
+      return "会议名称不能为空"
+    case .formalMinutesPairRecoveryFailed:
+      return "纪要结构化文件写入失败，且正文回滚失败；请保留会议目录并重试"
+    case .unsafeTranscriptPublicationPath:
+      return "转写发布路径不是普通文件或目录，已停止写入"
+    case .transcriptPublicationRecoveryFailed:
+      return "转写发布失败且未能安全恢复原件；旧版本已保存在 transcript-history，请保留会议目录"
+    case .transcriptChanged:
+      return "转写已更新，请重新选择发言后再操作"
+    case .audioDeleted:
+      return "录音已删除"
+    }
+  }
+}
+
+public enum PostMeetingRecoveryError: LocalizedError, Equatable, Sendable {
+  /// 启动时看到的 request_id 已被用户手动重转产生的新任务替换，或会议已经完成/定稿。
+  /// 这是正常竞态，不应把新任务改成失败态，也不应向用户弹一条旧错误。
+  case superseded
+
+  public var errorDescription: String? {
+    "这次自动续查已被更新的精转任务取代"
+  }
+}
+
+public struct PostMeetingRecoveryCandidate: Sendable {
+  public let paths: MeetingPaths
+  public let jobs: [PostMeetingRecoveryJob]
+  public let binding: PostMeetingRecoveryBinding?
+  let run: PostMeetingRecoveryRun?
+
+  public init(paths: MeetingPaths, jobs: [PostMeetingRecoveryJob]) {
+    self.paths = paths
+    self.jobs = jobs
+    self.binding = nil
+    self.run = nil
+  }
+
+  init(paths: MeetingPaths, binding: PostMeetingRecoveryBinding) {
+    self.paths = paths
+    self.jobs = binding.jobs
+    self.binding = binding
+    self.run = binding.run
+  }
+
+  /// Call with the metadata returned by a guarded admission or confirmation write.
+  init(paths: MeetingPaths, admitted metadata: MeetingMetadata) {
+    self.paths = paths
+    self.jobs = metadata.postMeetingRecoveryJobs
+    self.binding = nil
+    self.run = PostMeetingRecoveryRun(metadata)
+  }
+}
+
+public struct PostMeetingRecoveryRun: Equatable, Sendable {
+  private let meetingID: UUID
+  private let generation: Int?
+
+  public init(_ metadata: MeetingMetadata) {
+    meetingID = metadata.id
+    generation = metadata.postMeetingRunGeneration
+  }
+}
+
+/// Snapshot carried by a recovery action from display to admission.
+public struct PostMeetingRecoveryBinding: Equatable, Sendable {
+  public enum Action: Equatable, Sendable {
+    case query
+    case resubmit
+    case verifySubmission
+  }
+
+  public let action: Action
+  public let jobs: [PostMeetingRecoveryJob]
+  let run: PostMeetingRecoveryRun
+  private let cloudRerunAdmissionID: UUID?
+
+  public init?(metadata: MeetingMetadata) {
+    guard !metadata.finalized, metadata.status != .recording else { return nil }
+    run = PostMeetingRecoveryRun(metadata)
+    cloudRerunAdmissionID = metadata.cloudRerunAdmitted?.id
+    if cloudRerunAdmissionID != nil {
+      // Any request IDs still on disk belong to the preceding run.
+      jobs = []
+      action = .resubmit
+      return
+    }
+    guard !metadata.startedFromLiveTranscript,
+      metadata.status != .completed || metadata.hasCloudRunAwaitingFirstRequest,
+      !metadata.hasTerminalFailureForCurrentPostMeetingJobs
+    else { return nil }
+    jobs = metadata.postMeetingRecoveryJobs
+    action = if metadata.hasUncertainPostMeetingSubmission {
+      .verifySubmission
+    } else if metadata.hasNeverSubmittedPostMeetingJob {
+      .resubmit
+    } else {
+      .query
+    }
+    // A failure event alone is diagnostic, with no interrupted cloud work to resume.
+    guard !jobs.isEmpty || (action == .resubmit
+      && metadata.postMeetingStageHistory?.contains { $0.stage != "failed" } == true)
+    else { return nil }
+  }
+}
+
+public struct MeetingPaths: Sendable {
+  public let directory: URL
+
+  public var metadata: URL { directory.appendingPathComponent("meeting.json") }
+  public var systemAudio: URL { directory.appendingPathComponent("system.m4a") }
+  public var microphoneAudio: URL { directory.appendingPathComponent("mic.m4a") }
+  public var liveTranscript: URL { directory.appendingPathComponent("transcript-live.jsonl") }
+  public var transcript: URL { directory.appendingPathComponent("transcript.md") }
+  public var completeness: URL { directory.appendingPathComponent("completeness.json") }
+  public var notes: URL { directory.appendingPathComponent("notes.md") }
+  public var summaryHistory: URL {
+    directory.appendingPathComponent("summary-history", isDirectory: true)
+  }
+  /// 纪要版本历史目录,形状同 `summary-history/`:`NNN-HHmmss.md` + 同名 `.json`。
+  public var minutesHistory: URL {
+    directory.appendingPathComponent("minutes-history", isDirectory: true)
+  }
+  public var minutes: URL { directory.appendingPathComponent("minutes.md") }
+  public var minutesFull: URL { directory.appendingPathComponent("minutes-full.md") }
+  public var minutesEnglish: URL { directory.appendingPathComponent("minutes-en.md") }
+  /// 诊断目录(08-13 会中总结断流单):响应正文可能含会议内容,属用户本地数据,
+  /// 与 m4a 同级,不上传;会议包导出按名单挑文件,天然不带它。
+  public var diagnostics: URL {
+    directory.appendingPathComponent("diagnostics", isDirectory: true)
+  }
+  /// 会中总结解析失败留证(JSONL,一行一条 `{ts, lane, category, error, responsePrefix}`)。
+  public var liveSummaryFailureDiagnostics: URL {
+    diagnostics.appendingPathComponent("live-summary-failures.jsonl")
+  }
+
+  public init(directory: URL) {
+    self.directory = directory
+  }
+}
+
+public struct MeetingRecord: Sendable {
+  public let paths: MeetingPaths
+  public var metadata: MeetingMetadata
+
+  public init(paths: MeetingPaths, metadata: MeetingMetadata) {
+    self.paths = paths
+    self.metadata = metadata
+  }
+}
+
+/// 正文、人物关联与来源记录在发布锁内一起读取。指纹直接取盘上正文原字节。
+public struct MeetingTranscriptSnapshot: Sendable {
+  public var metadata: MeetingMetadata
+  public let transcript: String?
+  public let transcriptFingerprint: String?
+
+  public init(metadata: MeetingMetadata, transcript: String?, transcriptFingerprint: String?) {
+    self.metadata = metadata
+    self.transcript = transcript
+    self.transcriptFingerprint = transcriptFingerprint
+  }
+
+  public var verifiedSource: VerifiedTranscriptSource {
+    guard transcript != nil else { return .noTranscript }
+    guard let source = metadata.transcriptSource, let transcriptFingerprint,
+      source.transcriptFingerprint == transcriptFingerprint
+    else { return .uncertain }
+    switch source.kind {
+    case TranscriptSource.liveTranscript: return .liveTranscript
+    case TranscriptSource.cloudBatch: return .cloudBatch
+    default: return .uncertain
+    }
+  }
+
+  /// A matching fingerprint alone cannot establish which ASR run produced it.
+  package var hasPublishedCurrentCloudRun: Bool {
+    guard verifiedSource == .cloudBatch,
+      let jobIDs = metadata.transcriptSource?.jobIDs, !jobIDs.isEmpty
+    else { return false }
+    return jobIDs.sorted() == metadata.postMeetingRecoveryJobs.map(\.requestID).sorted()
+  }
+
+  var hasPublishedCloudRunWithFailedMinutes: Bool {
+    metadata.status == .failed && metadata.hasAttemptedAutomaticMinutes && hasPublishedCurrentCloudRun
+  }
+
+  public var hasUnfinishedCloudTranscription: Bool {
+    metadata.mayHaveUnfinishedCloudTranscription && !metadata.legacyRunFailedAfterTranscript
+      && (metadata.hasCloudRunAwaitingFirstRequest || !hasPublishedCurrentCloudRun)
+  }
+
+  var cloudRerunIntent: String? {
+    transcript == nil ? nil : MeetingMetadata.transcriptOnlyRunIntent
+  }
+}
+
+/// 各份纪要产物是否依据当前正文(M25),与正文同一把锁里读出。
+public struct MinutesFreshnessSnapshot: Equatable, Sendable {
+  /// 界面实际展示的那份中文(有 `minutes-full.md` 时是它)。
+  public var displayedChinese: MinutesInputFreshness
+  public var english: MinutesInputFreshness
+  /// 一页纸跟随它所依据的那份中文产物。
+  public var onePager: MinutesInputFreshness
+  /// 会议包导出实际取的那份中文(已有 `minutes-full.md` 时优先取它)。
+  public var exportedChinese: MinutesInputFreshness
+
+  public init(
+    displayedChinese: MinutesInputFreshness = .unmarked,
+    english: MinutesInputFreshness = .unmarked,
+    onePager: MinutesInputFreshness = .unmarked,
+    exportedChinese: MinutesInputFreshness = .unmarked
+  ) {
+    self.displayedChinese = displayedChinese
+    self.english = english
+    self.onePager = onePager
+    self.exportedChinese = exportedChinese
+  }
+}
+
+extension MinutesInputFreshness {
+  /// M25。nil = 不标。
+  public var notice: String? {
+    switch self {
+    case .stale: return "这份纪要依据旧版转写。"
+    case .possiblyStale: return "这份纪要可能依据旧版转写。"
+    case .current, .unmarked: return nil
+    }
+  }
+}
+
+public struct MeetingDetailSnapshot: Sendable {
+  public let artifacts: MeetingArtifacts
+  public var transcript: MeetingTranscriptSnapshot
+  public var minutesFreshness: MinutesFreshnessSnapshot
+
+  public init(
+    artifacts: MeetingArtifacts, transcript: MeetingTranscriptSnapshot,
+    minutesFreshness: MinutesFreshnessSnapshot = MinutesFreshnessSnapshot()
+  ) {
+    self.artifacts = artifacts
+    self.transcript = transcript
+    self.minutesFreshness = minutesFreshness
+  }
+}
+
+/// `MeetingStore` keeps synchronous file APIs because a large part of the persistence surface is
+/// called from non-async code. Multiple store instances may nevertheless point at the same root
+/// (previews, diagnostics and legacy convenience initializers do this), so an instance-owned lock
+/// is not a sufficient transaction boundary. This registry gives every standardized meeting root
+/// one recursive metadata lock without forcing audio/file append paths through an actor hop.
+// Safety invariant: all access to audioReaders holds metadataLock.
+private final class MeetingStoreRootState: @unchecked Sendable {
+  let metadataLock = NSRecursiveLock()
+  // Each reader releases its own token.
+  var audioReaders: [UUID: Set<UUID>] = [:]
+}
+
+final class MeetingAudioReadLease: Sendable {
+  private let relinquish: @Sendable () -> Void
+
+  init(relinquish: @escaping @Sendable () -> Void) {
+    self.relinquish = relinquish
+  }
+
+  func release() { relinquish() }
+  deinit { release() }
+}
+
+private final class MeetingStoreMetadataLockRegistry: @unchecked Sendable {
+  static let shared = MeetingStoreMetadataLockRegistry()
+
+  // Root state is looked up under registryLock. Each root has its own metadata lock.
+  private let registryLock = NSLock()
+  private var roots: [String: MeetingStoreRootState] = [:]
+
+  func state(for rootDirectory: URL) -> MeetingStoreRootState {
+    let key = rootDirectory.path
+    registryLock.lock()
+    defer { registryLock.unlock() }
+    if let existing = roots[key] { return existing }
+    let created = MeetingStoreRootState()
+    roots[key] = created
+    return created
+  }
+}
+
+public final class MeetingStore: @unchecked Sendable {
+  public let rootDirectory: URL
+
+  private let fileManager: FileManager
+  private let rootState: MeetingStoreRootState
+
+  public init(
+    rootDirectory: URL = MeetingStore.defaultRootDirectory(),
+    fileManager: FileManager = .default
+  ) {
+    self.rootDirectory = Self.physicalDirectory(rootDirectory)
+    self.fileManager = fileManager
+    self.rootState = MeetingStoreMetadataLockRegistry.shared.state(for: self.rootDirectory)
+  }
+
+  /// 会议身份是目录路径的逐字写法(会议库行 id、会后任务协调者、聚焦都按它比较)。
+  /// `createMeeting` 与 `allocateMeetingDirectory` 由根目录拼出路径,`listMeetings` 用
+  /// `contentsOfDirectory` 列出的是解析软链接后的物理路径;根目录写法不同,同一场会议就有两个身份
+  /// (票 meeting-directory-identity/01)。
+  /// 取物理写法时对最深一段已存在的祖先取 `realpath(3)`,再接上还不存在的几段:`init` 里先解析一次,
+  /// 建会(`uniqueMeetingDirectory`,此时 `createDirectory` 已确保根目录存在)与列目录(`listMeetings`)
+  /// 前再解析一次,这样启动时软链接悬空(外接卷未挂载)、之后目标出现也能拿到物理写法。
+  /// 不用 `resolvingSymlinksInPath()`:它会去掉 `/private`,和列出的写法对不上;末端不存在时它整条都不解析。
+  static func physicalDirectory(_ url: URL) -> URL {
+    var existing = url.standardizedFileURL
+    var missing: [String] = []
+    while true {
+      if let resolved = realpath(existing.path, nil) {
+        defer { free(resolved) }
+        var result = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        for component in missing.reversed() {
+          result.appendPathComponent(component, isDirectory: true)
+        }
+        return result
+      }
+      let parent = existing.deletingLastPathComponent()
+      guard parent.path != existing.path else { return url.standardizedFileURL }
+      missing.append(existing.lastPathComponent)
+      existing = parent
+    }
+  }
+
+  public static func defaultRootDirectory(
+    fileManager: FileManager = .default
+  ) -> URL {
+    fileManager.homeDirectoryForCurrentUser
+      .appendingPathComponent("FishMeeting", isDirectory: true)
+      .appendingPathComponent("meetings", isDirectory: true)
+  }
+
+  @discardableResult
+  public func createMeeting(
+    title: String,
+    language: MeetingLanguage,
+    providers: [RoleProviderBinding],
+    startedAt: Date = Date()
+  ) throws -> MeetingRecord {
+    try fileManager.createDirectory(
+      at: rootDirectory,
+      withIntermediateDirectories: true
+    )
+
+    let directory = uniqueMeetingDirectory(title: title, date: startedAt)
+    let paths = MeetingPaths(directory: directory)
+    try fileManager.createDirectory(
+      at: paths.summaryHistory,
+      withIntermediateDirectories: true
+    )
+
+    let metadata = MeetingMetadata(
+      title: title,
+      startedAt: startedAt,
+      language: language,
+      providers: providers
+    )
+    try write(metadata, to: paths)
+    return MeetingRecord(paths: paths, metadata: metadata)
+  }
+
+  /// 会议库列表:按开始时间倒序(最近的在最前)。
+  /// `meeting.json` 缺失或损坏的目录直接跳过——一场坏会议不该挡住整个列表;
+  /// 目录名也不参与排序,因为同一天多场会议靠 `-2` 后缀区分,字典序会把 `-10` 排到 `-2` 前面。
+  public func listMeetings() -> [MeetingRecord] {
+    let root = Self.physicalDirectory(rootDirectory)
+    guard
+      let entries = try? fileManager.contentsOfDirectory(
+        at: root,
+        includingPropertiesForKeys: [.isDirectoryKey],
+        options: [.skipsHiddenFiles]
+      )
+    else {
+      return []
+    }
+    return
+      entries
+      .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+      .compactMap { directory -> MeetingRecord? in
+        let paths = MeetingPaths(directory: directory)
+        guard let metadata = try? read(from: paths) else { return nil }
+        return MeetingRecord(paths: paths, metadata: metadata)
+      }
+      .sorted { $0.metadata.startedAt > $1.metadata.startedAt }
+  }
+
+  /// 启动恢复扫描：只挑「已有 request_id、尚未完成、未定稿、且供应商没有返回终态失败」
+  /// 的会议。F 单正常只有 system job；历史双单声道兜底可有两条，调用方逐条续查即可。
+  public func pendingPostMeetingRecoveries() -> [PostMeetingRecoveryCandidate] {
+    listMeetings().compactMap { record in
+      guard let binding = PostMeetingRecoveryBinding(metadata: record.metadata), !binding.jobs.isEmpty
+      else { return nil }
+      if record.metadata.status == .failed, record.metadata.hasAttemptedAutomaticMinutes,
+        let snapshot = try? readTranscriptSnapshot(at: record.paths),
+        snapshot.hasPublishedCloudRunWithFailedMinutes
+      {
+        return nil // Terminal minutes failure; the transcript is already available for manual generation.
+      }
+      return PostMeetingRecoveryCandidate(paths: record.paths, binding: binding)
+    }
+  }
+
+  func acquireAudioReadLease(
+    at paths: MeetingPaths, expecting binding: PostMeetingRecoveryBinding? = nil
+  ) throws -> MeetingAudioReadLease {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireRecoveryBinding(binding, in: metadata)
+      guard [paths.microphoneAudio, paths.systemAudio].contains(where: {
+        (try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) ?? 0 > 0
+      }) else { throw MeetingStoreError.audioDeleted }
+      let id = metadata.id
+      let token = UUID()
+      rootState.audioReaders[id, default: []].insert(token)
+      return MeetingAudioReadLease { [self] in
+        synchronized {
+          rootState.audioReaders[id]?.remove(token)
+          if rootState.audioReaders[id]?.isEmpty == true { rootState.audioReaders[id] = nil }
+        }
+      }
+    }
+  }
+
+  func hasAudioReadLease(for meetingID: UUID) -> Bool {
+    synchronized { rootState.audioReaders[meetingID]?.isEmpty == false }
+  }
+
+  /// 云端临时录音还有要删的「待清理」的会议(#257 第 4 条;票 06 扩到最终失败的会议与已过期条目)。
+  /// 启动时与存储设置连通后由会后任务协调者逐场再删一次。保留含已点「知道了」的会议，确保切回原存储
+  /// 仍能自动删。传入 `signedURLLifetime` 时,还挑出任何状态下签名地址已失效(`registeredAt` 已过期)
+  /// 的会议。
+  public func meetingsWithPendingRemoteAudioCleanup(
+    signedURLLifetime: TimeInterval? = nil,
+    now: Date = Date()
+  ) -> [MeetingPaths] {
+    listMeetings().filter { record in
+      !settledRemoteAudioCleanupEntries(at: record.paths, metadata: record.metadata).isEmpty
+        || signedURLLifetime.map {
+          !record.metadata.expiredRemoteAudioEntries(signedURLLifetime: $0, now: now).isEmpty
+        } == true
+    }.map(\.paths)
+  }
+
+  /// A failed automatic minutes run can leave deletions behind even though ASR is settled.
+  /// Recheck the current transcript before treating its unexpired audio as safe to delete.
+  func settledRemoteAudioCleanupEntries(at paths: MeetingPaths, metadata: MeetingMetadata)
+    -> [PostMeetingRemoteObject]
+  {
+    guard metadata.status == .failed, metadata.hasAttemptedAutomaticMinutes else {
+      return metadata.remoteAudioCleanupEntries
+    }
+    // Missing job IDs cannot prove ASR completion for a failed minutes run.
+    guard metadata.postMeetingRemoteObjects?.contains(where: { $0.state == .pending }) == true,
+      let snapshot = try? readTranscriptSnapshot(at: paths),
+      snapshot.hasPublishedCloudRunWithFailedMinutes
+    else { return [] }
+    return RemoteObjectLedger.completionEntries(
+      in: snapshot.metadata.postMeetingRemoteObjects ?? [],
+      currentRunGeneration: snapshot.metadata.postMeetingRunGeneration)
+  }
+
+  package func remoteAudioCleanupNotice(
+    at paths: MeetingPaths,
+    now: Date = Date(),
+    signedURLLifetime: TimeInterval = PostMeetingPipelineConfiguration().signedURLLifetime
+  ) -> RemoteAudioCleanupNotice? {
+    guard let metadata = try? read(from: paths) else { return nil }
+    return remoteAudioCleanupNotice(
+      for: MeetingRecord(paths: paths, metadata: metadata), at: now,
+      signedURLLifetime: signedURLLifetime)
+  }
+
+  /// 会议页与设置页共用清理执行器的终态判据。仍待续查时只提示删失败的过期条目。
+  package func remoteAudioCleanupNotice(
+    for record: MeetingRecord,
+    at now: Date = Date(),
+    signedURLLifetime: TimeInterval = PostMeetingPipelineConfiguration().signedURLLifetime
+  ) -> RemoteAudioCleanupNotice? {
+    let metadata = record.metadata
+    guard metadata.remoteAudioCleanupNoticeDismissed != true else { return nil }
+    let settled = settledRemoteAudioCleanupEntries(at: record.paths, metadata: metadata)
+    // Legacy terminal states keep their existing entry selection even when the list is empty.
+    if !settled.isEmpty || metadata.status == .completed
+      || (metadata.hasFinalPostMeetingFailure && !metadata.hasAttemptedAutomaticMinutes)
+    {
+      return RemoteAudioCleanupNotice(pending: settled)
+    }
+    let expired = metadata.expiredRemoteAudioEntries(signedURLLifetime: signedURLLifetime, now: now)
+    return RemoteAudioCleanupNotice(pending: expired.filter { $0.lastFailure != nil })
+  }
+
+  /// 至少有一条签名已失效的待清理条目的会议(票 06 运行期过期检查)。正在录音的会议不挑。
+  /// 传 `runtimeRetryableOn` 时只算运行期可重试的条目(当前存储够得着、上次失败不是密钥或权限类)。
+  /// 会读全部 `meeting.json`,调用方应放在后台执行。
+  public func meetingsWithExpiredRemoteAudio(
+    signedURLLifetime: TimeInterval,
+    now: Date,
+    runtimeRetryableOn storage: (any StorageProvider)? = nil
+  ) -> [MeetingPaths] {
+    listMeetings().filter { record in
+      guard record.metadata.status != .recording else { return false }
+      let expired = record.metadata.expiredRemoteAudioEntries(
+        signedURLLifetime: signedURLLifetime, now: now)
+      guard let storage else { return !expired.isEmpty }
+      return !RemoteObjectLedger.runtimeRetryableEntries(expired, storage: storage).isEmpty
+    }.map(\.paths)
+  }
+
+  /// 设置页待清理总览与切换存储前提醒的统计口径：每场按会议页同一条提示计数，包括最终失败和未完成但已有过期清理失败的会议。
+  public func pendingRemoteAudioCleanupSummary(
+    at now: Date = Date(),
+    signedURLLifetime: TimeInterval = PostMeetingPipelineConfiguration().signedURLLifetime
+  ) -> PendingRemoteAudioCleanupSummary {
+    let notices = listMeetings().compactMap {
+      remoteAudioCleanupNotice(for: $0, at: now, signedURLLifetime: signedURLLifetime)
+    }
+    return PendingRemoteAudioCleanupSummary(notices: notices)
+  }
+
+  /// 会议页点「知道了」：持久化收起本场云端临时录音清理提示，不改动账本待清理记录。
+  @discardableResult
+  public func dismissRemoteAudioCleanupNotice(at paths: MeetingPaths) throws -> MeetingMetadata {
+    try synchronized {
+      var metadata = try read(from: paths)
+      guard metadata.remoteAudioCleanupNoticeDismissed != true else { return metadata }
+      metadata.remoteAudioCleanupNoticeDismissed = true
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  /// 把「上次没正常结束」的会议改成 `interrupted`,并补一个尽力而为的 `endedAt`。
+  ///
+  /// `recording` / `processing` 都是**过程态**,只有本进程正在处理的那一场才可能是真的;
+  /// 其余必然是上一次运行留下的孤儿(退出/崩溃/强杀时收尾没跑到)。不修的话会议库会
+  /// 一直显示「录制中」——界面在说谎(2026-07-29 用户实测发现)。
+  ///
+  /// - Parameter activeDirectory: 当前会话正在录制或正在做会后处理的那一场,跳过不动。
+  /// - Returns: 被修正的场次数。
+  @discardableResult
+  public func reconcileInterruptedMeetings(excluding activeDirectory: URL? = nil) -> Int {
+    let active = activeDirectory.map { Set([$0.standardizedFileURL]) } ?? []
+    return reconcileInterruptedMeetings(excludingAnyOf: active)
+  }
+
+  /// 启动时可能同时续查多场精转；这些目录仍有真实任务在跑，不能被孤儿修复误标 interrupted。
+  /// 录制中电脑睡着后断电、崩溃或强退,meeting.json 里留着未闭合的整场暂停:结束时间取暂停那一刻
+  /// (`sleptAt`),不取录音文件的最后修改时间,并记一条 `recording.sleepEnd`(合盖)或
+  /// `recording.manualPauseEnd`(主动),origin=launchRepair。
+  @discardableResult
+  public func reconcileInterruptedMeetings(
+    excludingAnyOf activeDirectories: Set<URL>,
+    diagnosticLedger: DiagnosticEventLedger = .shared
+  ) -> Int {
+    let active = Set(activeDirectories.map(\.standardizedFileURL))
+    var repaired = 0
+    for record in listMeetings() {
+      guard record.metadata.status == .recording || record.metadata.status == .processing else {
+        continue
+      }
+      guard !active.contains(record.paths.directory.standardizedFileURL) else { continue }
+      let openSleepPause = record.metadata.sleepPauses?.last(where: { $0.resumedAt == nil })
+      let fallbackEnd = openSleepPause?.sleptAt ?? lastWriteDate(in: record.paths)
+      _ = try? mutateMetadata(at: record.paths) {
+        $0.status = .interrupted
+        if $0.endedAt == nil {
+          $0.endedAt = fallbackEnd
+        }
+      }
+      if let openSleepPause {
+        let operation = openSleepPause.cause == .manual ? "manualPauseEnd" : "sleepEnd"
+        diagnosticLedger.append(
+          event: "recording.\(operation)",
+          source: "MeetingStore",
+          fields: DiagnosticEventFields(
+            family: "audio", operation: operation, purpose: "recording",
+            origin: "launchRepair",
+            meetingHash: MeetingDiagnosticsPackageExporter.meetingHash(for: record.metadata.id),
+            outcome: "ended"
+          )
+        )
+      }
+      repaired += 1
+    }
+    return repaired
+  }
+
+  /// 录音文件的最后写入时间,当作被打断那一刻的近似结束时间——比留空好,
+  /// 至少会议库能显示一个大致时长。
+  private func lastWriteDate(in paths: MeetingPaths) -> Date? {
+    [paths.microphoneAudio, paths.systemAudio, paths.liveTranscript]
+      .compactMap {
+        try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+      }
+      .max()
+  }
+
+  /// 整场删除(拍板 T6「支持整会删除」;T15 的废弃动作用它收尾)。
+  /// **不可逆**:调用方必须先向用户确认。
+  public func deleteMeeting(at paths: MeetingPaths) throws {
+    try synchronized {
+      guard fileManager.fileExists(atPath: paths.directory.path) else { return }
+      try fileManager.removeItem(at: paths.directory)
+    }
+  }
+
+  /// 预分配会议目录路径(尚未创建、尚未写 meeting.json)。导入流程先拷音频再写元数据用。
+  public func allocateMeetingDirectory(title: String, date: Date) -> URL {
+    try? fileManager.createDirectory(
+      at: rootDirectory,
+      withIntermediateDirectories: true
+    )
+    return uniqueMeetingDirectory(title: title, date: date)
+  }
+
+  public func write(_ metadata: MeetingMetadata, to paths: MeetingPaths) throws {
+    try synchronized {
+      let encoder = JSONEncoder()
+      encoder.dateEncodingStrategy = .iso8601
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      let data = try encoder.encode(metadata)
+      try data.write(to: paths.metadata, options: .atomic)
+    }
+  }
+
+  public func read(from paths: MeetingPaths) throws -> MeetingMetadata {
+    try synchronized {
+      let data = try Data(contentsOf: paths.metadata)
+      let decoder = JSONDecoder()
+      decoder.dateDecodingStrategy = .iso8601
+      return try decoder.decode(MeetingMetadata.self, from: data)
+    }
+  }
+
+  /// 搜索等只需要转写的消费者不必读取纪要与全部历史。调用方应在后台执行文件 IO。
+  public func readTranscriptSnapshot(at paths: MeetingPaths) throws -> MeetingTranscriptSnapshot {
+    try synchronized {
+      try transcriptSnapshot(at: paths, metadata: read(from: paths))
+    }
+  }
+
+  /// Call with the metadata lock held and the metadata already read under that lock.
+  func transcriptSnapshot(at paths: MeetingPaths, metadata: MeetingMetadata) throws
+    -> MeetingTranscriptSnapshot
+  {
+    let data = fileManager.fileExists(atPath: paths.transcript.path)
+      ? try Data(contentsOf: paths.transcript) : nil
+    let text = data.flatMap { String(data: $0, encoding: .utf8) }
+    return MeetingTranscriptSnapshot(
+      metadata: metadata,
+      transcript: text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? text : nil,
+      transcriptFingerprint: data.map(MinutesFingerprint.hex)
+    )
+  }
+
+  public func verifiedTranscriptSource(at paths: MeetingPaths) throws -> VerifiedTranscriptSource {
+    try readTranscriptSnapshot(at: paths).verifiedSource
+  }
+
+  public func minutesInputFreshness(for artifact: MinutesArtifact, at paths: MeetingPaths) throws
+    -> MinutesInputFreshness
+  {
+    try synchronized {
+      let metadata = try read(from: paths)
+      guard let transcript = try? Data(contentsOf: paths.transcript), !transcript.isEmpty else {
+        return .unmarked
+      }
+      func textArtifact(_ url: URL) -> (url: URL, data: Data)? {
+        guard let data = try? Data(contentsOf: url),
+          let text = String(data: data, encoding: .utf8),
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          url != paths.minutes || !MinutesHistoryWriter.isQuickDraftPlaceholder(text)
+        else { return nil }
+        return (url, data)
+      }
+      let minutes: (url: URL, data: Data)?
+      switch artifact {
+      case .chinese: minutes = textArtifact(paths.minutes)
+      case .chineseFull: minutes = textArtifact(paths.minutesFull)
+      case .english: minutes = textArtifact(paths.minutesEnglish)
+      case .displayedChinese:
+        minutes = textArtifact(paths.minutesFull) ?? textArtifact(paths.minutes)
+      case .exportedChinese:
+        minutes = MeetingPackageExporter.activeChineseMinutes(at: paths, fileManager: fileManager)
+      case .onePager:
+        if let data = try? Data(contentsOf: paths.minutesStructured),
+          (try? StructuredArtifactCodec.decode(MeetingMinutesDocument.self, from: data)) != nil
+        {
+          minutes = (paths.minutesStructured, data)
+        } else {
+          minutes = textArtifact(paths.minutesFull) ?? textArtifact(paths.minutes)
+        }
+      }
+      guard let minutes else { return .unmarked }
+      if let fingerprint = metadata.minutesInputFingerprints?[minutes.url.lastPathComponent],
+        fingerprint.artifact == MinutesFingerprint.hex(of: minutes.data)
+      {
+        return fingerprint.transcript == MinutesFingerprint.hex(of: transcript) ? .current : .stale
+      }
+      return TranscriptHistoryWriter.hasReplacedTranscript(
+        at: paths, transcriptData: transcript, requirePreviousTranscript: true)
+        ? .possiblyStale : .unmarked
+    }
+  }
+
+  /// 与 publishTranscript 同锁，不能把较早列表元数据配到较晚正文上。
+  public func readDetailSnapshot(at paths: MeetingPaths) throws -> MeetingDetailSnapshot {
+    try synchronized {
+      let transcript = try readTranscriptSnapshot(at: paths)
+      func freshness(_ artifact: MinutesArtifact) -> MinutesInputFreshness {
+        (try? minutesInputFreshness(for: artifact, at: paths)) ?? .unmarked
+      }
+      return MeetingDetailSnapshot(
+        artifacts: MeetingArtifacts.read(from: paths, fileManager: fileManager),
+        transcript: transcript,
+        minutesFreshness: MinutesFreshnessSnapshot(
+          displayedChinese: freshness(.displayedChinese), english: freshness(.english),
+          onePager: freshness(.onePager), exportedChinese: freshness(.exportedChinese)))
+    }
+  }
+
+  private func requireTranscriptFingerprint(_ expected: String?, at paths: MeetingPaths) throws {
+    guard let expected else { return }
+    guard let data = try? Data(contentsOf: paths.transcript),
+      MinutesFingerprint.hex(of: data) == expected
+    else { throw MeetingStoreError.transcriptChanged }
+  }
+
+  /// 改会议名只更新 `meeting.json`。目录名是会议的稳定身份,录音、转写、笔记与纪要
+  /// 都可能正被其他任务持有,所以这里绝不移动目录或重写任何产物文件。可选的当前标题
+  /// 条件与写入共用同一把锁,避免后台自动命名覆盖同时发生的用户改名。
+  @discardableResult
+  public func renameMeeting(
+    to title: String,
+    at paths: MeetingPaths,
+    ifCurrentTitleIs expectedTitle: String? = nil,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedTitle.isEmpty else {
+      throw MeetingStoreError.emptyTitle
+    }
+    let trimmedExpectedTitle = expectedTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      if let trimmedExpectedTitle,
+        metadata.title.trimmingCharacters(in: .whitespacesAndNewlines)
+          != trimmedExpectedTitle
+      {
+        return metadata
+      }
+      guard metadata.title != trimmedTitle else {
+        return metadata
+      }
+      metadata.title = trimmedTitle
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  public func appendUsage(
+    _ usage: CloudUsageRecord,
+    to paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    ifCurrentRun run: PostMeetingRecoveryRun? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      try Self.requireCurrentRun(run, in: $0)
+      $0.cloudUsage.append(usage)
+    }
+  }
+
+  @discardableResult
+  public func recordBatchLanguageDecision(
+    _ decision: BatchLanguageDecision,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      $0.batchLanguageDecision = decision
+    }
+  }
+
+  @discardableResult
+  public func setSpeakerName(
+    _ name: String?,
+    for speakerLabel: String,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      let label = speakerLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !label.isEmpty else { return }
+      var names = $0.speakerNames ?? [:]
+      let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if trimmedName.isEmpty {
+        names.removeValue(forKey: label)
+      } else {
+        names[label] = trimmedName
+      }
+      $0.speakerNames = names.isEmpty ? nil : names
+    }
+  }
+
+  /// 客户/项目标签(08-17 R-b 数据层):`nil` = 不动该字段;非 nil 则 trim 后写入,
+  /// 修剪后为空即清除(字段回 nil,不写空值键)。只写 `meeting.json`,走既有元数据
+  /// 通道(原子写),不迁移、不重命名任何目录与文件。
+  @discardableResult
+  public func updateTags(
+    client: String? = nil,
+    project: String? = nil,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      if let client {
+        let trimmed = client.trimmingCharacters(in: .whitespacesAndNewlines)
+        $0.client = trimmed.isEmpty ? nil : trimmed
+      }
+      if let project {
+        let trimmed = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        $0.project = trimmed.isEmpty ? nil : trimmed
+      }
+    }
+  }
+
+  /// 拒绝一条认名建议(08-17 #7):记 `"<label>|<name>"`,该建议本场不再预填。
+  /// 只写 `meeting.json`;空集保持 nil(旧档无迁移),重复拒绝幂等。
+  @discardableResult
+  public func dismissSpeakerSuggestion(
+    label: String,
+    name: String,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmedLabel.isEmpty, !trimmedName.isEmpty else { return }
+      let key = "\(trimmedLabel)|\(trimmedName)"
+      var dismissed = $0.dismissedSpeakerSuggestions ?? []
+      guard !dismissed.contains(key) else { return }
+      dismissed.append(key)
+      $0.dismissedSpeakerSuggestions = dismissed
+    }
+  }
+
+  /// 勾掉或恢复会议页右栏的一条待办(owner 2026-09-22)。只写 `meeting.json`;
+  /// 全部取消写回 nil(旧档无迁移),重复勾或重复取消都幂等。
+  @discardableResult
+  public func setActionItemCompleted(
+    _ key: String,
+    completed: Bool,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      var keys = $0.completedActionItems ?? []
+      if completed {
+        guard !keys.contains(trimmed) else { return }
+        keys.append(trimmed)
+      } else {
+        keys.removeAll { $0 == trimmed }
+      }
+      $0.completedActionItems = keys.isEmpty ? nil : keys
+    }
+  }
+
+  /// 单段说话人更正(N2)。`name` 为空即撤销这一段的覆盖,回落到全局映射。
+  /// 与全局改名一样只写 `meeting.json`,`transcript.md` 一个字节都不碰。
+  public func setSpeakerOverride(
+    _ name: String?,
+    forSegment key: String,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmedKey.isEmpty else { return }
+      var overrides = $0.speakerOverrides ?? [:]
+      let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if trimmedName.isEmpty {
+        overrides.removeValue(forKey: trimmedKey)
+      } else {
+        overrides[trimmedKey] = trimmedName
+      }
+      $0.speakerOverrides = overrides.isEmpty ? nil : overrides
+    }
+  }
+
+  /// 精转提交权威转写时整表刷新来源统计；空结果会清掉上一轮统计。
+  @discardableResult
+  func recordSpeakerChannelStats(
+    _ stats: [String: SpeakerChannelStats],
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      $0.speakerChannelStats = stats.isEmpty ? nil : stats
+    }
+  }
+
+  /// 精转提交权威转写时整表刷新句级声学观测；空结果清掉上一轮观测。
+  @discardableResult
+  func recordSpeakerAcousticObservations(
+    _ observations: [String: [SpeakerAcousticObservation]],
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      $0.speakerAcousticObservations = observations.isEmpty ? nil : observations
+    }
+  }
+
+  /// 录制中整表刷新麦克风暂停区间；空数组恢复为旧档兼容的 nil。
+  @discardableResult
+  public func recordMicrophonePauseIntervals(
+    _ intervals: [MicrophonePauseInterval],
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      $0.microphonePauseIntervals = intervals.isEmpty ? nil : intervals
+    }
+  }
+
+  /// 录制中整表刷新睡眠暂停记录；空数组恢复为旧档兼容的 nil。
+  @discardableResult
+  public func recordSleepPauses(
+    _ pauses: [SleepPause],
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      $0.sleepPauses = pauses.isEmpty ? nil : pauses
+    }
+  }
+
+  /// 录制中刷新系统声录制范围（开录、扩集、回退时）；只写 `meeting.json`。
+  @discardableResult
+  public func recordSystemAudioScope(
+    _ scope: SystemAudioScopeRecord,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) { $0.systemAudioScope = scope }
+  }
+
+  /// 新增一段纪要排除区间；只写 `meeting.json`，不触碰权威转写或母带。
+  @discardableResult
+  public func addExcludedRange(
+    start: TimeInterval,
+    end: TimeInterval? = nil,
+    reason: String? = nil,
+    origin: String,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil,
+    transcriptLineKeys: [String]? = nil
+  ) throws -> ExcludedRange {
+    let excludedRange = ExcludedRange(
+      start: start,
+      end: end,
+      reason: reason,
+      origin: origin,
+      transcriptLineKeys: transcriptLineKeys
+    )
+    _ = try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      var ranges = $0.excludedRanges ?? []
+      ranges.append(excludedRange)
+      $0.excludedRanges = ranges
+    }
+    return excludedRange
+  }
+
+  /// 给会中尚未封口的排除区间补上结束时刻；找不到 id 时保持原样。
+  @discardableResult
+  public func closeExcludedRange(
+    id: UUID,
+    end: TimeInterval,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard
+        var ranges = $0.excludedRanges,
+        let index = ranges.firstIndex(where: { $0.id == id })
+      else {
+        return
+      }
+      ranges[index].end = end
+      $0.excludedRanges = ranges
+    }
+  }
+
+  @discardableResult
+  public func removeExcludedRange(
+    id: UUID,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      guard var ranges = $0.excludedRanges else { return }
+      ranges.removeAll { $0.id == id }
+      $0.excludedRanges = ranges.isEmpty ? nil : ranges
+    }
+  }
+
+  /// `label` 必须是权威转写里的原始说话人标签；为空时不写入。
+  @discardableResult
+  public func setSpeakerExcluded(
+    _ label: String,
+    excluded: Bool,
+    at paths: MeetingPaths,
+    expectedTranscriptFingerprint: String? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try requireTranscriptFingerprint(expectedTranscriptFingerprint, at: paths)
+      let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      var speakers = $0.excludedSpeakers ?? []
+      if excluded {
+        if !speakers.contains(trimmed) {
+          speakers.append(trimmed)
+        }
+      } else {
+        speakers.removeAll { $0 == trimmed }
+      }
+      $0.excludedSpeakers = speakers.isEmpty ? nil : speakers
+    }
+  }
+
+  @discardableResult
+  public func clearPostMeetingDiagnostics(at paths: MeetingPaths) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.hasCloudRunAwaitingFirstRequest,
+        PostMeetingRecoveryBinding(metadata: $0)?.action != .resubmit
+      else { return }
+      $0.clearPostMeetingDiagnostics()
+    }
+  }
+
+  /// Persist the new admission while the preceding run still owns its metadata and output files.
+  func admitCloudRerun(
+    at paths: MeetingPaths, expecting binding: PostMeetingRecoveryBinding? = nil, intent: String? = nil
+  ) throws -> UUID? {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireRecoveryBinding(binding, in: metadata)
+      guard !metadata.finalized else { throw MeetingStoreError.finalized }
+      // D3 already has durable protection. This attempt does not own that protection.
+      guard !metadata.hasCloudRunAwaitingFirstRequest,
+        PostMeetingRecoveryBinding(metadata: metadata)?.action != .resubmit
+      else { return nil }
+      let admission = CloudRerunAdmission(id: UUID(), intent: intent)
+      metadata.cloudRerunAdmitted = admission
+      try write(metadata, to: paths)
+      return admission.id
+    }
+  }
+
+  /// After the new generation begins, the pipeline owns settlement.
+  func settleCloudRerunAdmission(
+    _ claim: UUID, at paths: MeetingPaths,
+    failure: (reason: String, cause: PostMeetingFailureCause?)? = nil
+  ) throws {
+    try synchronized {
+      var metadata = try read(from: paths)
+      guard metadata.cloudRerunAdmitted?.id == claim else { return }
+      metadata.cloudRerunAdmitted = nil
+      // A preceding run with recorded jobs still owns the persisted result and diagnostics.
+      if let failure, metadata.postMeetingRecoveryJobs.isEmpty {
+        Self.markPostMeetingFailed(&metadata, reason: failure.reason, cause: failure.cause, at: Date())
+      }
+      try write(metadata, to: paths)
+    }
+  }
+
+  @discardableResult
+  public func beginPostMeetingProcessing(
+    at paths: MeetingPaths, startingCloudTranscription: Bool = false,
+    runIntent: String? = nil, language: BatchLanguageDecision? = nil,
+    replacingRecovery binding: PostMeetingRecoveryBinding? = nil, cloudRerunAdmission: UUID? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      try Self.requireRecoveryBinding(binding, in: $0)
+      if let cloudRerunAdmission, $0.cloudRerunAdmitted?.id != cloudRerunAdmission {
+        throw PostMeetingRecoveryError.superseded
+      }
+      let admitted = $0.cloudRerunAdmitted
+      $0.clearPostMeetingDiagnostics()
+      let highestGeneration = max(
+        $0.postMeetingRunGeneration ?? 0,
+        ($0.postMeetingRemoteObjects ?? []).compactMap(\.runGeneration).max() ?? 0
+      )
+      $0.cloudRerunAdmitted = nil
+      $0.postMeetingRunGeneration = highestGeneration + 1
+      $0.postMeetingRunIntent = admitted == nil ? runIntent : admitted?.intent
+      if let language { $0.batchLanguageDecision = language }
+      $0.status = .processing
+      // 云端管线用首条阶段接替准入标记，与新代次一起落盘。
+      if startingCloudTranscription { $0.appendPostMeetingStage("processingStarted") }
+    }
+  }
+
+  /// Starts the local run atomically, while preserving the preceding cloud evidence.
+  func beginPostMeetingProcessing(at paths: MeetingPaths, liveTranscript expected: PostMeetingRecoveryRun)
+    throws -> MeetingMetadata
+  {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRun(expected, in: $0)
+      $0.clearPostMeetingFailureBanner()
+      $0.postMeetingStageHistory = nil
+      $0.postMeetingRunIntent = nil
+      $0.status = .processing
+      $0.appendPostMeetingStage("processingStarted", detail: TranscriptSource.liveTranscript)
+    }
+  }
+
+  /// 续查开始只清失败横幅并恢复 processing；绝不能调用 `clearPostMeetingDiagnostics()`，
+  /// 因为 request_id 正是跨重启继续查询的唯一任务身份。
+  @discardableResult
+  public func beginPostMeetingRecovery(
+    _ candidate: PostMeetingRecoveryCandidate
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: candidate.paths) {
+      try Self.requireCurrentRecovery(candidate, in: $0)
+      try Self.requireRecoveryBinding(candidate.binding, in: $0)
+      $0.postMeetingFailureReason = nil
+      $0.postMeetingFailureLogID = nil
+      $0.postMeetingFailureCause = nil
+      $0.postMeetingFailedAt = nil
+      $0.status = .processing
+    }
+  }
+
+  /// 云端返回后、任何产物写盘前都重新读 meeting.json 做同一份快照校验。
+  @discardableResult
+  public func requireCurrentPostMeetingRecovery(
+    _ candidate: PostMeetingRecoveryCandidate
+  ) throws -> MeetingMetadata {
+    try synchronized {
+      let metadata = try read(from: candidate.paths)
+      try Self.requireCurrentRecovery(candidate, in: metadata)
+      return metadata
+    }
+  }
+
+  @discardableResult
+  public func recordPostMeetingRequestID(
+    _ requestID: String,
+    source: AudioSource,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      switch source {
+      case .me:
+        $0.postMeetingMicrophoneRequestID = requestID
+      case .others:
+        $0.postMeetingSystemRequestID = requestID
+      }
+    }
+  }
+
+  /// 提交成功的证据一次落盘(08-13 可观测单 R2):实际任务身份(provider 可能忽略注入
+  /// 或返回服务端 task_id,以返回值为准覆盖)、提交时刻与「submitted」阶段事件同一笔写入,
+  /// 避免两次写盘之间进程死亡留下「已提交却无凭据」的半状态。
+  @discardableResult
+  public func recordPostMeetingSubmission(
+    requestID: String,
+    source: AudioSource,
+    submittedAt: Date = Date(),
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      switch source {
+      case .me:
+        $0.postMeetingMicrophoneRequestID = requestID
+      case .others:
+        $0.postMeetingSystemRequestID = requestID
+      }
+      $0.postMeetingSubmittedAt = submittedAt
+      Self.removePendingSubmission(for: source, in: &$0)
+      $0.appendPostMeetingStage(
+        "submitted",
+        at: submittedAt,
+        detail: "request_id 后 8 位:\(String(requestID.suffix(8)))"
+      )
+    }
+  }
+
+  /// 票 27:提交请求发出**之前**一笔写入任务身份、「未确认提交」记录与 `submitting` 阶段。
+  /// 写不进去就不提交(调用方按提交前失败处理)。此后进程死掉、超时或断线,启动时都按原 ID 去查。
+  @discardableResult
+  public func recordPostMeetingSubmissionAttempt(
+    _ attempt: PostMeetingPendingSubmission,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      switch attempt.source {
+      case .me:
+        $0.postMeetingMicrophoneRequestID = attempt.requestID
+      case .others:
+        $0.postMeetingSystemRequestID = attempt.requestID
+      }
+      Self.removePendingSubmission(for: attempt.source, in: &$0)
+      $0.postMeetingPendingSubmissions = ($0.postMeetingPendingSubmissions ?? []) + [attempt]
+      $0.appendPostMeetingStage("submitting", at: attempt.sentAt)
+    }
+  }
+
+  /// 火山明确拒绝了这笔提交(或确认没受理、本轮不再重交):删掉「未确认提交」记录。
+  @discardableResult
+  public func clearPostMeetingSubmissionAttempt(
+    source: AudioSource,
+    detail: String,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      Self.removePendingSubmission(for: source, in: &$0)
+      $0.appendPostMeetingStage("submitRejected", detail: detail)
+    }
+  }
+
+  /// 提交结果不明,本轮暂时查不清(查询失败):记一条阶段,「未确认提交」记录原样留着。
+  @discardableResult
+  public func recordPostMeetingSubmissionUnresolved(
+    detail: String,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard metadata.appendPostMeetingStage("submitUncertain", detail: detail) else {
+        return metadata
+      }
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  /// 启动恢复按原 ID 查到了任务(票 27):每个来源换成确认后的任务身份(日语会议没交上的分段写成
+  /// 占位)、删「未确认提交」记录、补提交时刻,和「submitConfirmed」阶段一笔写入。
+  /// 仍要求续查快照没被取代(用户没在这期间手动重转)。
+  @discardableResult
+  public func confirmPostMeetingSubmissions(
+    _ confirmed: [(source: AudioSource, requestID: String, sentAt: Date)],
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      for item in confirmed {
+        switch item.source {
+        case .me:
+          $0.postMeetingMicrophoneRequestID = item.requestID
+        case .others:
+          $0.postMeetingSystemRequestID = item.requestID
+        }
+        Self.removePendingSubmission(for: item.source, in: &$0)
+        $0.postMeetingSubmittedAt = $0.postMeetingSubmittedAt ?? item.sentAt
+        $0.appendPostMeetingStage(
+          "submitConfirmed",
+          detail: "request_id 后 8 位:\(String(item.requestID.suffix(8)))")
+      }
+    }
+  }
+
+  /// 精转用量按 request_id 只记一次(票 27):提交结果不明后又确认受理、或重交撞上 45000001 再查到
+  /// 原任务时,不给同一个任务记第二笔。`passes` 是这个任务计费的音频遍数(日语会议 2)。
+  @discardableResult
+  public func appendBatchUsageIfAbsent(
+    _ usage: CloudUsageRecord,
+    passes: Int,
+    to paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      if let requestID = usage.requestID,
+        $0.cloudUsage.contains(where: { $0.role == .batchASR && $0.requestID == requestID })
+      {
+        return
+      }
+      for _ in 0..<max(1, passes) {
+        var record = CloudUsageRecord(
+          role: usage.role, provider: usage.provider, model: usage.model,
+          audioDurationSeconds: usage.audioDurationSeconds)
+        record.requestID = usage.requestID
+        $0.cloudUsage.append(record)
+      }
+    }
+  }
+
+  private static func removePendingSubmission(
+    for source: AudioSource, in metadata: inout MeetingMetadata
+  ) {
+    guard var pending = metadata.postMeetingPendingSubmissions else { return }
+    pending.removeAll { $0.source == source }
+    metadata.postMeetingPendingSubmissions = pending.isEmpty ? nil : pending
+  }
+
+  /// 追加一条精转阶段事件(08-13 可观测单 R2)。相邻同名去重且**去重时不写盘**——
+  /// 轮询期每 30s 调一次,只有 vendorState 真变化才落一笔。
+  @discardableResult
+  public func appendPostMeetingStageEvent(
+    _ stage: String,
+    detail: String? = nil,
+    timestamp: Date = Date(),
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard metadata.appendPostMeetingStage(stage, at: timestamp, detail: detail) else {
+        return metadata
+      }
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  /// 上传前记一笔「待清理」。同一存储上的同名同址对象(重新精转)重置为待清理并更新代次与登记时间,
+  /// 不重复记;换桶或换账号时 `objectURL` 不同,分别记账。旧代次不得覆盖已有更高代次。
+  @discardableResult
+  public func recordPostMeetingRemoteUpload(
+    _ object: StoredObject,
+    storageProviderID: String,
+    runGeneration: Int? = nil,
+    registeredAt: Date = Date(),
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      let resolvedGeneration = runGeneration ?? $0.postMeetingRunGeneration
+      var objects = $0.postMeetingRemoteObjects ?? []
+      let existing = objects.first(where: { $0.refers(to: object) })
+      if let existing,
+        let existingGeneration = existing.runGeneration,
+        let incomingGeneration = resolvedGeneration,
+        incomingGeneration < existingGeneration
+      {
+        return
+      }
+      let registered = PostMeetingRemoteObject(
+        storageProviderID: storageProviderID,
+        identifier: object.identifier,
+        objectURL: object.objectURL,
+        runGeneration: resolvedGeneration,
+        registeredAt: Self.ledgerTimestamp(registeredAt))
+      if let existing {
+        RemoteObjectLedger.checkReplacement(of: existing, with: registered)
+      }
+      objects.removeAll { $0.refers(to: object) }
+      objects.append(registered)
+      $0.postMeetingRemoteObjects = objects
+      $0.remoteAudioCleanupNoticeDismissed = nil
+    }
+  }
+
+  /// 签名完成后、提交之前再登记一次时间(票 06):火山拿到的签名地址都签在这次写入之前,
+  /// 保留期上界从这里算。只更新同址、同代次的待清理条目,时间只增不减。写盘失败由调用方按提交前失败处理。
+  @discardableResult
+  public func recordPostMeetingRemoteSigning(
+    _ objects: [StoredObject],
+    runGeneration: Int?,
+    signedAt: Date = Date(),
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    let stamp = Self.ledgerTimestamp(signedAt)
+    return try mutateMetadata(at: paths) {
+      guard var ledger = $0.postMeetingRemoteObjects else { return }
+      for index in ledger.indices {
+        let entry = ledger[index]
+        guard entry.state == .pending, entry.runGeneration == runGeneration,
+          objects.contains(where: { entry.refers(to: $0) })
+        else { continue }
+        ledger[index].registeredAt = max(entry.registeredAt ?? stamp, stamp)
+        RemoteObjectLedger.checkReplacement(of: entry, with: ledger[index])
+      }
+      $0.postMeetingRemoteObjects = ledger
+    }
+  }
+
+  /// `meeting.json` 的日期是 ISO8601 秒精度,写盘会截掉小数秒。登记时间向上取整到整秒,
+  /// 保证落盘值不早于真实时刻(否则过期判断可能早于签名地址失效最多 1 秒)。
+  static func ledgerTimestamp(_ date: Date) -> Date {
+    Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.up))
+  }
+
+  /// 发删除请求前复核账本与续查快照:同址条目仍为待清理且代次未变(续查时任务号未被替换)才允许发删。
+  public func canDeleteRemoteObject(
+    _ target: PostMeetingRemoteCleanupTarget,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) -> Bool {
+    (try? synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard let objects = metadata.postMeetingRemoteObjects else { return false }
+      return objects.contains { target.matches($0) && $0.state == .pending }
+    }) ?? false
+  }
+
+  /// 升级前无账本旧会议按名删除前的复核:续查仍未被抢占且账本里没有同址新上传条目才允许发删。
+  public func canDeleteUnrecordedRemoteObject(
+    _ object: StoredObject,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) -> Bool {
+    (try? synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard let objects = metadata.postMeetingRemoteObjects else { return true }
+      return !objects.contains { $0.refers(to: object) }
+    }) ?? false
+  }
+
+  /// 记一轮清理结果并核对代次:只有账本里同址条目的 `runGeneration` 仍与发删时的代次一致才更新
+  /// (过期删除的目标还核对登记时间,票 06),
+  /// 防止上一轮延迟回执把新一轮同名覆盖的条目标成已删除或写入旧失败原因。
+  /// 失败回执只写到仍待清理的条目上(可靠性票 26):双声道续查两路各删同一批对象时,一路删成并记已删除后,
+  /// 另一路整批写回的旧失败不得把它改回待清理。只有确认删除成功(含 404)才记已删除,同代次之后的失败已无意义。
+  @discardableResult
+  public func recordPostMeetingRemoteCleanup(
+    deleted: [PostMeetingRemoteCleanupTarget],
+    failed: [(PostMeetingRemoteCleanupTarget, PostMeetingRemoteObject.CleanupFailure)],
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard var objects = metadata.postMeetingRemoteObjects,
+        !deleted.isEmpty || !failed.isEmpty
+      else {
+        return metadata
+      }
+      for index in objects.indices {
+        let entry = objects[index]
+        if deleted.contains(where: { $0.matches(entry) }) {
+          objects[index].state = .deleted
+          objects[index].lastFailure = nil
+        } else if entry.state == .pending,
+          let failure = failed.first(where: { $0.0.matches(entry) })
+        {
+          objects[index].state = .pending
+          objects[index].lastFailure = failure.1
+        }
+        RemoteObjectLedger.checkReplacement(of: entry, with: objects[index])
+      }
+      let clearedDismissal =
+        !objects.contains(where: { $0.state == .pending })
+        && metadata.remoteAudioCleanupNoticeDismissed != nil
+      // 自动重试每次启动都会跑,删不到的原因没变时不重写 meeting.json。
+      guard objects != metadata.postMeetingRemoteObjects || clearedDismissal else {
+        return metadata
+      }
+      metadata.postMeetingRemoteObjects = objects
+      if clearedDismissal {
+        metadata.remoteAudioCleanupNoticeDismissed = nil
+      }
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  @discardableResult
+  public func appendPostMeetingFailureAttempt(
+    source: AudioSource,
+    requestID: String,
+    detail: String,
+    failedAt: Date = Date(),
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      var attempts = $0.postMeetingFailureAttempts ?? []
+      attempts.append(
+        PostMeetingFailureAttempt(
+          source: source,
+          requestID: requestID,
+          detail: detail,
+          logID: Self.logID(in: detail),
+          failedAt: failedAt
+        )
+      )
+      $0.postMeetingFailureAttempts = attempts
+    }
+  }
+
+  /// 恢复续查拿到供应商终态失败时，把对账尝试与既有失败横幅一次落盘。
+  /// 避免两次写盘之间再次退出后留下“已有终态失败、却仍是 processing”的半状态。
+  @discardableResult
+  public func failPostMeetingRecoveryJob(
+    source: AudioSource,
+    requestID: String,
+    detail: String,
+    reason: String,
+    failedAt: Date = Date(),
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      var attempts = $0.postMeetingFailureAttempts ?? []
+      attempts.append(
+        PostMeetingFailureAttempt(
+          source: source,
+          requestID: requestID,
+          detail: detail,
+          logID: Self.logID(in: detail),
+          failedAt: failedAt
+        )
+      )
+      $0.postMeetingFailureAttempts = attempts
+      $0.status = .failed
+      $0.postMeetingFailureCause = PostMeetingFailureAdvice.volcengine(
+        code: PostMeetingFailureAdvice.volcengineCode(in: detail))
+      $0.postMeetingFailureReason = reason
+      $0.postMeetingFailureLogID = Self.logID(in: reason)
+      $0.postMeetingFailedAt = failedAt
+      if expected.run != nil { $0.postMeetingRunIntent = nil }
+      if $0.postMeetingStageHistory != nil {
+        $0.appendPostMeetingStage("failed", at: failedAt, detail: reason)
+      }
+    }
+  }
+
+  /// 成功收尾**不再清任务身份**(08-13 可观测单 R2):request_id、submittedAt 与阶段史
+  /// 长期保留在 meeting.json 作对账凭据;只清失败横幅与局部缺失提示,并原子补一条
+  /// 「done」阶段事件。已 completed 的会议不会再被启动扫描当 pending(状态守卫在先)。
+  @discardableResult
+  public func finishPostMeetingProcessing(
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    ifCurrentRun run: PostMeetingRecoveryRun? = nil,
+    automaticMinutesFailures: [PartialArtifactFailure]? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      try Self.requireCurrentRun(run, in: $0)
+      $0.clearPostMeetingFailureBanner()
+      if run != nil || expected?.run != nil { $0.postMeetingRunIntent = nil }
+      if let automaticMinutesFailures {
+        $0.markAutomaticMinutesAttempted()
+        $0.partialArtifactFailures = automaticMinutesFailures.isEmpty ? nil : automaticMinutesFailures
+      }
+      if !$0.finalized {
+        $0.status = .completed
+      }
+      if $0.postMeetingStageHistory != nil {
+        $0.appendPostMeetingStage("done")
+      }
+    }
+  }
+
+  /// 主产物已成功、附加产物失败时落盘局部缺失记录。
+  ///
+  /// **红线**:只写 `partialArtifactFailures`,绝不触碰 `postMeetingFailureAttempts`——
+  /// attempts 是续查终态失败账本;往这里塞会让启动自动续查把会议当「已终态失败」跳过。
+  @discardableResult
+  public func recordPartialArtifactFailures(
+    _ failures: [PartialArtifactFailure],
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      guard !$0.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      guard !failures.isEmpty else {
+        $0.partialArtifactFailures = nil
+        return
+      }
+      $0.partialArtifactFailures = failures
+    }
+  }
+
+  /// 附加产物重试成功后清掉对应局部失败条目。
+  @discardableResult
+  public func clearPartialArtifactFailure(
+    artifact: String,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      $0.clearPartialArtifactFailure(artifact: artifact)
+    }
+  }
+
+  /// 纪要 LLM 调用失败留痕(08-20 传输韧性单 R2):每一跳失败追加一条,只追加不清理。
+  ///
+  /// **红线**:与 `recordPartialArtifactFailures` 同款——绝不触碰
+  /// `postMeetingFailureAttempts`,那是 ASR 续查终态账本,写错会让启动自动续查
+  /// 把会议当「已终态失败」跳过。
+  @discardableResult
+  public func appendMinutesFailure(
+    _ failure: MinutesFailureAttempt,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      var attempts = $0.minutesFailureAttempts ?? []
+      attempts.append(failure)
+      $0.minutesFailureAttempts = attempts
+    }
+  }
+
+  /// 散会时把会中出过的问题并进 meeting.json(按类别加原因合并,次数相加)。
+  /// 已定稿的会议也照写:这是事实留痕,不改纪要。
+  @discardableResult
+  public func recordInMeetingFailures(
+    _ records: [InMeetingFailureRecord],
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    guard !records.isEmpty else { return try read(from: paths) }
+    return try mutateMetadata(at: paths) {
+      $0.inMeetingFailures = InMeetingFailureRecord.merging($0.inMeetingFailures ?? [], with: records)
+    }
+  }
+
+  /// `cause` 跟着它被记下时的那句 `reason` 走:管线带着失败步骤先写一次精确原因,
+  /// 协调者随后用同一句 reason 兜底再写时不得把它覆盖成不分步骤的结果。
+  @discardableResult
+  public func failPostMeetingProcessing(
+    reason: String,
+    cause: PostMeetingFailureCause? = nil,
+    failedAt: Date = Date(),
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    ifCurrentRun run: PostMeetingRecoveryRun? = nil,
+    automaticMinutesAttempted: Bool = false
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      try Self.requireCurrentRecovery(expected, in: $0)
+      try Self.requireCurrentRun(run, in: $0)
+      guard !$0.finalized else { return }
+      if automaticMinutesAttempted { $0.markAutomaticMinutesAttempted() }
+      Self.markPostMeetingFailed(&$0, reason: reason, cause: cause, at: failedAt)
+      if (run != nil || expected?.run != nil),
+        $0.hasTerminalFailureForCurrentPostMeetingJobs
+          || ($0.postMeetingRecoveryJobs.isEmpty && !$0.hasCloudRunAwaitingFirstRequest)
+      {
+        $0.postMeetingRunIntent = nil
+      }
+    }
+  }
+
+  private static func markPostMeetingFailed(
+    _ metadata: inout MeetingMetadata, reason: String, cause: PostMeetingFailureCause?, at failedAt: Date
+  ) {
+    guard !metadata.finalized else { return }
+    let keepsRecordedCause =
+      metadata.postMeetingFailureReason == reason && metadata.postMeetingFailureCause != nil
+    if !keepsRecordedCause { metadata.postMeetingFailureCause = cause }
+    metadata.status = .failed
+    metadata.postMeetingFailureReason = reason
+    metadata.postMeetingFailureLogID = Self.logID(in: reason)
+    metadata.postMeetingFailedAt = failedAt
+    if metadata.postMeetingStageHistory != nil {
+      metadata.appendPostMeetingStage("failed", at: failedAt, detail: reason)
+    }
+  }
+
+  @discardableResult
+  public func mutateMetadata(
+    at paths: MeetingPaths,
+    _ mutation: (inout MeetingMetadata) throws -> Void
+  ) throws -> MeetingMetadata {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try mutation(&metadata)
+      try write(metadata, to: paths)
+      return metadata
+    }
+  }
+
+  @discardableResult
+  public func setFinalized(
+    _ finalized: Bool,
+    at paths: MeetingPaths
+  ) throws -> MeetingMetadata {
+    try mutateMetadata(at: paths) {
+      $0.finalized = finalized
+    }
+  }
+
+  /// 在与 `setFinalized` 相同的锁内检查定稿状态并提交正式版，防止应用内的
+  /// “定稿”动作与自动生成发生 check-then-write 竞态。可选 sidecar 只在正文被接受后
+  /// 原子写入,并与定稿检查共用这把锁;调用方传已经编码好的通用 `Data`,Store 不依赖业务类型。
+  /// sidecar 失败时正文恢复到写前字节，避免新 Markdown 与旧 JSON 静默配对。
+  public func commitFormalMinutes(
+    _ content: String,
+    expectedQuickDraft: String,
+    structuredSidecar: Data? = nil,
+    inputTranscriptFingerprint: String? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> Bool {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      let currentDraft = try String(contentsOf: paths.minutes, encoding: .utf8)
+      let wroteMinutesFull = currentDraft != expectedQuickDraft
+      let target = wroteMinutesFull ? paths.minutesFull : paths.minutes
+      var shouldWriteTarget = true
+      if wroteMinutesFull, fileManager.fileExists(atPath: target.path) {
+        let existing = try String(contentsOf: target, encoding: .utf8)
+        guard existing == content else {
+          throw MeetingStoreError.editedFormalMinutesAlreadyExists
+        }
+        shouldWriteTarget = false
+      }
+
+      let targetExisted = fileManager.fileExists(atPath: target.path)
+      let previousTarget = targetExisted ? try Data(contentsOf: target) : nil
+      var didWriteTarget = false
+      do {
+        if shouldWriteTarget {
+          try Data(content.utf8).write(to: target, options: .atomic)
+          didWriteTarget = true
+        }
+        if let structuredSidecar {
+          try structuredSidecar.write(to: paths.minutesStructured, options: .atomic)
+        }
+      } catch {
+        guard didWriteTarget else { throw error }
+        do {
+          if let previousTarget {
+            try previousTarget.write(to: target, options: .atomic)
+          } else if fileManager.fileExists(atPath: target.path) {
+            try fileManager.removeItem(at: target)
+          }
+        } catch {
+          throw MeetingStoreError.formalMinutesPairRecoveryFailed
+        }
+        throw error
+      }
+      try recordMinutesInputs(
+        content: content, target: target, structuredSidecar: structuredSidecar,
+        transcriptFingerprint: inputTranscriptFingerprint, metadata: metadata, at: paths)
+      return wroteMinutesFull
+    }
+  }
+
+  public func commitEnglishMinutes(
+    _ content: String,
+    inputTranscriptFingerprint: String? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      try Data(content.utf8).write(to: paths.minutesEnglish, options: .atomic)
+      try recordMinutesInputs(
+        content: content, target: paths.minutesEnglish,
+        transcriptFingerprint: inputTranscriptFingerprint, metadata: metadata, at: paths)
+    }
+  }
+
+  /// 英文流式临时文件:`minutes-en.md.partial`。不进版本历史(既有产品决策)。
+  public func englishMinutesStreamingPartialURL(at paths: MeetingPaths) -> URL {
+    paths.minutesEnglish.appendingPathExtension(MinutesHistoryWriter.streamingPartialSuffix)
+  }
+
+  /// 英文触发生成即建临时文件;定稿只写 `minutes-en.md`,绝不碰 `minutes.md`。
+  public func beginStreamingEnglishMinutes(
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws -> URL {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      let partial = englishMinutesStreamingPartialURL(at: paths)
+      try fileManager.createDirectory(
+        at: partial.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+      try Data().write(to: partial, options: .atomic)
+      return partial
+    }
+  }
+
+  public func writeStreamingEnglishMinutes(
+    _ content: String,
+    partialURL: URL
+  ) throws {
+    try Data(content.utf8).write(to: partialURL, options: .atomic)
+  }
+
+  public func finalizeStreamingEnglishMinutes(
+    _ content: String,
+    partialURL: URL,
+    inputTranscriptFingerprint: String? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      try Data(content.utf8).write(to: paths.minutesEnglish, options: .atomic)
+      try recordMinutesInputs(
+        content: content, target: paths.minutesEnglish,
+        transcriptFingerprint: inputTranscriptFingerprint, metadata: metadata, at: paths)
+      try? fileManager.removeItem(at: partialURL)
+    }
+  }
+
+  /// 分步「生成纪要」的中文落盘:覆盖 `minutes.md` + 写 `minutes.json` + 入版本历史。
+  /// 不再写 `minutes-full.md`。生成前若 `minutes.md` 与历史最新版不一致,先归档为
+  /// `userEdited`(速记占位与空历史下的速记不入版本)。
+  public func commitGeneratedChineseMinutes(
+    _ content: String,
+    structuredSidecar: Data?,
+    document: MeetingMinutesDocument?,
+    inputTranscriptFingerprint: String? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    now: Date = Date()
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+
+      let writer = MinutesHistoryWriter(
+        directory: paths.minutesHistory,
+        fileManager: fileManager
+      )
+      try archiveUserEditedMinutesIfNeeded(
+        writer: writer,
+        paths: paths,
+        now: now
+      )
+
+      try writer.write(
+        content: content,
+        source: .generated,
+        document: document,
+        date: now
+      )
+      try Data(content.utf8).write(to: paths.minutes, options: .atomic)
+      if let structuredSidecar {
+        try structuredSidecar.write(to: paths.minutesStructured, options: .atomic)
+      }
+      try recordMinutesInputs(
+        content: content, target: paths.minutes, structuredSidecar: structuredSidecar,
+        transcriptFingerprint: inputTranscriptFingerprint, metadata: metadata, at: paths)
+    }
+  }
+
+  /// 中文流式:先归档可能的用户编辑,再建 `NNN-HHMMSS.md.partial`。
+  public func beginStreamingChineseMinutes(
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    now: Date = Date()
+  ) throws -> StreamingChineseMinutesSession {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      let writer = MinutesHistoryWriter(
+        directory: paths.minutesHistory,
+        fileManager: fileManager
+      )
+      try archiveUserEditedMinutesIfNeeded(
+        writer: writer,
+        paths: paths,
+        now: now
+      )
+      return try writer.beginStreamingPartial(date: now)
+    }
+  }
+
+  public func writeStreamingChineseMinutes(
+    _ content: String,
+    session: StreamingChineseMinutesSession
+  ) throws {
+    let writer = MinutesHistoryWriter(
+      directory: session.partialURL.deletingLastPathComponent(),
+      fileManager: fileManager
+    )
+    try writer.writeStreamingContent(content, session: session)
+  }
+
+  /// 定稿中文流式:sidecar → 正式历史 md → 删 partial → 覆盖 minutes.md (+ 可选 structured)。
+  public func finalizeStreamingChineseMinutes(
+    session: StreamingChineseMinutesSession,
+    content: String,
+    structuredSidecar: Data?,
+    document: MeetingMinutesDocument?,
+    inputTranscriptFingerprint: String? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      let writer = MinutesHistoryWriter(
+        directory: paths.minutesHistory,
+        fileManager: fileManager
+      )
+      try writer.finalizeStreaming(
+        session: session,
+        content: content,
+        source: .generated,
+        document: document
+      )
+      try Data(content.utf8).write(to: paths.minutes, options: .atomic)
+      if let structuredSidecar {
+        try structuredSidecar.write(to: paths.minutesStructured, options: .atomic)
+      }
+      try recordMinutesInputs(
+        content: content, target: paths.minutes, structuredSidecar: structuredSidecar,
+        transcriptFingerprint: inputTranscriptFingerprint, metadata: metadata, at: paths)
+    }
+  }
+
+  private func recordMinutesInputs(
+    content: String, target: URL, structuredSidecar: Data? = nil,
+    transcriptFingerprint: String?, metadata: MeetingMetadata, at paths: MeetingPaths
+  ) throws {
+    var updated = metadata
+    var inputs = metadata.minutesInputFingerprints ?? [:]
+    func record(_ data: Data, for url: URL) {
+      inputs[url.lastPathComponent] = transcriptFingerprint.map {
+        MinutesInputFingerprint(transcript: $0, artifact: MinutesFingerprint.hex(of: data))
+      }
+    }
+    record(Data(content.utf8), for: target)
+    if let structuredSidecar { record(structuredSidecar, for: paths.minutesStructured) }
+    updated.minutesInputFingerprints = inputs.isEmpty ? nil : inputs
+    if updated.minutesInputFingerprints != metadata.minutesInputFingerprints {
+      try write(updated, to: paths)
+    }
+  }
+
+  private func archiveUserEditedMinutesIfNeeded(
+    writer: MinutesHistoryWriter,
+    paths: MeetingPaths,
+    now: Date
+  ) throws {
+    let currentMinutes =
+      (try? String(contentsOf: paths.minutes, encoding: .utf8)) ?? ""
+    let latestHistory = writer.latestContent()
+    let normalizedCurrent = MinutesHistoryWriter.normalizeForComparison(currentMinutes)
+
+    if let latestHistory {
+      let normalizedLatest = MinutesHistoryWriter.normalizeForComparison(latestHistory)
+      if !normalizedCurrent.isEmpty, normalizedCurrent != normalizedLatest {
+        try writer.write(
+          content: currentMinutes,
+          source: .userEdited,
+          document: nil,
+          date: now
+        )
+      }
+    } else if !normalizedCurrent.isEmpty,
+      !MinutesHistoryWriter.isQuickDraftPlaceholder(currentMinutes)
+    {
+      // 老会议首次生成:盘上已有完整/编辑过的纪要但无历史,先归档再写新版。
+      try writer.write(
+        content: currentMinutes,
+        source: .userEdited,
+        document: nil,
+        date: now.addingTimeInterval(-1)
+      )
+    }
+  }
+
+  public func commitQuickDraftIfAbsent(
+    _ content: String,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      guard !fileManager.fileExists(atPath: paths.minutes.path) else {
+        return
+      }
+      try Data(content.utf8).write(to: paths.minutes, options: .atomic)
+    }
+  }
+
+  /// 权威转写已落盘后，把仍存在的速记占位切到“可生成正式版”。
+  /// 只替换已知占位行，用户在速记正文里的编辑原样保留；正式纪要完全不碰。
+  public func markQuickDraftTranscriptReady(
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      let metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else {
+        throw MeetingStoreError.finalized
+      }
+      guard metadata.postMeetingRunIntent != MeetingMetadata.transcriptOnlyRunIntent else { return }
+      guard fileManager.fileExists(atPath: paths.minutes.path) else {
+        return
+      }
+      let current = try String(contentsOf: paths.minutes, encoding: .utf8)
+      guard
+        let updated = MinutesHistoryWriter.updatingQuickDraftForTranscriptReady(current),
+        updated != current
+      else { return }
+      try Data(updated.utf8).write(to: paths.minutes, options: .atomic)
+    }
+  }
+
+  func readCompletenessScanSnapshot(at paths: MeetingPaths) -> (
+    inputs: CompletenessScanInputs, report: CompletenessScanInputs.FileStamp?
+  ) {
+    synchronized {
+      (CompletenessScanInputs(paths: paths, metadata: try? read(from: paths)),
+       CompletenessScanInputs.FileStamp(paths.completeness))
+    }
+  }
+
+  /// 完整性报告写盘与发布正文用同一把锁。输入或扫描开始时的磁盘报告已更新就不写。
+  func writeCompletenessReport(
+    _ data: Data, at paths: MeetingPaths, ifInputsUnchanged isCurrent: () -> Bool
+  ) throws -> Bool {
+    try synchronized {
+      guard isCurrent() else { return false }
+      try data.write(to: paths.completeness, options: .atomic)
+      return true
+    }
+  }
+
+  /// 先归档原字节，再写新来源并清旧人物关联，最后替换正文。
+  /// 中途退出时旧正文和新来源的指纹不符，原标注在历史中。
+  public func publishTranscript(
+    _ content: String,
+    source: TranscriptSource? = nil,
+    at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
+  ) throws {
+    try synchronized {
+      var metadata = try read(from: paths)
+      try Self.requireCurrentRecovery(expected, in: metadata)
+      guard !metadata.finalized else { throw MeetingStoreError.finalized }
+      let history = TranscriptHistoryWriter(paths: paths, fileManager: fileManager)
+      try history.requireDirectory(paths.directory)
+      let oldMetadata = try history.readRegularIfPresent(paths.metadata)
+      guard let oldMetadata else { throw CocoaError(.fileReadNoSuchFile) }
+      let previous = try history.readRegularIfPresent(paths.transcript)
+      let replacement = Data(content.utf8)
+      let liveNames = source?.kind == TranscriptSource.liveTranscript
+        ? LiveSpeakerNames.read(in: paths.directory) : [:]
+      var publication = source
+      publication?.transcriptFingerprint = MinutesFingerprint.hex(of: replacement)
+      if previous == replacement {
+        guard let publication, !publication.isReplay(of: metadata.transcriptSource) else { return }
+        guard try history.readRegularIfPresent(paths.metadata) == oldMetadata,
+          try history.readRegularIfPresent(paths.transcript) == previous
+        else { throw MeetingStoreError.unsafeTranscriptPublicationPath }
+        metadata.transcriptSource = publication
+        try write(metadata, to: paths)
+        return
+      }
+      let suggestions = try history.readRegularIfPresent(paths.speakerSuggestionsSidecar)
+      let hasOldAssociations =
+        !(metadata.speakerNames ?? [:]).isEmpty
+        || !(metadata.speakerOverrides ?? [:]).isEmpty
+        || !(metadata.excludedSpeakers ?? []).isEmpty
+        || !(metadata.dismissedSpeakerSuggestions ?? []).isEmpty
+        || !(metadata.speakerChannelStats ?? [:]).isEmpty
+        || !(metadata.speakerAcousticObservations ?? [:]).isEmpty
+        || (metadata.excludedRanges ?? []).contains { $0.transcriptLineKeys != nil }
+      if previous != nil || hasOldAssociations || suggestions != nil {
+        try history.archive(transcript: previous, metadata: oldMetadata, suggestions: suggestions)
+      }
+      metadata.transcriptSource = publication
+      metadata.speakerNames = liveNames.isEmpty ? nil : liveNames
+      metadata.speakerOverrides = nil
+      metadata.excludedSpeakers = nil
+      metadata.dismissedSpeakerSuggestions = nil
+      metadata.speakerChannelStats = nil
+      metadata.speakerAcousticObservations = nil
+      // 新正文不复用旧行序；保留排除意图，降级为原有时间范围。
+      metadata.excludedRanges = metadata.excludedRanges?.map { range in
+        var preserved = range
+        preserved.transcriptLineKeys = nil
+        return preserved
+      }
+      let encoder = JSONEncoder()
+      encoder.dateEncodingStrategy = .iso8601
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      let updatedMetadata = try encoder.encode(metadata)
+      do {
+        // Recheck before each replacement. Never follow an output symlink or overwrite a
+        // concurrent external edit observed after the archive was prepared.
+        guard try history.readRegularIfPresent(paths.metadata) == oldMetadata,
+          try history.readRegularIfPresent(paths.transcript) == previous
+        else { throw MeetingStoreError.unsafeTranscriptPublicationPath }
+        try updatedMetadata.write(to: paths.metadata, options: .atomic)
+        guard try history.readRegularIfPresent(paths.transcript) == previous else {
+          throw MeetingStoreError.unsafeTranscriptPublicationPath
+        }
+        try replacement.write(to: paths.transcript, options: .atomic)
+      } catch {
+        let publicationError = error
+        do {
+          let currentTranscript = try history.readRegularIfPresent(paths.transcript)
+          if currentTranscript != previous {
+            guard currentTranscript == replacement else {
+              throw MeetingStoreError.transcriptPublicationRecoveryFailed
+            }
+            if let previous {
+              try previous.write(to: paths.transcript, options: .atomic)
+            } else {
+              try fileManager.removeItem(at: paths.transcript)
+            }
+          }
+          // Restore associations only after old text is confirmed/restored. An unknown external
+          // edit is never overwritten, and the complete archive remains available on failure.
+          guard try history.readRegularIfPresent(paths.transcript) == previous else {
+            throw MeetingStoreError.transcriptPublicationRecoveryFailed
+          }
+          let currentMetadata = try history.readRegularIfPresent(paths.metadata)
+          if currentMetadata != oldMetadata {
+            guard currentMetadata == updatedMetadata else {
+              throw MeetingStoreError.transcriptPublicationRecoveryFailed
+            }
+            try oldMetadata.write(to: paths.metadata, options: .atomic)
+          }
+        } catch {
+          throw MeetingStoreError.transcriptPublicationRecoveryFailed
+        }
+        throw publicationError
+      }
+    }
+  }
+
+  /// request_id 校验与发布共用 metadataLock；旧恢复结果不得覆盖手动重转的新任务。
+  public func commitRecoveredTranscript(
+    _ content: String,
+    source: TranscriptSource? = nil,
+    for candidate: PostMeetingRecoveryCandidate
+  ) throws {
+    try publishTranscript(content, source: source, at: candidate.paths, ifCurrentRecovery: candidate)
+  }
+
+  @discardableResult
+  public func updateStatus(
+    _ status: MeetingStatus,
+    endedAt: Date?,
+    captureLossStats: MeetingCaptureLossStats? = nil,
+    liveEchoCancellation: LiveEchoCancellationStatistics? = nil,
+    captureLegFailures: [CaptureLegFailure]? = nil,
+    captureInterruptions: [CaptureInterruption]? = nil,
+    liveTranscriber: LiveTranscriberRecord? = nil,
+    for record: MeetingRecord
+  ) throws -> MeetingRecord {
+    let metadata = try mutateMetadata(at: record.paths) {
+      $0.status = status
+      $0.endedAt = endedAt
+      if let captureLossStats {
+        $0.captureLossStats = captureLossStats
+      }
+      if let liveEchoCancellation {
+        $0.liveEchoCancellation = liveEchoCancellation
+      }
+      if let captureLegFailures {
+        $0.captureLegFailures = captureLegFailures
+      }
+      if let captureInterruptions {
+        $0.captureInterruptions = captureInterruptions
+      }
+      if let liveTranscriber {
+        $0.liveTranscriber = liveTranscriber
+      }
+    }
+    return MeetingRecord(paths: record.paths, metadata: metadata)
+  }
+
+  private func uniqueMeetingDirectory(title: String, date: Date) -> URL {
+    let dateFormatter = DateFormatter()
+    dateFormatter.calendar = Calendar(identifier: .gregorian)
+    dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+    dateFormatter.dateFormat = "yyyy-MM-dd"
+
+    let baseName = "\(dateFormatter.string(from: date))-\(slug(from: title))"
+    let root = Self.physicalDirectory(rootDirectory)
+    var candidate = root.appendingPathComponent(baseName, isDirectory: true)
+    var suffix = 2
+    while fileManager.fileExists(atPath: candidate.path) {
+      candidate = root.appendingPathComponent(
+        "\(baseName)-\(suffix)",
+        isDirectory: true
+      )
+      suffix += 1
+    }
+    return candidate
+  }
+
+  private func slug(from title: String) -> String {
+    let collapsed =
+      title
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+      .replacingOccurrences(
+        of: "[^\\p{L}\\p{N}]+",
+        with: "-",
+        options: .regularExpression
+      )
+      .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+
+    return String(collapsed.prefix(60)).isEmpty
+      ? "meeting"
+      : String(collapsed.prefix(60))
+  }
+
+  /// 从失败详情里提取火山 logid(`logid=xxx` 形态)。internal 供管线日志复用(D4)。
+  static func logID(in detail: String) -> String? {
+    guard
+      let marker = detail.range(
+        of: "logid=",
+        options: [.caseInsensitive, .backwards]
+      )
+    else {
+      return nil
+    }
+    let suffix = detail[marker.upperBound...]
+    let value = suffix.prefix {
+      !$0.isWhitespace && $0 != "；" && $0 != ";"
+    }
+    let logID = String(value).trimmingCharacters(in: .whitespacesAndNewlines)
+    return logID.isEmpty || logID == "无" ? nil : logID
+  }
+
+  private static func requireCurrentRecovery(
+    _ expected: PostMeetingRecoveryCandidate?,
+    in metadata: MeetingMetadata
+  ) throws {
+    guard let expected else { return }
+    guard
+      !metadata.finalized,
+      metadata.status != .completed,
+      metadata.cloudRerunAdmitted == nil,
+      metadata.postMeetingRecoveryJobs == expected.jobs,
+      expected.run.map({ $0 == PostMeetingRecoveryRun(metadata) }) != false
+    else {
+      throw PostMeetingRecoveryError.superseded
+    }
+  }
+
+  private static func requireCurrentRun(
+    _ expected: PostMeetingRecoveryRun?, in metadata: MeetingMetadata
+  ) throws {
+    if let expected, PostMeetingRecoveryRun(metadata) != expected {
+      throw PostMeetingRecoveryError.superseded
+    }
+  }
+
+  private static func requireRecoveryBinding(
+    _ expected: PostMeetingRecoveryBinding?, in metadata: MeetingMetadata
+  ) throws {
+    if let expected, PostMeetingRecoveryBinding(metadata: metadata) != expected {
+      throw PostMeetingRecoveryError.superseded
+    }
+  }
+
+  func synchronized<T>(afterUnlock: (() -> Void)? = nil, _ work: () throws -> T) rethrows -> T {
+    rootState.metadataLock.lock()
+    defer {
+      rootState.metadataLock.unlock()
+      afterUnlock?()
+    }
+    return try work()
+  }
+}

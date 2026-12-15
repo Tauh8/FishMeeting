@@ -1,0 +1,303 @@
+import Foundation
+import Synchronization
+
+/// 一问的输入。转写与话题是提问那一刻的快照。
+public struct MeetingQAQuestion: Sendable {
+  public let question: String
+  /// 提问时的会议计时(秒)。
+  public let askedAt: TimeInterval
+  public let history: [MeetingQAExchange]
+  public let segments: [TranscriptSegment]
+  public let topics: [SummaryTopic]
+  public let meetingPaths: MeetingPaths?
+  public let allowsWebSearch: Bool
+
+  public init(
+    question: String, askedAt: TimeInterval, history: [MeetingQAExchange],
+    segments: [TranscriptSegment], topics: [SummaryTopic], meetingPaths: MeetingPaths?,
+    allowsWebSearch: Bool = true
+  ) {
+    self.question = question
+    self.askedAt = askedAt
+    self.history = history
+    self.segments = segments
+    self.topics = topics
+    self.meetingPaths = meetingPaths
+    self.allowsWebSearch = allowsWebSearch
+  }
+}
+
+public enum MeetingQAServiceError: LocalizedError {
+  case timedOut
+
+  public var errorDescription: String? {
+    switch self {
+    case .timedOut: return "模型长时间没有回答，这一问已放弃"
+    }
+  }
+}
+
+/// 发出一问:组装上下文 → 流式调用 → 解析来源 → 写 `qa.jsonl` 与用量。
+/// 失败也写一行 `qa.jsonl`(`outcome: failed`);请求可能已发出时记一笔失败用量(token 为 nil)。
+public enum MeetingQAService {
+  /// 流式客户端的无进展期限,与会中慢总结同口径。
+  public static let progressTimeout: TimeInterval = 300
+  /// 不报进展的客户端的整轮时限。
+  public static let requestTimeout: TimeInterval = 300
+  public static let webFirstBodyTimeout: Duration = .seconds(60)
+
+  public static func ask(
+    _ input: MeetingQAQuestion,
+    client: any LLMClient,
+    store: MeetingStore,
+    diagnostics: DiagnosticEventLedger = .shared,
+    webFirstBodyTimeout: Duration = webFirstBodyTimeout,
+    onFallback: @escaping @Sendable (MeetingQAWebOutcome) async -> Void = { _ in },
+    onPartial: @escaping @Sendable (String) -> Void
+  ) async throws -> MeetingQAAnswer {
+    let context = await Task.detached(priority: .userInitiated) {
+      MeetingQAContextBuilder.build(
+        segments: input.segments, topics: input.topics, meetingPaths: input.meetingPaths,
+        store: store)
+    }.value
+    try Task.checkCancellation()
+    let meetingHash =
+      input.meetingPaths
+      .flatMap { try? store.read(from: $0).id }
+      .map(MeetingDiagnosticsPackageExporter.meetingHash)
+    let callContext = LLMCallDiagnosticContext(
+      role: ProviderRole.liveSummaryLLM.rawValue, purpose: CloudUsageRecord.meetingQAPurpose,
+      origin: "liveMeeting", meetingHash: meetingHash)
+    let policy = MeetingQAWebSearch(
+      question: input.question, enabled: input.allowsWebSearch, client: client)
+    var web: MeetingQAWebLog?
+    var attached = policy == .attached
+    if case .fallback(let reason) = policy { web = MeetingQAWebLog(outcome: reason) }
+
+    func invoke(attached: Bool) async throws -> LLMResponse {
+      try Task.checkCancellation()
+      let request = LLMRequest(
+        systemPrompt: MeetingQAPrompt.system,
+        userPrompt: MeetingQAPrompt.user(
+          context: context, history: input.history, question: input.question,
+          askedAt: input.askedAt, allowsWebSearch: attached),
+        allowsWebSearch: attached)
+      let options = LLMCallOptions(
+        context: callContext, progressTimeout: progressTimeout,
+        onStreamProgress: { progress in
+          if case .writing(_, let accumulated) = progress {
+            onPartial(MeetingQAAnswerParser.streamingBody(accumulated, allowsWebSearch: attached))
+          }
+        })
+      if attached {
+        return try await completeWeb(
+          request, options: options, client: client, firstBodyTimeout: webFirstBodyTimeout)
+      }
+      return try await complete(request, options: options, client: client)
+    }
+
+    func writeTurn(_ answer: MeetingQAAnswer?, response: LLMResponse?, charge: Bool) {
+      guard let paths = input.meetingPaths else { return }
+      if charge {
+        recordUsage(response, webAttached: attached, client: client, store: store, paths: paths)
+      }
+      try? MeetingQALog.append(
+        .turn(
+          askedAt: input.askedAt, question: input.question, answer: answer?.body ?? "",
+          sources: answer?.sources ?? [], model: client.configuration.model, failed: answer == nil,
+          web: web),
+        to: paths)
+    }
+
+    let response: LLMResponse
+    do {
+      do {
+        response = try await invoke(attached: attached)
+      } catch let fallback as WebFallback {
+        web = MeetingQAWebLog(outcome: fallback.reason)
+        if let paths = input.meetingPaths {
+          recordUsage(nil, webAttached: true, client: client, store: store, paths: paths)
+        }
+        recordWebDiagnostic(web, attached: true, client: client, context: callContext, in: diagnostics)
+        attached = false
+        try Task.checkCancellation()
+        await onFallback(fallback.reason)
+        response = try await invoke(attached: false)
+      }
+    } catch {
+      let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+      if attached || policy != .attached {
+        recordWebDiagnostic(web, attached: attached, client: client, context: callContext, in: diagnostics)
+      }
+      writeTurn(nil, response: nil, charge: !cancelled && !minutesFailureIsPreSend(error))
+      throw error
+    }
+    let answer = MeetingQAAnswerParser.parse(
+      response.text, context: context, allowsWebSearch: attached, webCitations: response.webCitations,
+      allowsUnverifiedWebSource: response.allowsUnverifiedWebSource)
+    if attached {
+      // 按编号排的全部网页引用(可能多于 3 条,前 3 条画成胶囊),不记角标位置。
+      let citations = answer.webCitations.map {
+        MeetingQAWebLog.Citation(title: $0.title, url: $0.url)
+      }
+      let hasWebSource = answer.sources.contains { if case .web = $0 { return true }; return false }
+      let searched = hasWebSource || (response.webSearchCalls ?? 0) > 0
+        || response.webSearchQueries?.isEmpty == false || (response.webPageActions ?? 0) > 0
+      let outcome: MeetingQAWebOutcome = searched ? .searched
+        : response.webSearchCalls == 0 ? .notSearched : .unknown
+      web = MeetingQAWebLog(
+        outcome: outcome, searchCalls: response.webSearchCalls,
+        queries: response.webSearchQueries, citations: citations,
+        pageActions: response.webPageActions, openedURLs: response.webOpenedURLs)
+    }
+    if attached || policy != .attached {
+      recordWebDiagnostic(web, attached: attached, client: client, context: callContext, in: diagnostics)
+    }
+    writeTurn(answer, response: response, charge: true)
+    return answer
+  }
+
+  private final class StreamingProgressFlag: Sendable {
+    let value = Mutex(false)
+  }
+
+  private struct WebFallback: Error {
+    let reason: MeetingQAWebOutcome
+  }
+
+  /// 与现有无进展期限并行，只等首段可显示的正文。计时器赢时任务组先取消并收完原请求，再重发。
+  private static func completeWeb(
+    _ request: LLMRequest, options: LLMCallOptions, client: any LLMClient,
+    firstBodyTimeout: Duration
+  ) async throws -> LLMResponse {
+    let clock = ContinuousClock()
+    let deadline = clock.now + firstBodyTimeout
+    let wroteBody = StreamingProgressFlag()
+    var streamingOptions = options
+    streamingOptions.onStreamProgress = { progress in
+      guard case .writing(_, let accumulated) = progress,
+        !MeetingQAAnswerParser.streamingBody(accumulated, allowsWebSearch: true).isEmpty
+      else { return }
+      let accepted = wroteBody.value.withLock { wrote in
+        if clock.now < deadline { wrote = true }
+        return wrote
+      }
+      if accepted { try options.onStreamProgress?(progress) }
+    }
+    let observedOptions = streamingOptions
+    return try await withThrowingTaskGroup(of: LLMResponse?.self) { group in
+      defer { group.cancelAll() }
+      group.addTask {
+        do {
+          let result = try await complete(request, options: observedOptions, client: client)
+          try Task.checkCancellation()
+          if clock.now >= deadline, !wroteBody.value.withLock({ $0 }) {
+            throw WebFallback(reason: .timedOut)
+          }
+          return result
+        } catch {
+          try Task.checkCancellation()
+          if !wroteBody.value.withLock({ $0 }), error is LLMWebSearchTurnLimitReached {
+            throw WebFallback(reason: .timedOut)
+          }
+          if !wroteBody.value.withLock({ $0 }), isWebSearchRejection(error, providerID: client.configuration.providerID) {
+            throw WebFallback(reason: .rejected)
+          }
+          throw error
+        }
+      }
+      group.addTask {
+        try await clock.sleep(until: deadline)
+        if !wroteBody.value.withLock({ $0 }) { throw WebFallback(reason: .timedOut) }
+        return nil
+      }
+      while let result = try await group.next() {
+        if let result { return result }
+      }
+      throw CancellationError()
+    }
+  }
+
+  /// 只有渠道明确指向联网工具的能力或配置拒绝才去掉工具重发。
+  private static func isWebSearchRejection(_ error: Error, providerID: String) -> Bool {
+    if error is CustomResponsesWebSearchRejection { return true }
+    let status: Int?
+    let isWebParameter: Bool
+    if let plan = error as? ChatGPTPlanServiceError {
+      status = plan.httpStatus
+      let standardParamError = status == 400 && plan.kind == .other
+        && (plan.code == nil || ["invalid_value", "unsupported_value", "unknown_parameter"].contains(plan.code ?? ""))
+      guard plan.kind == .unsupportedCapability || standardParamError else { return false }
+      isWebParameter = plan.param.map(OpenAIResponses.namesWebSearchTool) ?? false
+    } else if providerID != "custom-openai-compatible", let transport = error as? HTTPTransportError {
+      status = transport.statusCode
+      let webParameters = ["tools", "enable_search", "search_options", "web_search", "web_search_options"]
+      isWebParameter = webParameters.contains(transport.providerErrorParam ?? "")
+    } else {
+      return false
+    }
+    return [400, 403, 422].contains(status ?? 0) && isWebParameter
+  }
+
+  private static func recordWebDiagnostic(
+    _ web: MeetingQAWebLog?, attached: Bool, client: any LLMClient,
+    context: LLMCallDiagnosticContext, in diagnostics: DiagnosticEventLedger
+  ) {
+    guard attached || web != nil else { return }
+    var fields = DiagnosticEventFields(
+      family: "llm", operation: "webSearch", role: context.role, purpose: context.purpose,
+      origin: context.origin, meetingHash: context.meetingHash, providerID: client.configuration.providerID,
+      model: client.configuration.model)
+    let outcome = web.flatMap { DiagnosticWebSearch.Outcome(rawValue: $0.outcome.rawValue) } ?? .failed
+    fields.webSearch = DiagnosticWebSearch(attached: attached, calls: web?.searchCalls, outcome: outcome)
+    diagnostics.append(event: "meetingQA.webSearch", source: "MeetingQAService", fields: fields)
+  }
+
+  private static func complete(
+    _ request: LLMRequest, options: LLMCallOptions, client: any LLMClient
+  ) async throws -> LLMResponse {
+    if client.streamsProgress {
+      return try await client.complete(request, options: options)
+    }
+    let response = try await withThrowingTaskGroup(of: LLMResponse.self) { group in
+      group.addTask { try await client.complete(request, options: options) }
+      group.addTask {
+        try await Task.sleep(nanoseconds: UInt64(requestTimeout * 1_000_000_000))
+        throw MeetingQAServiceError.timedOut
+      }
+      guard let result = try await group.next() else { throw MeetingQAServiceError.timedOut }
+      group.cancelAll()
+      return result
+    }
+    // 不报进展的客户端完成后补报一次,界面同一条路径刷新。
+    try? options.onStreamProgress?(
+      .writing(characters: response.text.count, accumulatedContent: response.text))
+    return response
+  }
+
+  /// `response` 为 nil = 请求已发出但没有完成:token 保持 nil,不用 0 兜底。
+  private static func recordUsage(
+    _ response: LLMResponse?, webAttached: Bool, client: any LLMClient,
+    store: MeetingStore, paths: MeetingPaths
+  ) {
+    let configuration = client.configuration
+    _ = try? store.appendUsage(
+      CloudUsageRecord(
+        role: .liveSummaryLLM,
+        provider: configuration.providerID,
+        model: configuration.model,
+        inputTokens: response?.inputTokens,
+        outputTokens: response?.outputTokens,
+        cacheHitTokens: response?.cacheHitTokens,
+        cacheMissTokens: response?.cacheMissTokens,
+        reasoningTokens: response?.reasoningTokens,
+        outcome: response == nil ? CloudUsageRecord.failedOutcome : nil,
+        purpose: CloudUsageRecord.meetingQAPurpose,
+        lane: LLMLane.meetingQA.usageLane,
+        billingSource: configuration.billingSource,
+        webSearchCalls: webAttached ? response?.webSearchCalls : nil
+      ),
+      to: paths
+    )
+  }
+}

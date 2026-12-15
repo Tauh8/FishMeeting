@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.fishmeeting.meeting-companion</string>
+  <key>CFBundleName</key><string>FishMeeting</string>
+  <key>CFBundleDisplayName</key><string>FishMeeting</string>
+  <key>CFBundleExecutable</key><string>FishMeeting</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>FishMeeting.icns</string>
+  <key>CFBundleShortVersionString</key><string>1.17.0</string>
+  <key>CFBundleVersion</key><string>2200</string>
+  <key>FishMeetingUpdaterEnabled</key><true/>
+  <key>SUFeedURL</key><string>https://raw.githubusercontent.com/Tauh8/FishMeeting/main/updates/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>zOI4MDcUO/kEPX5sclPEy0WhJ3LsQekktdUajGiMUjY=</string>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>3600</integer>
+  <key>SUScheduledImpatientCheckInterval</key><integer>3600</integer>
+  <key>SUAutomaticallyUpdate</key><false/>
+  <key>SUSendProfileInfo</key><false/>
+  <key>SUEnableSystemProfiling</key><false/>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>录制你的发言，用于逐字稿与会议纪要。选用豆包实时转写时，音频将发送至火山引擎。</string>
+  <key>NSAudioCaptureUsageDescription</key><string>录制电脑播放的会议声音。选用豆包实时转写时，音频将发送至火山引擎。</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>选择 Apple 语音识别时，在本机转写会议发言。</string>
+</dict></plist>

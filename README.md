@@ -1,0 +1,56 @@
+<p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="116" alt="FishMeeting"></p>
+<h1 align="center">FishMeeting</h1>
+<p align="center">为 Mac 设计的会议伴侣，从实时转写到项目归档。</p>
+<p align="center">
+  <a href="https://github.com/Tauh8/FishMeeting/releases/latest">下载最新版</a> ·
+  <a href="使用说明.md">使用指南</a> ·
+  <a href="docs/RELEASING.md">版本发布</a> ·
+  <a href="README.en.md">English</a>
+</p>
+
+## 开一场会
+
+- **记录发言**　默认采集电脑播放的声音，麦克风按需开启。豆包流式语音识别 2.0 支持分说话人，右键转写原句可以重放、指定姓名。
+- **对照演示**　画中画锁定腾讯会议等应用的单个窗口，画面明显变化时保存截图。也可以手动截取关键页面。
+- **整理结果**　用自己的 DeepSeek 等模型生成摘要、纪要与待办，按项目归档，用豆包 TTS 3.0 朗读纪要。
+- **导入录音**　已有音视频支持豆包录音文件识别，也可按原速流式转写。实时会议直接使用会中转写。
+
+## 在 Mac 上安装
+
+需要 Apple 芯片和 macOS 15 或更高版本。旧版用户请先退出应用，手动安装一次带更新器的版本。
+
+1. 在 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 DMG 和同一版本的 SHA256SUMS。将两份文件放在同一文件夹，在该文件夹的终端运行 `shasum -a 256 -c SHA256SUMS`。请确认文件名正确、结果为 OK，且来源可信。
+2. 打开 DMG，将 FishMeeting 拖进「应用程序」，等拷贝完成后推出磁盘映像。
+3. 本版没有 Apple Developer ID 签名和公证。如果 macOS 阻止打开，确认来源后可按 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+
+如果选择终端方式，**仅在完成校验和拷贝后、首次打开前**执行以下命令。它会移除这一个应用的下载隔离标记。磁盘内的「安装说明.txt」也可复制命令。来源不明、校验失败或系统报告恶意软件时，请停止安装。
+
+```sh
+xattr -d com.apple.quarantine "/Applications/FishMeeting.app"
+```
+
+<img src="docs/installation.png" width="760" alt="安装窗口，左侧应用拖至右侧应用程序文件夹，下方附首次打开说明">
+
+## 第一次使用
+
+按 ⌘, 打开「设置 → 模型与服务」。在实时转写、录音导入和纪要朗读页分别查看开通入口，按需启用火山引擎服务。然后添加语言模型服务商，填入自己的密钥，获取模型列表并选择默认模型。[详细步骤](使用说明.md)
+
+会议资料默认保存在 `~/FishMeeting/meetings`，密钥保存在本机钥匙串。云端识别、总结、朗读会向所选服务商发送相应音频或文字，可能产生费用。请提前告知参会者并取得所需同意。
+
+## 自动更新
+
+「设置 → 通用 → 应用更新」中可以手动检查，或让 FishMeeting 在启动时和使用期间每小时检查。发现新版会在右下角提示，不抢占当前窗口。可立即更新、明天提醒、取消下载或退出时安装。后台下载和测试版默认关闭。
+
+[更新清单](https://raw.githubusercontent.com/Tauh8/FishMeeting/main/updates/appcast.xml) 和 GitHub Releases 的 DMG 由 Sparkle 2 验证 Ed25519 签名。首次手动安装请按上面的步骤核对文件。
+
+## 从源码运行
+
+使用带 Swift 6.3 的 Xcode，首次构建需要联网下载依赖。调试构建不会启动正式版更新器。
+
+```sh
+swift test -j 6
+Scripts/package-companion.sh debug
+open build/FishMeeting-调试.app
+```
+
+FishMeeting 基于 [JustSaid](https://github.com/bigbobro/JustSaid-public) 开发。保留[原始许可](LICENSE)和[第三方声明](Support/ThirdPartyNotices.txt)。上游语音 SDK 的下载地址和校验值记录在 [NativeSpeech](Dependencies/NativeSpeech) 中。
