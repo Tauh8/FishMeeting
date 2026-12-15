@@ -235,7 +235,9 @@ public struct ChannelEditorView: View {
       inactive.removeAll()
       draft.key = ""
     }
-    .environment(\.llmRecoveryServices, LLMRecoveryServices(settings: settingsStore) { recover($0.action) })
+    .environment(\.llmRecoveryServices, LLMRecoveryServices(settings: settingsStore) { request in
+      if case .failure(_, let action) = request.target { recover(action) }
+    })
   }
 
   private var editorHeader: some View {

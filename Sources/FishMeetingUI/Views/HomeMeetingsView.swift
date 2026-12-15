@@ -156,22 +156,10 @@ struct HomeMeetingsView: View {
     .onChange(of: transcriptionSettings, initial: true) { _, settings in
       model.transcriptionSettings = settings
     }
-    .confirmationDialog(
-      "生成纪要",
-      isPresented: Binding(
-        get: { model.pendingMinutesGeneration != nil },
-        set: { if !$0 { model.pendingMinutesGeneration = nil } }),
-      titleVisibility: .visible, presenting: model.pendingMinutesGeneration
-    ) { item in
-      Button(MinutesGenerationScope.chineseOnly.actionTitle(usesChatGPTPlan: minutesUsesChatGPTPlan)) {
-        model.generateMinutes(for: item, scope: .chineseOnly)
+    .sheet(item: $model.pendingMinutesGeneration) { item in
+      MinutesGenerationSheet(item: item, usesPlan: minutesUsesChatGPTPlan) { scope, images in
+        model.generateMinutes(for: item, scope: scope, includeSlides: images)
       }
-      Button(MinutesGenerationScope.bilingual.actionTitle(usesChatGPTPlan: minutesUsesChatGPTPlan)) {
-        model.generateMinutes(for: item, scope: .bilingual)
-      }
-      Button("取消", role: .cancel) {}
-    } message: { _ in
-      Text("一种语言一次模型调用。只使用已保存的转写、笔记和画面文字，不上传录音。")
     }
     .alert(
       "重命名会议",
@@ -230,7 +218,12 @@ struct HomeMeetingsView: View {
       MeetingOutcomePill(MeetingOutcomePill.outcome(for: state))
       .frame(width: Tokens.V1.Size.homeColState, alignment: .leading)
       Group {
-        if state.nextAction != .none || state.hasFormalMinutes || transcription != nil
+        if item.hasAudio && !item.hasAuthoritativeTranscript && !isViewing(state)
+          && (transcription == nil || transcription?.isEnabled == false) {
+          Button("查看转写") { open(item) }
+            .buttonStyle(V1ButtonStyle.v1Outline.height(Tokens.V1.Size.controlSm))
+            .help("打开完整转写，选择本场录音进行转写")
+        } else if state.nextAction != .none || state.hasFormalMinutes || transcription != nil
           || state.transcription == .inProgress || state.minutes == .inProgress
         {
           let title = nextTitle(state, transcription: transcription)
@@ -310,8 +303,9 @@ struct HomeMeetingsView: View {
   }
 
   private func open(_ item: MeetingLibraryItem) {
-    coordinator.openLibrary(focus: item.paths.directory)
-    coordinator.librarySelectedTab = item.hasFormalMinutes ? .minutes : .onePage
+    let transcript = !item.hasFormalMinutes && !item.hasAuthoritativeTranscript && item.hasAudio
+    coordinator.openLibrary(focus: item.paths.directory, opensTranscript: transcript)
+    coordinator.librarySelectedTab = transcript ? .transcript : (item.hasFormalMinutes ? .minutes : .onePage)
   }
 
   private func export(_ item: MeetingLibraryItem) {

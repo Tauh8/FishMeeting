@@ -691,13 +691,13 @@ extension MeetingLibraryModel {
     postMeetingTasks.stage(for: item.paths.directory, kinds: [.minutes]) ?? .none
   }
 
-  /// 独立生成纪要:复用 `regenerateMinutes`,不上传、不 submit、不追加 batchASR。
+  /// 独立生成纪要:复用 `regenerateMinutes`,不上传录音、不 submit、不追加 batchASR。
   ///
   /// F5:出几份由调用方(确认弹窗)当场给定,不再读 `batchLanguageDecision` 替用户决定
   /// ——该字段为 nil 或 `auto` 时会判成"要英文",让中文会白花一份钱。
   func generateMinutes(
     for item: MeetingLibraryItem,
-    scope: MinutesGenerationScope
+    scope: MinutesGenerationScope, includeSlides: Bool = true
   ) {
     guard canGenerateMinutes(for: item) else { return }
     // 中文必出(主产物);英文只在用户这一次明确要了才出。
@@ -705,7 +705,7 @@ extension MeetingLibraryModel {
       postMeetingTasks.startMinutes(
         at: item.paths,
         languages: scope.languages,
-        kind: .minutes
+        kind: .minutes, includeSlides: item.hasMinutesSlides && includeSlides
       )
     else {
       return
@@ -742,13 +742,13 @@ extension MeetingLibraryModel {
   }
 
   /// 只重试英文版纪要:走 `regenerateMinutes(languages: [.english])`,
-  /// 不上传、不 submit、不追加 batchASR 用量。
-  func retryEnglishMinutes(for item: MeetingLibraryItem) {
+  /// 不上传录音、不 submit、不追加 batchASR 用量。
+  func retryEnglishMinutes(for item: MeetingLibraryItem, includeSlides: Bool = false) {
     guard canRetryEnglishMinutes(for: item) else { return }
     postMeetingTasks.startMinutes(
       at: item.paths,
       languages: [.english],
-      kind: .englishMinutes,
+      kind: .englishMinutes, includeSlides: item.hasMinutesSlides && includeSlides,
       successNotice: "英文版纪要已重新生成"
     )
   }
@@ -756,7 +756,7 @@ extension MeetingLibraryModel {
   func postMeetingStage(for item: MeetingLibraryItem) -> PostMeetingStage {
     if let stage = postMeetingTasks.stage(
       for: item.paths.directory,
-      kinds: [.fullPostMeeting, .recovery]
+      kinds: [.fullPostMeeting, .recovery, .recordingTranscription]
     ) {
       return stage
     }

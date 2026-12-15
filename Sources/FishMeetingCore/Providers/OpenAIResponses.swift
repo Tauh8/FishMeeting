@@ -6,15 +6,15 @@ enum OpenAIResponses {
     _ urlRequest: URLRequest, transport: any HTTPTransport, firstFrameTimeout: TimeInterval?,
     progressTimeout: TimeInterval?, onStreamProgress: (@Sendable (LLMStreamProgress) throws -> Void)?,
     timeline: ResponsesStreamTimeline, allowsWebSearch: Bool, reasoningExecution: LLMReasoningExecution,
-    gatewayOrigin: URL? = nil
+    hasImages: Bool = false, gatewayOrigin: URL? = nil
   ) async throws -> LLMResponse {
     let accumulated = try await LLMStreamLiveness.run(
       firstFrameTimeout: firstFrameTimeout, progressTimeout: progressTimeout,
-      open: { try await openStream(urlRequest, transport: transport, gatewayOrigin: gatewayOrigin) },
+      open: { try await openStream(urlRequest, transport: transport, hasImages: hasImages, gatewayOrigin: gatewayOrigin) },
       consume: { opened, hooks in
         try await consume(
           opened.lines, hooks: hooks, onStreamProgress: onStreamProgress, timeline: timeline,
-          allowsWebSearch: allowsWebSearch,
+          allowsWebSearch: allowsWebSearch, hasImages: hasImages,
           unframedResponse: gatewayOrigin != nil && opened.response.statusCode == 200
             ? opened.response : nil)
       })
@@ -39,10 +39,16 @@ enum OpenAIResponses {
       request.expectsJSON
       ? "Respond with JSON matching the requested structure.\n\n" + request.userPrompt
       : request.userPrompt
+    var content: Any = input
+    if !request.jpegImages.isEmpty {
+      content = [["type": "input_text", "text": input]] + request.jpegImages.map {
+        ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString()]
+      }
+    }
     var body: [String: Any] = [
       "model": model,
       // 每次请求自带所需上下文;system 角色消息会被拒,系统提示放 instructions。
-      "input": [["role": "user", "content": input]],
+      "input": [["role": "user", "content": content]],
       "store": false,
       "stream": true,
     ]
@@ -55,13 +61,13 @@ enum OpenAIResponses {
     if !instructions.isEmpty { body["instructions"] = request.systemPrompt }
     if request.expectsJSON { body["text"] = ["format": ["type": "json_object"]] }
     if request.allowsWebSearch { body["tools"] = [["type": "web_search"]] }
-    urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
     return urlRequest
   }
 
   /// 开流;非 2xx 读有界错误体并映射成带状态、机器码与请求 ID 的错误(不保留正文)。
   private static func openStream(
-    _ request: URLRequest, transport: any HTTPTransport, gatewayOrigin: URL?
+    _ request: URLRequest, transport: any HTTPTransport, hasImages: Bool, gatewayOrigin: URL?
   ) async throws -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse) {
     let stream: AsyncThrowingStream<String, Error>
     let response: HTTPURLResponse
@@ -76,6 +82,9 @@ enum OpenAIResponses {
       for try await line in stream {
         body += line + "\n"
         if body.utf8.count >= OpenAIResponsesHTTPFailure.bodyLimit { break }
+      }
+      if hasImages, let issue = SlideRequestError.classify(status: response.statusCode, body: body) {
+        throw issue
       }
       throw OpenAIResponsesHTTPFailure(
         status: response.statusCode, body: Data(body.utf8), requestID: response.requestID)
@@ -297,7 +306,7 @@ enum OpenAIResponses {
     hooks: LLMStreamLiveness.Hooks,
     onStreamProgress: (@Sendable (LLMStreamProgress) throws -> Void)?,
     timeline: ResponsesStreamTimeline,
-    allowsWebSearch: Bool,
+    allowsWebSearch: Bool, hasImages: Bool,
     unframedResponse: HTTPURLResponse?
   ) async throws -> Accumulated {
     var accumulated = Accumulated()
@@ -323,6 +332,9 @@ enum OpenAIResponses {
         let type = event["type"] as? String
       else { throw LLMClientError.malformedResponse }
       timeline.event(type)
+      if hasImages, type == "response.failed" || type == "error",
+        let issue = SlideRequestError.classify(status: 400, body: payload)
+      { throw issue }
       switch type {
       case "response.output_text.delta":
         let delta = event["delta"] as? String ?? ""

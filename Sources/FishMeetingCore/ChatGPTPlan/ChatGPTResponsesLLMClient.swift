@@ -151,7 +151,8 @@ public struct ChatGPTResponsesLLMClient: LLMClient {
           timeline: timeline, allowsWebSearch: request.allowsWebSearch,
           reasoningExecution: LLMReasoningExecution(
             requestedLevel: configuration.requestedReasoningEffort,
-            effectiveLevel: configuration.reasoningEffort, offStyle: nil, offIgnored: false))
+            effectiveLevel: configuration.reasoningEffort, offStyle: nil, offIgnored: false),
+          hasImages: !request.jpegImages.isEmpty)
         if probingSummary { ReasoningSummaryRejections.shared.insert(configuration.model) }
         diagnosticsLedger.append(
           event: "modelCall.finish", source: "ChatGPTResponsesLLMClient", correlationID: callID,

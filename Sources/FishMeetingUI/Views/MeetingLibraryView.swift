@@ -10,6 +10,9 @@ import UniformTypeIdentifiers
 /// 总结留痕与补充记录,不把四种产物压成一份大文档。
 public struct MeetingLibraryView: View {
   @StateObject var model: MeetingLibraryModel
+  @StateObject var phrasePlayer = RecordedPhrasePlayer()
+  @State var pendingEnglishRetry: MeetingLibraryItem?
+  @State var recordingToTranscribe: MeetingLibraryItem?
   @Binding private var retainedSelectedMeetingID: String?
   @Binding private var retainedSelectedTab: MeetingDetailTab
   @Binding var retainedListScrollPosition: String?
@@ -326,7 +329,10 @@ public struct MeetingLibraryView: View {
   func openMeetingPage(_ item: MeetingLibraryItem, resetTab: Bool = true) {
     HangSentinel.shared.note("library:open-meeting")
     model.select(item.id)
-    if resetTab { model.tab = .onePage }
+    if resetTab {
+      model.tab = item.hasAudio && !item.hasAuthoritativeTranscript && !item.hasFormalMinutes
+        ? .transcript : .onePage
+    }
     // 不改锚点(owner 2026-09-20):原来进会议时把锚点改成这一场,返回时它就被顶到
     // 列表第一行,整份列表看着像重新排了序。列表自己在滚动停下和卸载时记住真实位置。
     showsMeetingPage = true
@@ -342,11 +348,9 @@ public struct MeetingLibraryView: View {
     focusedPane = .list
   }
 
-  /// F5:确认弹窗里选定份数后开跑。取 pending 与清 pending 只在这一处,
-  /// 避免两个按钮各写一遍、漏清 pending 导致弹窗关不掉。
-  func startMinutesGeneration(for target: MeetingLibraryItem, scope: MinutesGenerationScope) {
-    model.pendingMinutesGeneration = nil
-    model.generateMinutes(for: target, scope: scope)
+  func requestEnglishRetry(_ item: MeetingLibraryItem) {
+    if item.hasMinutesSlides { pendingEnglishRetry = item }
+    else { model.retryEnglishMinutes(for: item) }
   }
 
   /// 「生成纪要」弹窗提示的未决预填条数(08-20 naming-first R4 拍板②):

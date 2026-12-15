@@ -124,6 +124,7 @@ extension MeetingLibraryView {
       }
       .runtimeAccessibilityIdentifier("library.chapter-directory.trigger")
       Spacer(minLength: 0)
+      recordingToolbar(item)
     }
     .padding(.horizontal, Tokens.Spacing.lg)
     .padding(.vertical, Tokens.Spacing.xxs)

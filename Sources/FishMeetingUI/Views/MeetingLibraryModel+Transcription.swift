@@ -163,6 +163,7 @@ extension MeetingLibraryModel {
   /// 失败了但转写这一步仍算完成:原转写可用(M27),或本轮新稿已发布、只差纪要。
   func failureKeepsUsableTranscript(_ item: MeetingLibraryItem) -> Bool {
     guard case .failed = postMeetingStage(for: item), item.hasAuthoritativeTranscript else { return false }
+    if case .failed = recordingStage(for: item) { return true }
     return item.hasPublishedCurrentCloudRun || !item.lastRunWasLiveTranscript
   }
 

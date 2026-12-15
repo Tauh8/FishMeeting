@@ -69,7 +69,7 @@ public enum LiveSummaryFeedError: LocalizedError, Sendable {
   }
 }
 
-private enum SummaryLane: String, Sendable {
+public enum SummaryLane: String, Codable, Sendable {
   case fast
   case slow
 }
@@ -598,12 +598,14 @@ public final class LiveSummaryFeed: SummaryFeed {
 
   private func noteInMeetingFailure(_ failure: SummaryLaneFailure?, lane: SummaryLane) {
     guard let failure else { return }
-    // 写盘失败的投影是 unknown,说不清;按分类记成 persistence。
-    let cause =
-      failure.category == .persistence
-      ? InMeetingFailureRecord.persistenceCause
-      : failure.recoveryAdvice?.cause.rawValue ?? failure.category.rawValue
-    self[lane].unresolvedInMeetingFailures.note(.liveSummary, cause: cause)
+    // 优先保留具体原因。通用的 unknown 不能盖过超时、响应无法解析或本机写入失败。
+    let cause: String
+    if let advice = failure.recoveryAdvice, advice.cause != .unknown, failure.category != .persistence {
+      cause = advice.cause.rawValue
+    } else {
+      cause = failure.category.rawValue
+    }
+    self[lane].unresolvedInMeetingFailures.note(.liveSummary, cause: cause, lane: lane)
   }
 
   /// 这一路的未决失败有了结果:补上了就只留在全局诊断账本里,没补上才进会后留痕。

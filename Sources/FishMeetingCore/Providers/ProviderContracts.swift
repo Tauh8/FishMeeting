@@ -75,9 +75,9 @@ public protocol LiveLanguageSwitching: Sendable {
   func switchLanguage(to language: MeetingLanguage)
 }
 
-/// 会中引擎运行中发生、调用方要当场知道的事。目前只有 Pro 模式的回退(PR-07)。
+/// 会中转写连接异常与本机引擎回退。
 public enum LiveEngineEvent: Equatable, Sendable {
-  case cloudInterruption(AudioSource, String)
+  case cloudInterruption(AudioSource, LiveTranscriptionIssue)
   /// GPU 真出错(ERR_BACKEND / ERR_OOM),或开录后 1.7B 没能装好(加载或预热出错),本场改用标准识别继续。
   /// 在失败那一刻送出,不等热备把那一段重解完;每场至多一次。输入被拒、静音与短段都不算。
   /// `callIndex`:第几次 GPU 调用(从 1 起,不含预热);0 = 开录后 1.7B 没能装好。

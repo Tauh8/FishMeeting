@@ -2117,6 +2117,25 @@ public final class MeetingStore: @unchecked Sendable {
     at paths: MeetingPaths,
     ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil
   ) throws {
+    try publishTranscript(content, source: source, at: paths, ifCurrentRecovery: expected, recordingStats: nil)
+  }
+
+  // Commit manual recognition status and speaker stats with the same rollback as the text.
+  func publishTranscript(
+    _ content: String, source: TranscriptSource?, at paths: MeetingPaths,
+    ifCurrentRecovery expected: PostMeetingRecoveryCandidate? = nil,
+    recordingStats: [String: SpeakerChannelStats]?
+  ) throws {
+    func finishRecording(_ metadata: inout MeetingMetadata) {
+      guard let recordingStats else { return }
+      metadata.status = .completed
+      metadata.speakerChannelStats = recordingStats
+      metadata.postMeetingFailureReason = nil
+      metadata.postMeetingFailureCause = nil
+      metadata.postMeetingFailureLogID = nil
+      metadata.postMeetingFailedAt = nil
+      metadata.postMeetingRunIntent = nil
+    }
     try synchronized {
       var metadata = try read(from: paths)
       try Self.requireCurrentRecovery(expected, in: metadata)
@@ -2137,6 +2156,7 @@ public final class MeetingStore: @unchecked Sendable {
           try history.readRegularIfPresent(paths.transcript) == previous
         else { throw MeetingStoreError.unsafeTranscriptPublicationPath }
         metadata.transcriptSource = publication
+        finishRecording(&metadata)
         try write(metadata, to: paths)
         return
       }
@@ -2165,6 +2185,7 @@ public final class MeetingStore: @unchecked Sendable {
         preserved.transcriptLineKeys = nil
         return preserved
       }
+      finishRecording(&metadata)
       let encoder = JSONEncoder()
       encoder.dateEncodingStrategy = .iso8601
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

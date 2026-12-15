@@ -1,5 +1,4 @@
 import AppKit
-import AVFAudio
 import FishMeetingCore
 import SwiftUI
 import Synchronization
@@ -130,69 +129,7 @@ private struct VisibleTranscriptDecoration {
   let timestampRect: NSRect?
 }
 
-extension EnvironmentValues {
-  @Entry var recordedSpeechPaths: MeetingPaths? = nil
-}
-
-@MainActor
-final class RecordedPhrasePlayer {
-  static let shared = RecordedPhrasePlayer()
-  private var task: Task<Void, Never>?
-  private var player: AVAudioPlayer?
-
-  func stop() {
-    task?.cancel()
-    task = nil
-    player?.stop()
-    player = nil
-  }
-
-  func play(_ line: TranscriptSpeechLine, at paths: MeetingPaths) {
-    stop()
-    task = Task {
-      do {
-        let (url, start, duration) = try await Task.detached(priority: .userInitiated) {
-          let rows = try LiveTranscriptWriter.read(from: paths.liveTranscript)
-          let time = line.timestamp.split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
-          let candidates = rows.filter {
-            $0.t0 >= Double(time) && $0.t0 < Double(time + 1) && $0.speakerLabel == line.originalSpeaker
-          }
-          guard let row = candidates.first(where: { $0.text == line.text }) ?? candidates.first else {
-            throw CocoaError(.fileReadCorruptFile)
-          }
-          let url = row.source == .me ? paths.microphoneAudio : paths.systemAudio
-          var offset = 0.0
-          if row.source == .me,
-            let first = try? MeetingStore().read(from: paths).microphonePauseIntervals?.first,
-            first.start == 0, let end = first.end, end > 2 {
-            // AAC drops empty time before the first submitted sample.
-            offset = end
-          }
-          return (url, max(0, row.t0 - offset - 0.08), max(0.3, row.t1 - row.t0 + 0.16))
-        }.value
-        try Task.checkCancellation()
-        let audio = try AVAudioPlayer(contentsOf: url)
-        guard start < audio.duration else { throw CocoaError(.fileReadCorruptFile) }
-        audio.currentTime = start
-        guard audio.play() else { throw CocoaError(.fileReadUnknown) }
-        player = audio
-        try await Task.sleep(for: .seconds(min(duration, 120)))
-        audio.stop()
-        player = nil
-      } catch {
-        if !Task.isCancelled, let window = NSApp.mainWindow {
-          let alert = NSAlert()
-          alert.messageText = "这句话无法重放"
-          alert.informativeText = "请检查本场会议的原始录音和速记时间戳是否完整。"
-          await alert.beginSheetModal(for: window)
-        }
-      }
-    }
-  }
-}
-
 private struct TranscriptTextActions {
-  var recordedPaths: MeetingPaths?
   var onSelectSpeaker: (String) -> Void = { _ in }
   var onSelectTimestamp: (Int, Bool) -> Void = { _, _ in }
   var onDragTimestamp: (Int, Int) -> Void = { _, _ in }
@@ -238,7 +175,7 @@ private final class TranscriptAccessibilityActionElement: NSAccessibilityElement
 
 /// SwiftUI 只在此 seam 与 AppKit 交接；真正的文档树始终是一份 TextKit 2 storage。
 struct TranscriptTextView: NSViewRepresentable {
-  @Environment(\.recordedSpeechPaths) private var recordedPaths
+  @Environment(\.recordingInteraction) private var playback
   let rows: [TranscriptDisplayRow]
   var recognitionFlagIndexes: Set<Int> = []
   let speakers: [String]
@@ -319,8 +256,8 @@ struct TranscriptTextView: NSViewRepresentable {
     coordinator.updateScrollBinding(scrollOffset)
     textView.onViewportAnchor = onViewportAnchor
     textView.onViewportLine = onViewportLine
+    textView.playback = playback
     textView.actions = TranscriptTextActions(
-      recordedPaths: recordedPaths,
       onSelectSpeaker: onSelectSpeaker,
       onSelectTimestamp: onSelectTimestamp,
       onDragTimestamp: onDragTimestamp,
@@ -780,6 +717,30 @@ private enum TranscriptDocumentBuilder {
   }
 }
 
+private final class TranscriptReplayButton: NSButton {
+  override func draw(_ dirtyRect: NSRect) {
+    let tint = NSColor(Tokens.V1.Color.accent)
+    let playing = state == .on
+    tint.withAlphaComponent(isHighlighted ? 0.24 : (playing ? 0.14 : 0.07)).setFill()
+    NSBezierPath(roundedRect: bounds, xRadius: bounds.midY, yRadius: bounds.midY).fill()
+    tint.setFill()
+    if playing {
+      NSBezierPath(roundedRect: NSRect(x: 8, y: bounds.midY - 3.5, width: 7, height: 7),
+                   xRadius: 1, yRadius: 1).fill()
+    } else {
+      let triangle = NSBezierPath()
+      triangle.move(to: NSPoint(x: 9, y: bounds.midY - 4))
+      triangle.line(to: NSPoint(x: 16, y: bounds.midY))
+      triangle.line(to: NSPoint(x: 9, y: bounds.midY + 4))
+      triangle.close()
+      triangle.fill()
+    }
+    let label = NSAttributedString(string: title, attributes: [
+      .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: tint])
+    label.draw(at: NSPoint(x: 21, y: bounds.midY - label.size().height / 2))
+  }
+}
+
 private final class TranscriptRecognitionFlagLabel: NSTextField {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -884,7 +845,10 @@ private final class InteractiveTranscriptTextView: NSTextView {
   }
 
   override func accessibilityChildren() -> [Any]? {
-    let nativeChildren = super.accessibilityChildren() ?? []
+    var nativeChildren = super.accessibilityChildren() ?? []
+    for button in playbackButtons.values where !nativeChildren.contains(where: { ($0 as? NSButton) === button }) {
+      nativeChildren.append(button)
+    }
     guard exposesAccessibilityChrome else { return nativeChildren }
     if isBatchSelecting { return nativeChildren + [batchAccessibilityElement] }
     return nativeChildren + [speakerAccessibilityElement, timestampAccessibilityElement]
@@ -1080,6 +1044,7 @@ private final class InteractiveTranscriptTextView: NSTextView {
   func updateBatchInput(_ enabled: Bool) {
     guard isBatchSelecting != enabled else { return }
     isBatchSelecting = enabled
+    scheduleViewportRefresh()
     lineSelectionAnchor = nil
     batchCandidateIndex = nil
     DispatchQueue.main.async { [weak self] in
@@ -1332,8 +1297,18 @@ private final class InteractiveTranscriptTextView: NSTextView {
     menuActions.removeAll(keepingCapacity: true)
     let menu = NSMenu()
     let line = rendered.line
-    if let paths = actions.recordedPaths {
-      addAction("重放这句话", to: menu) { RecordedPhrasePlayer.shared.play(line, at: paths) }
+    if let playback, let clip = playback.index.clips[line.index] {
+      if playback.playing == line.index {
+        addAction("停止回听", to: menu) { playback.toggle(line.index, clip) }
+      } else {
+        let sentence = clip.sentence(in: line.text, atUTF16: characterIndex - rendered.bodyRange.location)
+        if let sentence {
+          addAction(sentence.approximate ? "回听这句话（估算）" : "回听这句话", to: menu) {
+            playback.toggle(line.index, sentence)
+          }
+        }
+        addAction(sentence == nil ? "回听这句话" : "回听整段发言", to: menu) { playback.toggle(line.index, clip) }
+      }
       menu.addItem(.separator())
     }
     let coveringRange = rendered.seconds.flatMap {
@@ -1484,7 +1459,13 @@ private final class InteractiveTranscriptTextView: NSTextView {
       let range = decoration.rendered
       if let background = backgroundColor(for: range, snapshot: snapshot) {
         background.setFill()
-        decoration.paragraphRect.fill()
+        if playback?.playing == range.line.index {
+          let rect = NSRect(x: 12, y: decoration.paragraphRect.minY - 3, width: max(0, bounds.width - 24),
+                            height: decoration.paragraphRect.height + 6)
+          NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill()
+        } else {
+          decoration.paragraphRect.fill()
+        }
       }
     }
 
@@ -1648,7 +1629,7 @@ private final class InteractiveTranscriptTextView: NSTextView {
     for range: RenderedSpeechRange,
     snapshot: TranscriptStyleSnapshot
   ) -> NSColor? {
-    if jumpLineIndex == range.line.index {
+    if jumpLineIndex == range.line.index || playback?.playing == range.line.index {
       return NSColor(Tokens.Color.acSoft)
     }
     if snapshot.selectedLineIndexes.contains(range.line.index) {
@@ -1787,6 +1768,7 @@ private final class InteractiveTranscriptTextView: NSTextView {
       )
     }
     updateRecognitionFlagLabels()
+    updatePlaybackButtons()
     updateExcludedForeground(for: visibleRanges)
     // 只量可见发言段附近的分隔行:远处的 range 去 ensureLayout 会把长转写整段排版一遍。
     let nearbyStart = (visibleRanges.first?.paragraphRange.location ?? 0) - 256
@@ -1801,6 +1783,63 @@ private final class InteractiveTranscriptTextView: NSTextView {
     reportViewportAnchor()
     window?.invalidateCursorRects(for: self)
     needsDisplay = true
+  }
+
+  private var playbackButtons: [Int: NSButton] = [:]
+
+  var playback: RecordingInteraction? {
+    didSet {
+      if (oldValue == nil) != (playback == nil) || oldValue?.playing != playback?.playing {
+        scheduleViewportRefresh()
+      }
+    }
+  }
+
+  @objc private func toggleRecordedLine(_ sender: NSButton) {
+    guard let playback, let clip = playback.index.clips[sender.tag] else { return }
+    playback.toggle(sender.tag, clip)
+  }
+
+  // Real buttons on visible lines only, outside text storage so copy, search and overrides
+  // keep their original character ranges. Leave the timestamp itself available for selection.
+  private func updatePlaybackButtons() {
+    var visible = Set<Int>()
+    if let playback, !isBatchSelecting {
+      for decoration in visibleDecorations {
+        let range = decoration.rendered
+        let line = range.line
+        guard let stamp = decoration.timestampRect, let clip = playback.index.clips[line.index] else { continue }
+        var x = isExcluded(range, snapshot: styleSnapshot) ? exclusionBadgeFrame(after: stamp).maxX : stamp.maxX
+        if documentSnapshot?.recognitionFlagIndexes.contains(line.index) == true {
+          x += recognitionFlagSize.width + Tokens.V1.Space.xs
+        }
+        let frame = NSRect(x: x + 8, y: stamp.midY - 10, width: 52, height: 20).integral
+        guard frame.intersects(visibleRect), frame.maxX <= bounds.width else { continue }
+        visible.insert(line.index)
+        let active = playback.playing == line.index
+        let button: NSButton
+        if let cached = playbackButtons[line.index] {
+          button = cached
+        } else {
+          button = TranscriptReplayButton(title: "", target: self, action: #selector(toggleRecordedLine(_:)))
+          button.tag = line.index
+          button.isBordered = false
+          button.setAccessibilityIdentifier("transcript.replay.\(line.index)")
+          addSubview(button)
+          playbackButtons[line.index] = button
+        }
+        let title = active ? "停止" : "回听"
+        if button.title != title { button.title = title }
+        let state: NSControl.StateValue = active ? .on : .off
+        if button.state != state { button.state = state }
+        button.toolTip = active ? "停止回听" : (clip.approximate ? "按原文时间戳回听，起止时间为估算值" : "回听这句原录音")
+        button.setAccessibilityLabel("\(title) \(line.speaker) \(line.timestamp)")
+        if button.frame != frame { button.frame = frame }
+      }
+    }
+    for index in playbackButtons.keys where !visible.contains(index) {
+      playbackButtons.removeValue(forKey: index)?.removeFromSuperview()
+    }
   }
 
   private func updateRecognitionFlagLabels() {

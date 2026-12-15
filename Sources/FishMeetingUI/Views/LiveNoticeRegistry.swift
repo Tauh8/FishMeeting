@@ -190,7 +190,7 @@ public enum LiveNoticeRegistry {
       result.append(.init(id: "language-mismatch", level: .hint, rank: 0))
     }
     // Pro 模式那一句(RecordingSession.liveEngineNotice,PR-10):录制中才在。中性级、排在语言错配之后:
-    // 两条都在时只露语言错配(它有按钮),这条收进「还有 N 条提示」。不记进「会中出过问题」。
+    // 两条都在时只露语言错配(它有按钮),这条收进「还有 N 条提示」。不记入会议日志。
     if inputs.isRecording, let notice = inputs.liveEngineNotice {
       switch notice {
       case .standardNeedsRepair:

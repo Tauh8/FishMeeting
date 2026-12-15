@@ -91,7 +91,7 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
     /// 纪要重试耗尽(10-06):有一跳长时间运行后被截断/超时/断开;其余传输类中断。
     case reasoningTooLong, connectionInterrupted
     /// Anthropic(10-08):模型拒答;输出达到长度上限(思考也计入上限)。
-    case contentRefused, outputTooLong
+    case contentRefused, outputTooLong, visionUnsupported, slideLimit, slideUnreadable
   }
   public enum Action: String, Sendable {
     case steps, editKey, editModel, editConfiguration, chooseChannel, exportDiagnostics
@@ -115,7 +115,7 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
     case .chatGPTUsageLimit: return .manageChatGPTUsage
     case .chatGPTSignIn: return .signInChatGPT
     case .missingKey: return .editKey
-    case .missingModel: return .editModel
+    case .missingModel, .visionUnsupported: return .editModel
     case .configuration, .insecureEndpoint, .httpsRequired: return .editConfiguration
     // 推理档位在这一路的设置里;有角色时导航到该路(不是渠道编辑器)。
     case .reasoningTooLong, .outputTooLong: return .editModel
@@ -131,6 +131,9 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
       return "ChatGPT 计划用量已达上限，可能是整个计划或本应用的额度"
     case .chatGPTSignIn: return "ChatGPT 授权不可用，需要重新登录或开启计划用量"
     case .missingKey: return "这个渠道还没有保存 API 密钥"
+    case .visionUnsupported: return SlideRequestError.unsupported.localizedDescription
+    case .slideLimit: return SlideRequestError.limit.localizedDescription
+    case .slideUnreadable: return SlideRequestError.unreadable.localizedDescription
     case .missingModel: return "这次操作尚未选择模型，请填写或选择模型"
     case .configuration: return "渠道或模型配置不完整，请检查本次使用的配置"
     case .insecureEndpoint: return LLMEndpointPolicy.openAICompatible.rejectionMessage
@@ -157,6 +160,8 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
     case .chatGPTUsageLimit: return "管理用量"
     case .chatGPTSignIn: return "重新登录 ChatGPT"
     case .missingKey: return "填写密钥"
+    case .visionUnsupported: return "更换纪要模型"
+    case .slideLimit, .slideUnreadable: return "处理建议"
     case .missingModel: return "选择模型"
     case .configuration: return "检查配置"
     case .insecureEndpoint, .httpsRequired: return "修改渠道地址"
@@ -210,6 +215,10 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
       return ["拒答随内容与模型而定，原样重试通常仍会被拒。", "可在这一路换一个模型或渠道后重试。"]
     case .outputTooLong:
       return ["在这一路的设置里把推理档位调低一档，再重试。", "思考内容也计入输出上限，长会议在高推理档位下更容易触发。"]
+    case .visionUnsupported:
+      return ["在「默认模型 → 会后纪要」选择支持图片输入的模型，再生成纪要。", "也可以关闭「包含会议截图」，仅用文字生成。"]
+    case .slideLimit, .slideUnreadable:
+      return ["点会议标题旁的「画面」，移走不需要或损坏的截图后重试。", "也可以关闭「包含会议截图」，仅用文字生成。"]
     case .insecureEndpoint, .httpsRequired:
       return ["在渠道设置中修改地址并保存，再重试。"]
     case .missingKey, .missingModel, .configuration:
@@ -292,7 +301,13 @@ public struct LLMRecoveryAdvice: Hashable, Sendable {
     var cause: Cause = .unknown
     var status: Int?
     var code: String?
-    if let configuration = error as? ProviderRuntimeConfigurationError {
+    if let issue = error as? SlideRequestError {
+      switch issue {
+      case .unsupported: cause = .visionUnsupported
+      case .limit: cause = .slideLimit
+      case .unreadable: cause = .slideUnreadable
+      }
+    } else if let configuration = error as? ProviderRuntimeConfigurationError {
       switch configuration {
       case .missingSecret: cause = .missingKey
       case .missingModel: cause = .missingModel

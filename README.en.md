@@ -26,6 +26,10 @@
 
 The 39-second tour uses fictional meeting and classroom scenarios in the Chinese interface.
 
+In the full transcript, replay any turn or right-click a sentence to hear the original recording. For missing or incomplete transcripts, select the saved system audio or microphone track and confirm before uploading to Doubao File Recognition 2.0. Each track is billed separately. Results stay in the same meeting. A successful replacement backs up the previous transcript and speaker labels.
+
+When a meeting has screenshots, **Include meeting screenshots** is on by default in the minutes dialog. Confirming sends contact sheets to your selected vision model along with the transcript and notes. Turn it off to keep the images on your Mac. Large requests may require extra calls.
+
 ## Install and update
 
 FishMeeting requires an Apple silicon Mac running macOS 15 or later.

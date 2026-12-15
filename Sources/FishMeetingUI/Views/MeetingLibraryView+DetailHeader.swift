@@ -88,6 +88,11 @@ extension MeetingLibraryView {
           ProgressView().controlSize(.small)
           Text(model.transcriptionStatusLabel(for: item))
           Spacer()
+          if model.recordingStage(for: item)?.isRunning == true {
+            Button("停止转写") { model.postMeetingTasks.cancelRecordingTranscription(at: item.paths) }
+              .buttonStyle(.v1Outline)
+              .help("停止本机等待，已提交的音轨仍可能计费")
+          }
           if let requestIDSuffix = model.livePostMeetingRequestIDSuffix(for: item) {
             Text("任务 …\(requestIDSuffix)")
               .font(Tokens.V1.Text.timecode.font)
@@ -101,9 +106,7 @@ extension MeetingLibraryView {
         .background(Tokens.V1.Color.paper2, in: RoundedRectangle(cornerRadius: Tokens.V1.Radius.sm))
         .runtimeAccessibilityIdentifier("meeting.processing")
       }
-      if let advice = model.postMeetingFailureAdvice(for: item) {
-        postMeetingFailureNotice(item, advice: advice)
-      }
+      recordingStatus(item)
       if let block = model.transcriptionActions(for: item).primary?.block,
         block == .audioDeleted || block.exit != nil
       {
@@ -114,8 +117,8 @@ extension MeetingLibraryView {
       } else if let notice = item.remoteAudioCleanupNotice {
         remoteAudioCleanupNotice(item, notice: notice)
       }
-      if !item.inMeetingFailures.isEmpty || !item.captureGapSummary.recovered.isEmpty {
-        inMeetingFailureNotice(item)
+      if !item.inMeetingFailures.isEmpty || item.captureInterruptions.contains(where: { $0.recoveredSecondsIntoMeeting != nil }) {
+        MeetingEventLog(entries: MeetingLogEntry.entries(for: item)).id(item.id)
       }
       if let note = item.sourceGoneNote {
         sourceGoneNotice(note)
@@ -133,29 +136,17 @@ extension MeetingLibraryView {
   func meetingActionDialogs<Content: View>(_ content: Content) -> some View {
     content
     .modifier(TranscriptionConfirmationDialog(model: model, detailed: true))
-    .confirmationDialog(
-      "为「\(model.pendingMinutesGeneration?.title ?? "")」生成纪要",
-      isPresented: Binding(
-        get: { model.pendingMinutesGeneration != nil },
-        set: { if !$0 { model.pendingMinutesGeneration = nil } }
-      ),
-      titleVisibility: .visible,
-      presenting: model.pendingMinutesGeneration
-    ) { target in
-      Button(MinutesGenerationScope.chineseOnly.actionTitle(usesChatGPTPlan: minutesUsesChatGPTPlan)) {
-        startMinutesGeneration(for: target, scope: .chineseOnly)
+    .sheet(item: $pendingEnglishRetry) { item in
+      MinutesGenerationSheet(item: item, usesPlan: minutesUsesChatGPTPlan, englishRetry: true) { _, images in
+        model.retryEnglishMinutes(for: item, includeSlides: images)
       }
-      Button(MinutesGenerationScope.bilingual.actionTitle(usesChatGPTPlan: minutesUsesChatGPTPlan)) {
-        startMinutesGeneration(for: target, scope: .bilingual)
-      }
-      Button("取消", role: .cancel) {}
-    } message: { _ in
-      VStack(alignment: .leading, spacing: Tokens.V1.Space.xs) {
-        Text("一种语言一次模型调用。只使用已保存的转写、笔记和画面文字，不上传录音。")
-        MinutesDialogNamingHint(
-          pendingCount: minutesDialogPendingNamingCount,
-          onGoNaming: goNamingFromMinutesDialog
-        )
+    }
+    .sheet(item: $model.pendingMinutesGeneration) { item in
+      MinutesGenerationSheet(
+        item: item, usesPlan: minutesUsesChatGPTPlan,
+        pendingCount: minutesDialogPendingNamingCount, goNaming: goNamingFromMinutesDialog
+      ) { scope, images in
+        model.generateMinutes(for: item, scope: scope, includeSlides: images)
       }
     }
   }
@@ -357,29 +348,7 @@ extension MeetingLibraryView {
     }
   }
 
-  /// 会中出过的问题(2026-10-08):会中提示散会就没了,这里留一行中性提示,
-  /// 右端就是「导出本场诊断包」。见设计系统 README「提示」。
-  /// 中断后已恢复的采集中断(2026-12-07)也记在这一行,不再挂警示色的部分录音标记。
-  func inMeetingFailureNotice(_ item: MeetingLibraryItem) -> some View {
-    let parts =
-      item.inMeetingFailures.map { record in
-        "\(record.title) ×\(record.count)" + (record.causeText.map { "（\($0)）" } ?? "")
-      } + item.captureGapSummary.recoveredNotes
-    return NoticeShell(
-      level: .hint, systemImage: "clock.arrow.circlepath",
-      text: "会中出过问题：" + parts.joined(separator: "；")
-    ) {
-      exportMeetingDiagnosticsMenu(item)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .runtimeAccessibilityIdentifier("library.in-meeting-failures.export")
-    }
-    .runtimeAccessibilityIdentifier("library.in-meeting-failures")
-  }
-
-  /// 按 App 录制时被录的 App 中途退出、之后录的是全部系统声音(capture-source-exit 已批 W2):
-  /// 中性一行,和「会中出过问题」同样式但单独一行,没有按钮。转写里可能出现别的声音,这一句能解释。
+  /// 应用中途退出后改录全部系统声音，转写里可能出现其他声音。
   func sourceGoneNotice(_ note: String) -> some View {
     NoticeShell(level: .hint, systemImage: "speaker.wave.2", text: note) { EmptyView() }
       .runtimeAccessibilityIdentifier("library.source-gone")

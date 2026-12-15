@@ -42,8 +42,13 @@ extension MeetingLibraryView {
         Divider()
         minutesGenerationBanner(selected)
         tabBar(selected)
-        if model.tab == .transcript {
+        if model.tab == .transcript, selected.hasAuthoritativeTranscript {
           transcriptToolRow(selected)
+          if let error = phrasePlayer.error {
+            NoticeShell(level: .hint, systemImage: "speaker.slash", text: error) {
+              Button("知道了") { phrasePlayer.error = nil }.buttonStyle(.v1Quiet)
+            }
+          }
         }
         Divider()
         LibraryReturnTrailBanner(
@@ -104,6 +109,7 @@ extension MeetingLibraryView {
           model.hasContent(for: selected, tab: .transcript)
         {
           let presentation = model.transcriptPresentation(for: selected)
+          let recordingID = selected.id + "#" + (selected.transcriptFingerprint ?? "")
                 let batchItem = model.transcriptBatchItem
                 let batchIntentID = model.transcriptBatchIntentID
                 let contextRevision = model.transcriptContextRevision
@@ -167,15 +173,22 @@ extension MeetingLibraryView {
             onViewportAnchor: { model.transcriptViewportSeconds = $0 },
             jumpRequest: $model.transcriptJumpRequest
           )
-          .environment(\.recordedSpeechPaths, selected.hasAudio && (selected.transcriptSource == .liveTranscript ||
-            (selected.isImportedRecording && selected.transcriptSource == .cloudBatch)) ? selected.paths : nil)
-          .onDisappear { RecordedPhrasePlayer.shared.stop() }
-          .onChange(of: selected.id) { _, _ in RecordedPhrasePlayer.shared.stop() }
+          .environment(\.recordingInteraction, phrasePlayer.interaction(id: recordingID, paths: selected.paths))
+          .task(id: recordingID) {
+            guard selected.hasAudio, let snapshot = model.artifactCache[selected.id]?.transcript else {
+              phrasePlayer.reset()
+              return
+            }
+            await phrasePlayer.prepare(id: recordingID, paths: selected.paths, snapshot: snapshot)
+          }
+          .onDisappear { phrasePlayer.reset() }
           // Esc 先退搜索,再沿用 0.7 的“清选段 → 清高亮”顺序。
           // 输入框内的 Esc 在字段级先行消费。
           .onExitCommand {
             handleLibraryExitCommand()
           }
+        } else if model.tab == .transcript {
+          emptyRecordingTranscript(selected)
         } else if model.tab == .inMeeting {
           inMeetingPage(selected)
         } else {
@@ -230,6 +243,11 @@ extension MeetingLibraryView {
       }
       .background(Tokens.Color.card)
       .background { sourceJumpMarker }
+      .sheet(item: $recordingToTranscribe) { item in
+        RecordingTranscriptionSheet(item: item) { tracks in
+          model.submitRecording(item, tracks: tracks)
+        }
+      }
     } else {
       VStack(spacing: Tokens.Spacing.xsm) {
         Text(model.isReloading ? "正在读取会议…" : "未能读取这场会议")
@@ -310,7 +328,7 @@ extension MeetingLibraryView {
             feature: .englishMinutes, occurredAt: item.englishMinutesPartialFailure?.failedAt),
         paths: item.paths,
         retry: model.canRetryEnglishMinutes(for: item)
-          ? { model.retryEnglishMinutes(for: item) } : nil)
+          ? { requestEnglishRetry(item) } : nil)
     } else {
       partialEnglishMinutesStatusRow(item)
     }
@@ -344,7 +362,7 @@ extension MeetingLibraryView {
       // 提示条「看得见却点不到」被误判成静默吞掉。
       if !stage.isRunning, item.canRetryEnglishMinutes {
         Button("重试英文版") {
-          model.retryEnglishMinutes(for: item)
+          requestEnglishRetry(item)
         }
         .buttonStyle(.textAction)
         .font(.system(size: Tokens.FontSize.uiEmphasis, weight: .semibold))

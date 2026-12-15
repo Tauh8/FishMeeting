@@ -281,7 +281,7 @@ public struct ProviderSettingsView: View {
     WorkspaceTopBar("设置") { EmptyView() }
   }
 
-  private enum Pane: String, CaseIterable, Identifiable {
+  enum Pane: String, CaseIterable, Identifiable {
     case models = "默认模型"
     case providers = "服务商"
     case live = "实时转写"
@@ -471,12 +471,18 @@ public struct ProviderSettingsView: View {
   private func consumeRecoveryRequest() {
     guard let request = recoveryRequest?.wrappedValue else { return }
     section = .providers
-    pane = .models
-    let destination = RecoverySettingsDestination.resolve(
-      request, configuration: settingsStore.configuration)
-    recoveryDestination = destination
-    if let id = destination.channelID, let channel = settingsStore.configuration.channel(id: id) {
-      channelEditorRequest = ChannelEditorRequest(channel: channel, recoveryAction: request.action)
+    switch request.target {
+    case .pane(let target):
+      recoveryDestination = nil
+      pane = target
+    case .failure(let context, let action):
+      pane = .models
+      let destination = RecoverySettingsDestination.resolve(
+        context: context, action: action, configuration: settingsStore.configuration)
+      recoveryDestination = destination
+      if let id = destination.channelID, let channel = settingsStore.configuration.channel(id: id) {
+        channelEditorRequest = ChannelEditorRequest(channel: channel, recoveryAction: action)
+      }
     }
     recoveryRequest?.wrappedValue = nil
   }

@@ -4,11 +4,21 @@ import SwiftUI
 
 public struct RecoverySettingsRequest: Equatable, Identifiable {
   public let id = UUID()
-  public let context: LLMFailureContext
-  public let action: LLMRecoveryAdvice.Action
+  enum Target: Equatable {
+    case failure(LLMFailureContext, LLMRecoveryAdvice.Action)
+    case pane(ProviderSettingsView.Pane)
+  }
+
+  let target: Target
+
   public init(context: LLMFailureContext, action: LLMRecoveryAdvice.Action) {
-    self.context = context
-    self.action = action
+    target = .failure(context, action)
+  }
+
+  /// Historical events have no trusted channel identity. Show the current settings
+  /// without trying to open an old provider, change a preference or test a key.
+  init(pane: ProviderSettingsView.Pane) {
+    target = .pane(pane)
   }
 }
 
@@ -206,9 +216,8 @@ public struct RecoverySettingsDestination: Equatable {
   public let changed: Bool
 
   public static func resolve(
-    _ request: RecoverySettingsRequest, configuration: ProviderConfiguration
+    context: LLMFailureContext, action: LLMRecoveryAdvice.Action, configuration: ProviderConfiguration
   ) -> Self {
-    let context = request.context
     let channel = context.channelID.flatMap { configuration.channel(id: $0) }
     let lane = context.effectiveLane
     let selection =
@@ -226,8 +235,8 @@ public struct RecoverySettingsDestination: Equatable {
       ?? true
     let changed = channel == nil || roleChanged || endpointChanged || providerChanged
     return Self(
-      channelID: request.action == .chooseChannel
-        || (request.action == .editModel && context.role != nil) || changed ? nil : channel?.id,
+      channelID: action == .chooseChannel
+        || (action == .editModel && context.role != nil) || changed ? nil : channel?.id,
       role: context.role, lane: lane, changed: changed)
   }
 }

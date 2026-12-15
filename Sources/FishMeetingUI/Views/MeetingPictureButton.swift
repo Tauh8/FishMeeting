@@ -17,19 +17,12 @@ struct MeetingPictureButton: View {
         Button(action: show) {
           FishQuickAction(symbol: picture.active ? "pip.fill" : "pip",
                           title: picture.active ? "显示画中画" : (picture.selecting ? "取消选择" : "腾讯会议画中画"),
-                          detail: picture.active || picture.selecting ? instructions : "选择会议窗口，自动捕捉翻页",
+                          detail: instructions,
                           tint: Tokens.V1.Color.iris)
         }
         .buttonStyle(FishActionStyle())
         .help(instructions)
         .accessibilityHint(instructions)
-        if !picture.active && !picture.selecting {
-          Text("截图保存在本机，提取的文字会发送给纪要模型。")
-            .font(.system(size: 11)).foregroundStyle(Tokens.V1.Color.ink3)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16).padding(.bottom, 12)
-        }
       } else {
         RailButton(systemImage: picture.active ? "pip.fill" : "pip.enter",
           label: "画中画", isOn: picture.active, statusDotIdentifier: nil, action: show)
@@ -42,7 +35,7 @@ struct MeetingPictureButton: View {
   private var instructions: String {
     if picture.selecting { return "正在等待系统选择。请点选腾讯会议窗口，并确认共享此窗口。" }
     if picture.active { return "已锁定窗口。录制期间自动保存翻页画面。" }
-    return "只跟踪选中的窗口。截图保存在本机，提取的文字会发送给纪要模型。"
+    return "选择会议窗口，自动捕捉翻页"
   }
 
   private func show() {
@@ -65,7 +58,7 @@ private struct WindowChooser: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Label("选择腾讯会议窗口", systemImage: "macwindow.on.rectangle").font(.title2.bold())
-      Text("仅捕获所选窗口。截图保存在本机，生成纪要时会将提取的文字发送给你的纪要模型。请先征得参会者同意。")
+      Text("仅捕获所选窗口，请先征得参会者同意。")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Divider()
       if loading {
@@ -258,7 +251,7 @@ private final class PictureFrames: NSObject, SCStreamOutput, SCStreamDelegate, @
           continue
         }
         manual = false
-        message = "正在识别文字…"
+        message = "正在保存截图…"
         do {
           try await Task.detached(priority: .utility) {
             try MeetingSlides.save(image, at: seconds, in: directory)
@@ -268,7 +261,7 @@ private final class PictureFrames: NSObject, SCStreamOutput, SCStreamDelegate, @
           message = "已锁定 · 自动截屏"
         } catch {
           guard generation == token else { return }
-          message = "截图或文字识别失败"
+          message = "截图保存失败"
         }
       }
     }
@@ -368,7 +361,7 @@ struct SlideFolderButton: View {
       if count > 0 {
         Button { NSWorkspace.shared.open(MeetingSlides.directory(directory)) } label: {
           Label("画面 \(count)", systemImage: "photo.on.rectangle")
-        }.buttonStyle(.v1Outline).help("查看本场截图与文字")
+        }.buttonStyle(.v1Outline).help("在访达中查看本场截图")
       }
     }.task(id: directory) {
       let url = MeetingSlides.directory(directory)

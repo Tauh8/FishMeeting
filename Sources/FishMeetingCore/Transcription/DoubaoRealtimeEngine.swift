@@ -111,7 +111,7 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
     audioEnds.withLock { ends in ends[source] = max(ends[source] ?? end, end) }
     switch queue.yield(input) {
     case .dropped:
-      notices.continuation.yield(.cloudInterruption(source, "网络积压，部分语音未能实时转写。"))
+      notices.continuation.yield(.cloudInterruption(source, .backlog))
     case .terminated: throw Wire.Failure.interrupted
     default: break
     }
@@ -194,12 +194,15 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
           pending.removeAll()
           if Task.isCancelled { break }
           if case Wire.Failure.rejected = error {
-            notices.yield(.cloudInterruption(source, Wire.Failure.rejected.localizedDescription))
+            notices.yield(.cloudInterruption(source, .rejected))
             return
           }
           failures += 1
           if !reportedBacklog {
-            notices.yield(.cloudInterruption(source, "实时转写暂时中断，正在重连，期间可能缺字。"))
+            let issue: LiveTranscriptionIssue
+            if case Wire.Failure.invalidMessage = error { issue = .invalidResponse }
+            else { issue = .connection }
+            notices.yield(.cloudInterruption(source, issue))
             reportedBacklog = true
           }
           try? await Task.sleep(for: .milliseconds(min(3000, 250 * failures)))
@@ -297,7 +300,7 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
           let reader = state.withLock { $0.reader }
           await reader?.value
         } catch {
-          track.notices.yield(.cloudInterruption(track.source, "连接已中断，末句可能不完整。"))
+          track.notices.yield(.cloudInterruption(track.source, .finalPhrase))
         }
       } onCancel: { self.cancel() }
     }

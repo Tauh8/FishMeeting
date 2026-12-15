@@ -6,7 +6,7 @@ import Foundation
 /// - 单路失败（`CaptureLegFailure`）：从首错到散会；
 /// - 没恢复的采集中断：从最后一次正常推进到来源停止输出或散会。
 /// 中断后已恢复的缺口已按等长静音补齐，用户没有能做的事，不挂警示，只在会议页
-/// 「会中出过问题」那行中性提示里记一笔（`recoveredNote`）。
+/// 的日志中显示中断和恢复时刻。
 /// 2026-12-09 capture-source-exit 票 04 第二轮起缺口不露在外层：会议库行与会议页头部的标签、散会黄条、
 /// 完整性说明区都去掉了（`bannerText` 只剩会话层日志与 `partialCaptureNotice` 用，界面不再显示）。
 public struct CaptureGapSummary: Equatable, Sendable {
@@ -93,7 +93,7 @@ public struct CaptureGapSummary: Equatable, Sendable {
     missing.first { $0.leg == leg }
   }
 
-  /// 「会中出过问题」中性行里的已恢复中断，每路一项，例如「麦克风中断约 1 分，已恢复」。
+  /// 已恢复中断的汇总，每路一项，例如「麦克风中断约 1 分，已恢复」。
   /// 已恢复区间的起止都是非可选的有限秒数（`lastGoodSecondsIntoMeeting` 非可选、进 `recovered` 的
   /// 都有恢复秒数，meeting.json 的 JSONDecoder 拒收 NaN/Inf），所以 `seconds` 不会是 nil；
   /// 万一是 nil 就不写这一项，不另造说法。

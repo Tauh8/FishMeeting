@@ -53,7 +53,17 @@ public enum AnthropicMessagesContract {
   static func requestBody(
     model: String, request: LLMRequest, level: ReasoningEffortLevel, pausedTurns: [[Any]] = []
   ) -> [String: Any] {
-    var messages: [[String: Any]] = [["role": "user", "content": request.userPrompt]]
+    var user: Any = request.userPrompt
+    if !request.jpegImages.isEmpty {
+      var parts: [[String: Any]] = request.jpegImages.map { image in
+        ["type": "image", "source": [
+          "type": "base64", "media_type": "image/jpeg", "data": image.base64EncodedString(),
+        ]]
+      }
+      parts.append(["type": "text", "text": request.userPrompt])
+      user = parts
+    }
+    var messages: [[String: Any]] = [["role": "user", "content": user]]
     for content in pausedTurns { messages.append(["role": "assistant", "content": content]) }
     var body: [String: Any] = [
       "model": model,
@@ -236,7 +246,8 @@ public struct AnthropicMessagesLLMClient: LLMClient {
           open: { try await transport.validatedLines(for: urlRequest) },
           consume: { stream, hooks in
             try await Self.consume(
-              stream, starting: starting, webSearch: request.allowsWebSearch, hooks: hooks,
+              stream, starting: starting, webSearch: request.allowsWebSearch,
+              hasImages: !request.jpegImages.isEmpty, hooks: hooks,
               onStreamProgress: options.onStreamProgress, timeline: timeline)
           })
         usage.add(accumulated)
@@ -298,7 +309,7 @@ public struct AnthropicMessagesLLMClient: LLMClient {
           }
           return content
         }),
-      options: [.sortedKeys])
+      options: [.sortedKeys, .withoutEscapingSlashes])
     return urlRequest
   }
 
@@ -417,7 +428,7 @@ public struct AnthropicMessagesLLMClient: LLMClient {
   static func consume(
     _ stream: AsyncThrowingStream<String, Error>,
     starting: Accumulated = Accumulated(),
-    webSearch: Bool = false,
+    webSearch: Bool = false, hasImages: Bool = false,
     hooks: LLMStreamLiveness.Hooks,
     onStreamProgress: (@Sendable (LLMStreamProgress) throws -> Void)?,
     timeline: ResponsesStreamTimeline
@@ -583,6 +594,7 @@ public struct AnthropicMessagesLLMClient: LLMClient {
         }
         emitter.emit(content: accumulated.content, thinking: false, force: true)
       case "error":
+        if hasImages, let issue = SlideRequestError.classify(status: 400, body: payload) { throw issue }
         // 只带错误类型短码,服务端 message 原文不进错误、诊断或界面。
         let errorType = (event["error"] as? [String: Any])?["type"] as? String
         throw LLMClientError.streamFailed(

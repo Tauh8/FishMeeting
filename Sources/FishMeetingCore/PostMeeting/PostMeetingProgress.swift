@@ -16,6 +16,7 @@ public enum PostMeetingProgress: Sendable, Equatable {
   case cleaningRemote
   /// 推理档:尚无正文字符,但 reasoning 已在到。
   case minutesThinking(language: MeetingLanguage, elapsed: TimeInterval)
+  case minutesSlides(language: MeetingLanguage, count: Int, batching: Bool)
   /// 正文已开始写出。**带上已生成的正文本身**,界面据此把正文一行行铺出来
   /// (AC13:用户要看见"在生成什么",不只是"有东西在动")。
   ///
@@ -63,6 +64,9 @@ public enum PostMeetingProgress: Sendable, Equatable {
       return "写入转写…"
     case .cleaningRemote:
       return "清理云端临时文件…"
+    case .minutesSlides(let language, let count, let batching):
+      let action = batching ? "分批分析画面" : "整理会议画面"
+      return "\(Self.languageLabel(language)) · \(action) · \(count) 张截图"
     case .minutesThinking(let language, let elapsed):
       return "\(Self.languageLabel(language)) · 思考中 · 已用 \(Self.formatElapsed(elapsed))"
     case .minutesWriting(let language, let accumulated, let elapsed):
@@ -91,13 +95,13 @@ public enum PostMeetingProgress: Sendable, Equatable {
     case .awaitingTranscription: return "awaitingTranscription"
     case .writingTranscript: return "writingTranscript"
     case .cleaningRemote: return "cleaningRemote"
-    case .minutesThinking, .minutesWriting, .minutesRetrying, .recoveryAdvice: return nil
+    case .minutesSlides, .minutesThinking, .minutesWriting, .minutesRetrying, .recoveryAdvice: return nil
     }
   }
 
   public var minutesLanguage: MeetingLanguage? {
     switch self {
-    case .minutesThinking(let language, _), .minutesWriting(let language, _, _),
+    case .minutesSlides(let language, _, _), .minutesThinking(let language, _), .minutesWriting(let language, _, _),
       .minutesRetrying(let language, _):
       return language
     default:

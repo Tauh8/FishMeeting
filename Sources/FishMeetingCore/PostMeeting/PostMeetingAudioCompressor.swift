@@ -31,7 +31,12 @@ enum PostMeetingAudioCompressorError: LocalizedError {
   }
 }
 
-enum PostMeetingAudioCompressor {
+// AVAssetReader.copyNextSampleBuffer() can block waiting on AVFoundation. Keep those
+// synchronous reads on a single actor so concurrent imports cannot occupy every cooperative
+// worker. Other jobs can still proceed when a writer applies backpressure or finishes.
+actor PostMeetingAudioCompressor {
+  private static let encoder = PostMeetingAudioCompressor()
+  private init() {}
   private static let sampleRate = 16_000
   private static let bitRate = 32_000
 
@@ -46,8 +51,13 @@ enum PostMeetingAudioCompressor {
   }
 
   static func makeUploadCopy(of sourceURL: URL) async throws -> URL {
+    try await encoder.encode(sourceURL)
+  }
+
+  private func encode(_ sourceURL: URL) async throws -> URL {
+    try Task.checkCancellation()
     let asset = AVURLAsset(url: sourceURL)
-    guard let track = try await firstAudioTrack(of: asset) else {
+    guard let track = try await Self.firstAudioTrack(of: asset) else {
       throw PostMeetingAudioCompressorError.noAudioTrack
     }
 
@@ -71,7 +81,7 @@ enum PostMeetingAudioCompressor {
         track: track,
         outputSettings: [
           AVFormatIDKey: kAudioFormatLinearPCM,
-          AVSampleRateKey: sampleRate,
+          AVSampleRateKey: Self.sampleRate,
           AVNumberOfChannelsKey: 1,
           AVLinearPCMBitDepthKey: 16,
           AVLinearPCMIsFloatKey: false,
@@ -91,9 +101,9 @@ enum PostMeetingAudioCompressor {
         mediaType: .audio,
         outputSettings: [
           AVFormatIDKey: kAudioFormatMPEG4AAC,
-          AVSampleRateKey: sampleRate,
+          AVSampleRateKey: Self.sampleRate,
           AVNumberOfChannelsKey: 1,
-          AVEncoderBitRateKey: bitRate,
+          AVEncoderBitRateKey: Self.bitRate,
         ]
       )
       writerInput.expectsMediaDataInRealTime = false

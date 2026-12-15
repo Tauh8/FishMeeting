@@ -604,6 +604,7 @@ struct LibraryOutcomePopover: View {
       if model.isCleaningRemoteAudio(for: item) {
         return "正在清理云端临时录音，完成前暂不能重新精转。"
       }
+      if case .failed = model.recordingStage(for: item) { return model.transcriptionStatusLabel(for: item) }
       if let advice = model.postMeetingFailureAdvice(for: item) {
         return model.isCloudUpgradeFailureWithUsableTranscript(item)
           ? "云端精转失败，原转写仍可用。" : advice.message

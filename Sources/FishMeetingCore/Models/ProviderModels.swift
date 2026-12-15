@@ -239,7 +239,7 @@ public enum MinutesGenerationScope: String, CaseIterable, Equatable, Sendable {
     }
   }
 
-  /// 会真正发生的 minutesLLM 调用次数 —— 一种语言一次。
+  /// 纯文字纪要的基础调用次数。图片超限分批或网络重试会增加用量。
   public var billedCallCount: Int { languages.count }
 
   /// 选项文案。计费次数由 `billedCallCount` 渲染进去,不手写数字,

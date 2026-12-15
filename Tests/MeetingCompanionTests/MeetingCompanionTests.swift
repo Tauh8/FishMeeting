@@ -144,7 +144,7 @@ private final class SimulatedSocket: DoubaoSocket {
 private struct MockLLM: HTTPTransport {
   let standard: Bool
   var minutes = false
-  var imported = false
+  var textOnly = false
   func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw CancellationError() }
   func upload(for request: URLRequest, fromFile: URL) async throws -> (Data, HTTPURLResponse) { throw CancellationError() }
   func lines(for request: URLRequest) async throws -> (AsyncThrowingStream<String, Error>, HTTPURLResponse) {
@@ -162,9 +162,21 @@ private struct MockLLM: HTTPTransport {
     let http = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"]))
     let content: String
     if minutes {
-      let messages = try #require(body["messages"] as? [[String: String]])
-      #expect(messages.last?["content"]?.contains("周明：我来订会议室") == true)
-      if !imported { #expect(messages.last?["content"]?.contains("例会截图文字") == true) }
+      let messages = try #require(body["messages"] as? [[String: Any]])
+      #expect(!String(decoding: payload, as: UTF8.self).contains("例会截图文字"))
+      if textOnly {
+        let prompt = try #require(messages.last?["content"] as? String)
+        #expect(prompt.contains("周明：我来订会议室"))
+        #expect(!prompt.contains("各画面的会议时间"))
+      } else {
+        let parts = try #require(messages.last?["content"] as? [[String: Any]])
+        #expect(parts.compactMap { $0["type"] as? String } == ["text", "image_url"])
+        let prompt = try #require(parts.first?["text"] as? String)
+        #expect(prompt.contains("周明：我来订会议室"))
+        #expect(prompt.contains("00:00:01"))
+        let image = try #require(parts.last?["image_url"] as? [String: String])
+        #expect(image["url"]?.hasPrefix("data:image/jpeg;base64,/9j/") == true)
+      }
       content = """
         {"coreConclusions":[{"kind":"decision","text":"明天开会，预订会议室。"}],
          "keyDiscussions":[],"decisions":[],"actionItems":[],"openQuestions":[]}
@@ -272,6 +284,7 @@ private struct MockLLM: HTTPTransport {
   try JSONEncoder().encode(["说话人 1": "周明"]).write(to: LiveSpeakerNames.url(in: record.paths.directory))
   let slides = MeetingSlides.directory(record.paths.directory)
   try FileManager.default.createDirectory(at: slides, withIntermediateDirectories: true)
+  try MeetingSlides.save(slideFixture(1), at: 1, in: record.paths.directory)
   try "例会截图文字".write(to: slides.appendingPathComponent("000001000.txt"), atomically: true, encoding: .utf8)
   try await writer.finish()
   let ended = try store.updateStatus(
@@ -297,6 +310,15 @@ private struct MockLLM: HTTPTransport {
   #expect(minutes.wroteMinutesFull)
   let text = try String(contentsOf: record.paths.minutes, encoding: .utf8)
   #expect(DoubaoSpeechSynthesis.paragraphs(text).joined().contains("明天开会，预订会议室"))
+  let textClient = OpenAICompatibleLLMClient(
+    configuration: client.configuration,
+    transport: MockLLM(standard: false, minutes: true, textOnly: true), diagnosticsLedger: .init(disabled: true))
+  let textPipeline = PostMeetingPipeline(
+    minutesClient: textClient, meetingStore: store,
+    dictionaryStore: DictionaryStore(fileURL: root.appendingPathComponent("dictionary.json")))
+  let plain = try await textPipeline.regenerateMinutes(
+    at: record.paths, languages: [.chinese], includeSlides: false)
+  #expect(plain.wroteMinutesFull)
 }
 
 @Test func diarizedTurnsPersistAndReplay() async throws {
@@ -452,7 +474,7 @@ private final class ImportSocket: DoubaoSocket {
   func cancel() { events.continuation.finish() }
 }
 
-private func importFixture(_ root: URL) throws -> URL {
+func importFixture(_ root: URL) throws -> URL {
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   let url = root.appendingPathComponent("demo.wav")
   let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
@@ -510,7 +532,7 @@ private func importFixture(_ root: URL) throws -> URL {
   try store.write(named, to: record.paths)
   let llm = OpenAICompatibleLLMClient(
     configuration: .init(baseURL: URL(string: "https://provider.example.com/v1")!, apiKey: "fake", model: "fixture-model"),
-    transport: MockLLM(standard: false, minutes: true, imported: true), diagnosticsLedger: .init(disabled: true))
+    transport: MockLLM(standard: false, minutes: true, textOnly: true), diagnosticsLedger: .init(disabled: true))
   let pipeline = PostMeetingPipeline(minutesClient: llm, meetingStore: store,
     dictionaryStore: DictionaryStore(fileURL: root.appendingPathComponent("dict.json")))
   let minutes = try await pipeline.regenerateMinutes(at: record.paths, languages: [.chinese])
@@ -588,7 +610,7 @@ private func importFixture(_ root: URL) throws -> URL {
   #expect(FileManager.default.fileExists(atPath: source.path))
 }
 
-private final class MockFileASR: HTTPTransport {
+final class MockFileASR: HTTPTransport {
   struct State {
     var uploads = 0
     var checks = 0

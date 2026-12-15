@@ -60,17 +60,21 @@ public struct LLMRequest: Equatable, Sendable {
   public let userPrompt: String
   public let expectsJSON: Bool
   public let allowsWebSearch: Bool
+  /// In-memory JPEG attachments, in the same order as the slide index in userPrompt.
+  public let jpegImages: [Data]
 
   public init(
     systemPrompt: String,
     userPrompt: String,
     expectsJSON: Bool = false,
-    allowsWebSearch: Bool = false
+    allowsWebSearch: Bool = false,
+    jpegImages: [Data] = []
   ) {
     self.systemPrompt = systemPrompt
     self.userPrompt = userPrompt
     self.expectsJSON = expectsJSON
     self.allowsWebSearch = allowsWebSearch
+    self.jpegImages = jpegImages
   }
 }
 
@@ -444,6 +448,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
             break
           } catch {
             if isFinalFallback || Task.isCancelled || error is CancellationError { throw error }
+            if !request.jpegImages.isEmpty, SlideRequestError.classify(error) != nil { throw error }
             // 上一写法被静默忽略但拿到过 200：探索新写法的任何失败都不能让调用比改动前更差。
             // 探索对象包括新的关闭写法，以及所有关法耗尽后改发的 low。
             if allowsFallback, configuration.reasoningEffort == .off,
@@ -608,7 +613,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
         reasoningExecution: LLMReasoningExecution(
           requestedLevel: configuration.requestedReasoningEffort,
           effectiveLevel: level, offStyle: nil, offIgnored: false),
-        gatewayOrigin: configuration.baseURL)
+        hasImages: !request.jpegImages.isEmpty, gatewayOrigin: configuration.baseURL)
       let metrics = timeline.snapshot()
       return InstrumentedResult(
         response: response, firstFrameMs: metrics.firstFrameMs, responseBytes: metrics.responseBytes)
@@ -685,14 +690,16 @@ public struct OpenAICompatibleLLMClient: LLMClient {
     if !request.systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       messages.append(Message(role: "system", content: request.systemPrompt))
     }
-    messages.append(Message(role: "user", content: request.userPrompt))
+    messages.append(Message(role: "user", content: request.userPrompt, images: request.jpegImages))
     let standardChat = ProviderRegistry.chatPresets.contains { $0.id == configuration.providerID }
     let off = execution.level == .off
     let wireReasoning =
       off
       ? (execution.offStyle == .reasoningNone ? "none" : nil)
       : Self.wireReasoningEffort(execution.level)
-    urlRequest.httpBody = try JSONEncoder().encode(
+    let encoder = JSONEncoder()
+    if !request.jpegImages.isEmpty { encoder.outputFormatting = .withoutEscapingSlashes }
+    urlRequest.httpBody = try encoder.encode(
       ChatCompletionRequest(
         model: configuration.model,
         messages: messages,
@@ -710,7 +717,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
 
     let accumulated = try await streamGuardedByLiveness(
       urlRequest,
-      readsDeepSeekWebSearch: attachesWebSearch,
+      hasImages: !request.jpegImages.isEmpty, readsDeepSeekWebSearch: attachesWebSearch,
       progressTimeout: progressTimeout,
       onStreamProgress: onStreamProgress,
       startedAt: startedAt
@@ -759,7 +766,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
   /// 期限与终态语义在 `LLMStreamLiveness`,各协议适配器共用。
   private func streamGuardedByLiveness(
     _ urlRequest: URLRequest,
-    readsDeepSeekWebSearch: Bool,
+    hasImages: Bool, readsDeepSeekWebSearch: Bool,
     progressTimeout: TimeInterval?,
     onStreamProgress: (@Sendable (LLMStreamProgress) throws -> Void)?,
     startedAt: Date
@@ -772,7 +779,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
       consume: { stream, hooks in
         try await Self.consumeSSE(
           stream,
-          readsDeepSeekWebSearch: readsDeepSeekWebSearch,
+          hasImages: hasImages, readsDeepSeekWebSearch: readsDeepSeekWebSearch,
           onFirstFrame: hooks.onFirstFrame,
           onDecodedProgress: hooks.onDecodedProgress,
           onStreamProgress: onStreamProgress,
@@ -812,7 +819,7 @@ public struct OpenAICompatibleLLMClient: LLMClient {
   /// - 上游抛错 -> 原样上抛。
   private static func consumeSSE(
     _ stream: AsyncThrowingStream<String, Error>,
-    readsDeepSeekWebSearch: Bool,
+    hasImages: Bool, readsDeepSeekWebSearch: Bool,
     onFirstFrame: (@Sendable () -> Void)? = nil,
     onDecodedProgress: (@Sendable () throws -> Void)? = nil,
     onStreamProgress: (@Sendable (LLMStreamProgress) throws -> Void)? = nil,
@@ -895,10 +902,9 @@ public struct OpenAICompatibleLLMClient: LLMClient {
         throw LLMClientError.malformedResponse
       }
       // 有些网关以 HTTP 200 开流,再把错误塞进流里。必须当失败处理。
-      if let failure = try? JSONDecoder().decode(StreamErrorEnvelope.self, from: data),
-        let message = failure.error.message
-      {
-        throw LLMClientError.streamFailed(message)
+      if let failure = try? JSONDecoder().decode(StreamErrorEnvelope.self, from: data) {
+        if hasImages, let issue = SlideRequestError.classify(status: 400, body: payload) { throw issue }
+        if let message = failure.error.message { throw LLMClientError.streamFailed(message) }
       }
       guard
         let chunk = try? JSONDecoder().decode(ChatCompletionChunk.self, from: data),
@@ -1388,9 +1394,30 @@ private struct StreamErrorEnvelope: Decodable {
   let error: Payload
 }
 
-private struct Message: Codable {
+private struct Message: Encodable {
   let role: String
   let content: String
+  var images: [Data] = []
+
+  enum CodingKeys: CodingKey { case role, content }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(role, forKey: .role)
+    guard !images.isEmpty else {
+      try container.encode(content, forKey: .content)
+      return
+    }
+    var parts = container.nestedUnkeyedContainer(forKey: .content)
+    try parts.encode(["type": "text", "text": content])
+    struct ImagePart: Encodable {
+      let type = "image_url"
+      let image_url: [String: String]
+    }
+    for image in images {
+      try parts.encode(ImagePart(image_url: ["url": "data:image/jpeg;base64," + image.base64EncodedString()]))
+    }
+  }
 }
 
 private struct ResponseFormat: Encodable {

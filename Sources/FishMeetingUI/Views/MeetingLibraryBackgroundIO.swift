@@ -71,9 +71,8 @@ private enum MeetingLibraryDiskSnapshot {
       return (["会中速记", snapshot.metadata.liveTranscriberDisplayName] as [String?])
         .compactMap { $0 }.joined(separator: " · ")
     }
-    if record.metadata.importedRecording == true,
-       record.metadata.transcriptSource?.model == ExternalRecordingImport.fileBinding.model {
-      return "导入录音 · 豆包录音文件识别 2.0"
+    if record.metadata.transcriptSource?.model == ExternalRecordingImport.fileBinding.model {
+      return record.metadata.importedRecording == true ? "导入录音 · 豆包录音文件识别 2.0" : "豆包录音文件识别 2.0"
     }
     return record.metadata.latestBatchASRModelDisplayName
   }
@@ -163,6 +162,7 @@ private enum MeetingLibraryDiskSnapshot {
       item.hasPublishedCurrentCloudRun = (snapshot?.hasPublishedCurrentCloudRun ?? false)
         || record.metadata.legacyRunFailedAfterTranscript
       item.lastRunWasLiveTranscript = record.metadata.startedFromLiveTranscript
+      item.hasMinutesSlides = MeetingSlides.hasPages(paths.directory, excluded: item.excludedRanges)
       items.append(item)
     }
     return items

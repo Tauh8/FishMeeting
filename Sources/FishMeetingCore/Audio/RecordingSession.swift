@@ -1488,7 +1488,7 @@ public final class RecordingSession: ObservableObject {
         }
       }
       if let transcriptionError {
-        inMeetingFailures.note(.liveTranscriber)
+        inMeetingFailures.noteTranscription(.save)
         issue = RecordingSessionIssue(
           title: "速记保存失败",
           message: "\(transcriptionError.localizedDescription)\n\n双路录音已经保存。",
@@ -2220,7 +2220,7 @@ public final class RecordingSession: ObservableObject {
       }
       ready = true
     } catch {
-      inMeetingFailures.note(.liveTranscriber)
+      inMeetingFailures.noteTranscription(.atStartup(error))
       issue = RecordingSessionIssue(
         title: "会中速记不可用",
         message: "\(error.localizedDescription)\n\n双路录音仍会继续保存。",
@@ -3497,7 +3497,7 @@ public final class RecordingSession: ObservableObject {
           $0.role == .liveTranscriber
         })
       else {
-        return
+        throw ProviderRuntimeConfigurationError.missingRoleSelection(.liveTranscriber)
       }
 
       if binding.providerID == DoubaoRealtimeEngine.providerID {
@@ -3513,7 +3513,7 @@ public final class RecordingSession: ObservableObject {
       liveEngineSlot = LiveTranscriberSlot(engine)
       installLiveEngine(engine, observations: observations, writer: writer)
     } catch {
-      inMeetingFailures.note(.liveTranscriber)
+      inMeetingFailures.noteTranscription(.atStartup(error))
       issue = RecordingSessionIssue(
         title: "会中速记不可用",
         message: "\(error.localizedDescription)\n\n双路录音仍会继续保存。",
@@ -3735,11 +3735,11 @@ public final class RecordingSession: ObservableObject {
   private func receive(_ event: LiveEngineEvent) {
     switch event {
     case .cloudInterruption(let source, let detail):
-      inMeetingFailures.note(.liveTranscriber)
+      inMeetingFailures.noteTranscription(detail, source: source)
       guard phase == .recording || phase == .starting else { return }
       let label = source == .me ? "麦克风" : "系统声音"
       issue = RecordingSessionIssue(
-        title: "豆包速记 · " + label, message: detail + " 本地录音继续保存。", settingsDestination: nil)
+        title: "豆包速记 · " + label, message: detail.message + "。本地录音继续保存。", settingsDestination: nil)
     case .fellBackToStandard(let callIndex, _):
       logger.notice("会中速记已改用标准识别(第 \(callIndex, privacy: .public) 次 GPU 调用)")
       guard phase == .recording, liveEngineNotice == nil else { return }

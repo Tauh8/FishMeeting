@@ -166,6 +166,7 @@ public struct MeetingLibraryItem: Identifiable, Sendable {
   let finalized: Bool
   let language: MeetingLanguage
   let hasAudio: Bool
+  var hasMinutesSlides = false
   /// `reload()` 时从产物快照预载；列表 LazyVStack 只读内存，不逐行碰磁盘。
   let hasAuthoritativeTranscript: Bool
   let hasUnfinishedCloudTranscription: Bool
@@ -193,7 +194,7 @@ public struct MeetingLibraryItem: Identifiable, Sendable {
   let postMeetingFailureReason: String?
   /// 失败对应的火山 logid(可提工单的凭据),随失败原因一起展示(08-13 可观测单 R1)。
   let postMeetingFailureLogID: String?
-  /// 会中出过的问题(散会时写盘),会议页据此留一行并指向诊断包导出。
+  /// 会议日志中的脱敏记录。
   let inMeetingFailures: [InMeetingFailureRecord]
   /// 失败原因的闭合分类(B2),只配同一句 `postMeetingFailureReason` 用。
   let postMeetingFailureCause: PostMeetingFailureCause?
@@ -1011,6 +1012,7 @@ public final class MeetingLibraryModel: ObservableObject {
   /// 在录/在精转的会议不许删:录音进行中删除等于拔硬盘,精转进行中删除会留下野任务。
   func isDeletable(_ item: MeetingLibraryItem) -> Bool {
     item.status != .recording && item.status != .processing
+      && !postMeetingTasks.isRunning(directory: item.paths.directory)
   }
 
   /// item 由对话框 presenting 按值传入,不回读 pendingDeletion——关框动作先于本
@@ -1272,6 +1274,7 @@ public final class MeetingLibraryModel: ObservableObject {
   /// 返回 `.minutes` 表示「正式纪要看法」,由 `land(on:)` 换算成「这场会」。
   public func preferredLandingTab(for item: MeetingLibraryItem) -> MeetingDetailTab {
     if item.hasChineseMinutes { return .onePage }
+    if item.hasAudio && !item.hasAuthoritativeTranscript && !item.hasFormalMinutes { return .transcript }
     if item.hasSummaryHistory { return .inMeeting }
     if item.hasAuthoritativeTranscript { return .transcript }
     if item.hasNotes { return .inMeeting }
@@ -1366,6 +1369,9 @@ public final class MeetingLibraryModel: ObservableObject {
   func transcriptionStatusLabel(for item: MeetingLibraryItem) -> String {
     if case .running(let detail) = postMeetingStage(for: item) {
       return detail ?? "转写中"
+    }
+    if case .failed = recordingStage(for: item) {
+      return item.hasAuthoritativeTranscript ? "录音转写未完成，仍可使用原转写。" : "录音转写未完成，可在「完整转写」中重试。"
     }
     // M27:云端升级失败而原转写仍可用,不说「转写失败」。
     if isCloudUpgradeFailureWithUsableTranscript(item) {

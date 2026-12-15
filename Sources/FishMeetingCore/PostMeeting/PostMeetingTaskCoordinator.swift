@@ -14,6 +14,7 @@ public enum PostMeetingOperationKind: String, Hashable, Sendable {
   case englishMinutes
   /// 手动选取的外部录音，独立于会议结束流程。
   case importRecording
+  case recordingTranscription
 }
 
 /// 云端临时录音重试有没有开始。
@@ -326,7 +327,7 @@ public final class PostMeetingTaskCoordinator {
   /// (`MinutesGenerationStatusBanner` 的 F1:三种终态都必须渲染;英文局部失败条的
   /// `.none` 是"未生成"而不是"没状态"),所以**不**进这个门。
   private static let transientSuccessNoticeKinds: Set<PostMeetingOperationKind> = [
-    .fullPostMeeting, .recovery,
+    .fullPostMeeting, .recovery, .recordingTranscription,
   ]
 
   /// 「成功提示只活约 5 秒」与 `dismissSettledFeedback()` 是**同一个动作、两个触发点**:
@@ -672,6 +673,7 @@ public final class PostMeetingTaskCoordinator {
     at paths: MeetingPaths,
     languages: [MeetingLanguage],
     kind: PostMeetingOperationKind,
+    includeSlides: Bool = true,
     successNotice: String? = nil
   ) -> Bool {
     launch(
@@ -681,10 +683,60 @@ public final class PostMeetingTaskCoordinator {
       broadcastsRecovery: false,
       onFailureWriteDisk: nil,
       body: { pipeline in
-        let result = try await pipeline.regenerateMinutes(at: paths, languages: languages)
+        let result = try await pipeline.regenerateMinutes(at: paths, languages: languages, includeSlides: includeSlides)
         return successNotice ?? result.notice
       }
     )
+  }
+
+  /// Manual file recognition shares the per-meeting lock, never the auto-stop pipeline.
+  @discardableResult
+  package func startRecordingTranscription(_ request: RecordingTranscription) -> Bool {
+    let directory = request.paths.directory
+    let identity = Self.identity(for: directory)
+    guard !isCleaningRemoteAudio(directory: directory),
+      let runID = beginRun(identity: identity, directory: directory, kind: .recordingTranscription)
+    else { return false }
+    tasks[identity] = Task { @MainActor in
+      do {
+        let key = try self.importAPIKey?() ?? ""
+        guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          throw RecordingTranscription.Failure.missingKey
+        }
+        let options = DoubaoFileOptions.load()
+        try await request.run(store: self.meetingStore, makeRecognizer: {
+          try DoubaoFileRecognition(apiKey: key, options: options)
+        }) { [weak self] detail in
+          guard let self, self.snapshots[identity]?.runID == runID else { return }
+          self.snapshots[identity] = PostMeetingTaskSnapshot(
+            kind: .recordingTranscription, stage: .running(detail: detail), runID: runID)
+          self.changes.send(.stateChanged(identity: identity))
+        }
+        self.completeRun(identity: identity, runID: runID, directory: directory,
+                         stage: .finished(notice: "录音已转写，已保存到本场会议"), clearsDraft: true)
+      } catch {
+        let cancelled = Task.isCancelled
+        let message = cancelled ? "已停止转写。已提交的音轨仍可能计费。" : error.localizedDescription
+        guard self.snapshots[identity]?.runID == runID else { return }
+        if !cancelled {
+          switch error {
+          case RecordingTranscription.Failure.missingKey, DoubaoFileRecognition.Failure.denied, is KeychainError:
+            self.transcriptionFailureCauseByIdentity[identity] = .transcriptionCredentials
+          default: break
+          }
+        }
+        self.completeRun(identity: identity, runID: runID, directory: directory,
+                         stage: .failed(reason: message), clearsDraft: true)
+      }
+    }
+    changes.send(.stateChanged(identity: identity))
+    return true
+  }
+
+  package func cancelRecordingTranscription(at paths: MeetingPaths) {
+    let identity = Self.identity(for: paths.directory)
+    guard snapshots[identity]?.kind == .recordingTranscription else { return }
+    tasks[identity]?.cancel()
   }
 
   /// Import jobs have their own entry point. No access to the post-meeting audio pipeline.

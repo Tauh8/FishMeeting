@@ -256,6 +256,8 @@ public struct PostMeetingPipeline: Sendable {
 
   private let storage: (any StorageProvider)?
   private var batchTranscriber: (any BatchTranscriptionProvider)?
+  // Only the explicit minutes-generation flow can attach saved screenshots.
+  private var includeSlides = false
   private var minutesClient: (any LLMClient)?
   private var minutesClientResolver: (@MainActor @Sendable () throws -> any LLMClient)?
   /// 认名提取专用客户端(08-20 naming-first):会中总结同款 flash 档,与纪要大模型分离。
@@ -1382,8 +1384,8 @@ public struct PostMeetingPipeline: Sendable {
     )
   }
 
-  /// 独立重生成纪要:只读盘上的 `transcript.md` + `notes.md` + `summary-history/`,
-  /// 不上传、不 submit、不 query、不追加 batchASR 用量。供「英文版局部失败重试」与
+  /// 独立重生成纪要:读取转写、笔记、已有摘要和按需选择的会议截图,
+  /// 不上传录音、不 submit、不 query、不追加 batchASR 用量。供「英文版局部失败重试」与
   /// 分步化「生成纪要」共用,勿建第二套。
   ///
   /// - Parameter languages: 要重出哪几份;本任务英文重试传 `[.english]`,
@@ -1391,7 +1393,8 @@ public struct PostMeetingPipeline: Sendable {
   @discardableResult
   public func regenerateMinutes(
     at paths: MeetingPaths,
-    languages: [MeetingLanguage]
+    languages: [MeetingLanguage],
+    includeSlides: Bool = true
   ) async throws -> PostMeetingPipelineResult {
     let snapshot = try meetingStore.readTranscriptSnapshot(at: paths)
     let metadata = snapshot.metadata
@@ -1417,7 +1420,8 @@ public struct PostMeetingPipeline: Sendable {
         "还没有权威转写,无法单独重生成纪要"
       )
     }
-    let generator = try await configuredForMinutes()
+    var generator = try await configuredForMinutes()
+    generator.includeSlides = includeSlides
 
     let notes =
       (try? String(contentsOf: paths.notes, encoding: .utf8))
@@ -1480,6 +1484,7 @@ public struct PostMeetingPipeline: Sendable {
         // 流式半成品(.md.partial)故意保留作失败证据,不进正式版本序列。
         if language == .chinese {
           fatalFailures.append("中文版纪要生成失败：\(error.localizedDescription)")
+          if error is SlideRequestError { break }
         } else {
           partialEnglishDetail = error.localizedDescription
         }
@@ -2496,12 +2501,26 @@ public struct PostMeetingPipeline: Sendable {
       outputLanguage: outputLanguage,
       transcript: SleepPause.insertingModelSeams(
         into: modelTranscript, pauses: metadata.sleepPauses),
-      notes: notes + MeetingSlides.context(paths.directory, excluded: metadata.excludedRanges ?? []),
+      notes: notes,
       frozenActionItems: frozenActionItems,
       dictionaryEntries: entries,
       speakerNames: speakerNames,
       pendingSpeakerSuggestions: pendingSuggestions
     )
+    let pages = includeSlides ? MeetingSlides.pages(paths.directory, excluded: metadata.excludedRanges ?? []) : []
+    let job = SlideMinutes(request: request, language: outputLanguage, progress: { report($0) }) { input, final in
+      try await performMinutesRequest(
+        input, client: minutesClient, outputLanguage: outputLanguage, paths: paths,
+        recoveryCandidate: recoveryCandidate, final: final, onAccumulatedContent: onAccumulatedContent)
+    }
+    return (try await job.generate(pages: pages), modelTranscript)
+  }
+
+  private func performMinutesRequest(
+    _ request: LLMRequest, client minutesClient: any LLMClient, outputLanguage: MeetingLanguage,
+    paths: MeetingPaths, recoveryCandidate: PostMeetingRecoveryCandidate?, final: Bool,
+    onAccumulatedContent: (@Sendable (String) -> Void)?
+  ) async throws -> LLMResponse {
     // R1(08-20 传输韧性单):传输族失败自动重试,上限 1 次——每一跳都是完整计费调用。
     // 服务端明确报错不重试(宁漏勿误,误重试=烧钱);重试经 `.minutesRetrying` 对用户可见。
     let maxCallAttempts = 2
@@ -2516,8 +2535,9 @@ public struct PostMeetingPipeline: Sendable {
       let attemptStartedAt = now()
       let wroteOutput = MinutesOutputFlag()
       do {
+        try Task.checkCancellation()
         response = try await completeMinutesCall(
-          request,
+          request, final: final,
           client: callClient,
           wroteOutput: wroteOutput,
           outputLanguage: outputLanguage,
@@ -2588,14 +2608,14 @@ public struct PostMeetingPipeline: Sendable {
         to: paths,
         ifCurrentRecovery: recoveryCandidate
       )
-      return (response, modelTranscript)
+      return response
     }
   }
 
   /// 单跳纪要 LLM 调用:流式客户端走增量出口;其它桩/实现无出口时完整完成后
   /// 一次也不强行补进度。重试循环在 `generateMinutes`,本函数不感知 attempt。
   private func completeMinutesCall(
-    _ request: LLMRequest,
+    _ request: LLMRequest, final: Bool,
     client: any LLMClient,
     wroteOutput: MinutesOutputFlag,
     outputLanguage: MeetingLanguage,
@@ -2613,6 +2633,9 @@ public struct PostMeetingPipeline: Sendable {
       attempt: attempt,
       retryGroup: retryGroup
     )
+    if !final {
+      return try await client.complete(request, options: LLMCallOptions(context: context))
+    }
     if client.streamsProgress {
       return try await client.complete(
         request,
