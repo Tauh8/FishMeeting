@@ -1,4 +1,4 @@
-<p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="116" alt="FishMeeting"></p>
+<p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
 <p align="center">为 Mac 设计的会议伴侣，从实时转写到项目归档。</p>
 <p align="center">
@@ -8,12 +8,17 @@
   <a href="README.en.md">English</a>
 </p>
 
-## 开一场会
+## 功能演示
 
-- **记录发言**　默认采集电脑播放的声音，麦克风按需开启。豆包流式语音识别 2.0 支持分说话人，右键转写原句可以重放、指定姓名。
-- **对照演示**　画中画锁定腾讯会议等应用的单个窗口，画面明显变化时保存截图。也可以手动截取关键页面。
-- **整理结果**　用自己的 DeepSeek 等模型生成摘要、纪要与待办，按项目归档，用豆包 TTS 3.0 朗读纪要。
-- **导入录音**　已有音视频支持豆包录音文件识别，也可按原速流式转写。实时会议直接使用会中转写。
+![FishMeeting 功能演示，从实时转写、说话人命名、画中画截图，到整理纪要与待办、按项目归档和导入录音](docs/fishmeeting-demo.gif)
+
+[单独查看动图](https://raw.githubusercontent.com/Tauh8/FishMeeting/main/docs/fishmeeting-demo.gif) · 28 秒循环播放 · 演示使用虚构会议
+
+- **会中记录**　默认只录电脑声音，需要发言时再开麦。豆包流式语音识别 2.0 自动区分说话人，右键一句话即可回听、给发言人命名。
+- **保存演示画面**　画中画锁定腾讯会议等应用的单个窗口，翻页等明显变化会触发截图，也可以手动补截。
+- **整理纪要和待办**　用自己的 DeepSeek 等模型提炼结论、负责人和期限。纪要沿用指定的姓名，支持豆包 TTS 3.0 朗读。
+- **按项目找回会议**　在会议库新建项目，把相关会议归到一起，按项目筛选或搜索原话。
+- **导入录音**　把已有音频或视频拖进应用，选豆包录音文件识别或按原速流式转写。实时会议直接用会中转写生成纪要。
 
 ## 在 Mac 上安装
 
