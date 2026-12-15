@@ -8,10 +8,6 @@
   <a href="README.en.md">English</a>
 </p>
 
-![FishMeeting 实时工作台，左侧按发言人转写，右侧自动补充待办。收起转写就能看到话题、结论和关键数字](docs/live-minutes.gif)
-
-<p align="center"><sub>Apple 芯片 · macOS 15 及以上 · 演示使用虚构的会议与课堂内容，部分操作已加速</sub></p>
-
 ## 会开到哪，纪要写到哪。
 
 讨论还在继续，重点已经清晰。

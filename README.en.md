@@ -8,10 +8,6 @@
   <a href="README.md">中文说明</a>
 </p>
 
-![The live workspace shows a speaker-labeled transcript on the left and tasks on the right. Collapse the transcript to see topics, decisions and key figures.](docs/live-minutes.gif)
-
-<p align="center"><sub>Apple silicon · macOS 15 or later · Demos use fictional conversations in the Chinese interface. Some actions are sped up.</sub></p>
-
 ## Read the minutes while the meeting is still going.
 
 Glance at the current topic to catch up, then look back at earlier decisions. As people take on work, FishMeeting picks out the tasks, owners and deadlines.
