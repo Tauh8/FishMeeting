@@ -1,59 +1,91 @@
 <p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
-<p align="center"><strong>Hear when you're called on. Catch up on the discussion. Know who agreed to what.</strong></p>
-<p align="center">Open-source meeting assistant for Apple silicon Macs · macOS 15+</p>
+<p align="center"><strong>Miss a moment. Pick up right where you left off.</strong></p>
+<p align="center">An open-source AI meeting companion for Mac. Follow the conversation, see decisions take shape and ask questions as you go.</p>
 <p align="center">
-  <a href="https://github.com/Tauh8/FishMeeting/releases/latest">Download for Mac</a> ·
-  <a href="#feature-tour">39-second tour</a> ·
+  <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Mac</strong></a> ·
   <a href="使用说明.md">Guide (Chinese)</a> ·
   <a href="README.md">中文说明</a>
 </p>
 
-## You switch tabs for a moment. Now everyone is waiting for your answer.
+![The live workspace shows a speaker-labeled transcript on the left and tasks on the right. Collapse the transcript to see topics, decisions and key figures.](docs/live-minutes.gif)
 
-> **In class** “Alex Rivera, can you walk us through step two?”
+<p align="center"><sub>Apple silicon · macOS 15 or later · Demos use fictional conversations in the Chinese interface. Some actions are sped up.</sub></p>
+
+## Read the minutes while the meeting is still going.
+
+Glance at the current topic to catch up, then look back at earlier decisions. As people take on work, FishMeeting picks out the tasks, owners and deadlines.
+
+![The discussion moves from launch metrics to user feedback. Five interviews appear on Lin Xia’s task list.](docs/meeting-highlights.gif)
+
+## Ask a question without unmuting.
+
+> **What was the difference between the two launch plans?**
 >
-> **In a team meeting** “Alex, which of those two options would you pick?”
+> The first opens registration to everyone on Friday. The second starts with 200 people and waits for Monday’s review before expanding.
+>
+> **Which one did we pick?**
+>
+> The second. Invitations go out Thursday and access opens Friday at 10 a.m.
 
-Add your full name and nickname to **Name Alerts**. Once recording starts, FishMeeting can show a banner and play a chime when the live transcript picks up either name, even while you're in another app. Switch to a quiet highlight when sharing your screen.
+Ask about the meeting so far. Click a timestamp to check the original words, or follow up about a decision from an earlier meeting in the same project.
 
-**Heard your name but missed the question?** Check the live summary for what people just said. Browse earlier topics to compare the two options, then check the task list for owners and deadlines.
+![In-meeting Q&A compares the two launch plans, cites the transcript and answers a follow-up question.](docs/meeting-qa.gif)
 
-![Live minutes in the Chinese interface showing discussion highlights and assigned tasks as speakers agree to build a dashboard and interview users](docs/live-minutes.gif)
+[In-meeting Q&A](使用说明.md#按自己的格式整理记录) is experimental. Enable it in General settings, then choose a Q&A model under Models & Services → Default Models.
 
-[Watch live minutes separately](https://raw.githubusercontent.com/Tauh8/FishMeeting/main/docs/live-minutes.gif) · 14 seconds · A fictional meeting shown at faster speed
+## Get a heads-up when someone calls your name.
 
-## What gets lost between joining a call and sending the recap?
+Your professor uses your full name. Your teammates use a nickname. Add both to [Name Alerts](使用说明.md#开会和上网课时提醒有人叫你).
 
-**The first ten minutes.** When FishMeeting detects a Tencent Meeting call, click the reminder to start recording. You'll get another reminder when the call ends. Your microphone stays off by default. Name alerts work with incoming audio alone.
+While recording, FishMeeting can show a banner when the transcript picks up either name, even when you’re in another app. Switch to quiet highlighting when sharing your screen.
 
-**Who said “I'll take it”?** Three colleagues might share one laptop. Doubao can distinguish speakers in the incoming audio. Right-click a line to replay it, then give Speaker 2 a name while the meeting is still in progress. The minutes use your labels, independent of the name on the meeting account.
+![FishMeeting shows a banner for a nickname at work and a full name during class.](docs/name-alerts.gif)
 
-**The slide behind “this will be on the exam.”** Pin the meeting window in Picture in Picture. FishMeeting captures slide changes, and you can take a screenshot manually. A vision model can use those images alongside the transcript to identify the problem on the slide or the design on the right.
+## See what “this one” meant.
 
-**A different recap for each reader.** Enable experimental meeting Q&A in General settings, choose a model, and ask in the sidebar while the call is live.
+“Change the numbers in this table.” “Go with the design on the right.” “This problem will be on the exam.”
 
-- **For your manager** “In three sentences, summarize the decision, the biggest risk and what still needs approval.”
-- **For the team** “List the tasks, owners and deadlines. Flag anything still undecided.”
-- **Class** “Which topics did the instructor explicitly say would be on the exam? When is the assignment due?”
+Pin the Tencent Meeting window in Picture in Picture. FishMeeting captures slide changes and major updates to the shared screen. After the meeting, a vision model can [use the images alongside the transcript](使用说明.md#让模型结合演示画面整理纪要) to fill in the details.
 
-Choose Chinese or bilingual Chinese and English minutes. For a specific report format, copy the cleaned transcript into your preferred model with your own instructions. The [guide includes sample prompts in Chinese](使用说明.md#按自己的格式整理记录).
+![Two captured slides supply the target activation rate and user count in the final minutes.](docs/slide-notes.gif)
 
-### Already paying for a model API?
+## Put a name to “I’ll do it.”
 
-FishMeeting uses your own services without drawing on Tencent Meeting's AI allowance. Transcribe locally with Qwen3-ASR or connect Doubao. Choose models separately for live summaries, topic summaries and final minutes, including DeepSeek and custom OpenAI-compatible endpoints. Cloud providers may charge for usage.
+Three colleagues can share a meeting account and still have separate voices in the transcript.
 
-## Feature tour
+Doubao distinguishes speakers as they talk. Right-click to replay a line, then give Speaker 1 a name. The label updates across the transcript and carries through to the minutes you generate.
 
-Watch a meeting and an online class from the first call reminder through speaker labeling, slide capture, minutes and project filing.
+![Replay a sentence and name Speaker 1. Other lines with the same speaker label update too.](docs/speaker-names.gif)
 
-![FishMeeting showing call and name alerts, live transcription, speaker naming, slide capture, minutes and tasks, project filing, and recording import](docs/fishmeeting-demo.gif)
+## One click to start taking notes.
 
-[Watch the full demo separately](https://raw.githubusercontent.com/Tauh8/FishMeeting/main/docs/fishmeeting-demo.gif) · 39 seconds · Fictional scenarios in the Chinese interface
+When FishMeeting detects a Tencent Meeting call, click the reminder to start recording. When the call ends, it reminds you to stop.
 
-- **Missing transcript?** Select the original audio tracks and confirm before uploading them to Doubao File Recognition 2.0. Each track is billed separately. A successful replacement backs up your previous transcript and speaker labels. You can also import existing recordings.
-- **Unsure about a number?** Search the transcript and replay the original sentence.
-- **Looking for last week's decision?** Browse meetings by project or listen to the minutes with Doubao TTS 3.0.
+Your microphone stays off until you turn it on. No bot needs to join the call. [Set up call reminders](使用说明.md#腾讯会议开始和结束时提醒)
+
+![A Tencent Meeting call triggers a prompt to record, followed by live transcription and a reminder to stop.](docs/tencent-meeting.gif)
+
+## Your meeting. Your choice of AI.
+
+Use your own API keys and choose separate models for live summaries, Q&A and final minutes.
+
+Connect **DeepSeek, Gemini, OpenAI, Claude, Doubao, Kimi, Qwen** or a custom OpenAI-compatible endpoint. Transcribe in the cloud with Doubao or locally on your Mac with Qwen3-ASR.
+
+![Switch providers, fetch the model list and select a model in settings.](docs/model-providers.gif)
+
+FishMeeting is free and open source. It doesn’t use Tencent Meeting AI credits. Cloud providers may charge for usage. [Configure models and services](使用说明.md#第一次配置)
+
+## Keep your meetings in order.
+
+- **Projects** keep related discussions together.
+- **Sentence playback** lets you [check the original recording](使用说明.md#逐句回听与补转录音) when a number sounds off.
+- **Recording import** supports [existing audio and video](使用说明.md#导入已有录音). You can also transcribe a saved meeting recording again.
+- **A personal dictionary** keeps names, acronyms and specialist terms handy.
+- **Tasks** give you a place to follow up on commitments.
+- **Read aloud** turns your minutes into a spoken recap with Doubao TTS 3.0.
+
+Need a status report or a study outline? Copy the cleaned transcript into your preferred model with [one of these sample prompts](使用说明.md#按自己的格式整理记录).
 
 ## Install and update
 
@@ -67,7 +99,7 @@ Sparkle 2 verifies both the update feed and the downloaded package with Ed25519.
 
 Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. The first upgrade retains the previous library and keeps using your existing Keychain entries.
 
-Get consent before recording or sharing meeting content. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Turn it off to keep images on your Mac. Name alerts depend on transcription accuracy and may be delayed.
+Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions may include relevant transcript excerpts and prior minutes from the same project. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Turn it off to keep images on your Mac. Name alerts depend on transcription accuracy and may be delayed.
 
 ## Build
 
