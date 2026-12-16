@@ -5,6 +5,14 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>FishMeeting</title>
     <link>https://github.com/Tauh8/FishMeeting/releases</link>
     <item>
+      <title>FishMeeting 1.19.0</title>
+      <pubDate>Wed, 16 Dec 2026 19:23:09 GMT</pubDate>
+      <sparkle:version>2204</sparkle:version>
+      <sparkle:shortVersionString>1.19.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Tauh8/FishMeeting/releases/download/v1.19.0/FishMeeting-1.19.0-arm64.dmg" length="100525056" type="application/octet-stream" sparkle:edSignature="xSPDIU+9F3RU+QvN93j642DDWPjz3MChGPqfT15QSGwpPbE252pZQkaG7cIwjhye3jaaoFCyETLfVMsxO/QACQ=="></enclosure>
+    </item>
+    <item>
       <title>FishMeeting 1.18.0</title>
       <pubDate>Tue, 15 Dec 2026 18:13:36 GMT</pubDate>
       <sparkle:version>2203</sparkle:version>
@@ -20,16 +28,8 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <enclosure url="https://github.com/Tauh8/FishMeeting/releases/download/v1.17.2/FishMeeting-1.17.2-arm64.dmg" length="32795648" type="application/octet-stream" sparkle:edSignature="D/R/IHL6PpUZ3zLKKFnnyVyFZR7x9pTFw51P2oBCYOZ+P4WwbjWNCai0AmVDUYKs+NpocBX2A1gHAqvQUzctCQ=="></enclosure>
     </item>
-    <item>
-      <title>FishMeeting 1.17.1</title>
-      <pubDate>Tue, 15 Dec 2026 06:32:51 GMT</pubDate>
-      <sparkle:version>2201</sparkle:version>
-      <sparkle:shortVersionString>1.17.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/Tauh8/FishMeeting/releases/download/v1.17.1/FishMeeting-1.17.1-arm64.dmg" length="30638080" type="application/octet-stream" sparkle:edSignature="mk2YCQ4JvbFmuXRP09drr6HS5mDwyqUAIVM2Ulc6+TzAiY0NhqZW1ogLAt+VrY/SWu2VBOQ3OnLA829JysLqAw=="></enclosure>
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Cd/XnaWa2wctMcTpbkg0Sam97flXvyf2twvLlrW/Pp+ZfsFu+CCNDs5e8XIvcekLnNw0jgdjV1KKVx/kEyatBw==
-length: 2289
+edSignature: RM5W20N0fBdzxX8qwMcm3W9hpaykzkbvhChHXmuwO4XEKbeb18eOD2anlEZtctNibLoTjAqbYcYrIEIZPNCHAA==
+length: 2290
 -->
