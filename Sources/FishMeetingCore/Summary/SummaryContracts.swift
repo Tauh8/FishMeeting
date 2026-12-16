@@ -754,6 +754,7 @@ public enum SummaryVisualization: Identifiable, Codable, Equatable, Sendable {
 
 public struct SummaryBullet: Identifiable, Codable, Equatable, Sendable {
   public let id: UUID
+  public let insight: MeetingInsight?
   public let text: SummaryRichText
   public let sourceRef: SummarySourceReference?
   public let annotations: [SummaryAnnotation]
@@ -763,12 +764,14 @@ public struct SummaryBullet: Identifiable, Codable, Equatable, Sendable {
   public init(
     id: UUID = UUID(),
     text: SummaryRichText,
+    insight: MeetingInsight? = nil,
     sourceRef: SummarySourceReference? = nil,
     annotations: [SummaryAnnotation] = [],
     revision: SummaryRevisionTrace? = nil,
     disagreement: SummaryDisagreement? = nil
   ) {
     self.id = id
+    self.insight = insight
     self.text = text
     self.sourceRef = sourceRef
     self.annotations = annotations
@@ -778,6 +781,7 @@ public struct SummaryBullet: Identifiable, Codable, Equatable, Sendable {
 
   private enum CodingKeys: String, CodingKey {
     case id
+    case insight
     case text
     case sourceRef
     case annotations
@@ -788,6 +792,7 @@ public struct SummaryBullet: Identifiable, Codable, Equatable, Sendable {
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+    insight = try? container.decode(MeetingInsight.self, forKey: .insight)
     text = try container.decode(SummaryRichText.self, forKey: .text)
     sourceRef = try container.decodeIfPresent(SummarySourceReference.self, forKey: .sourceRef)
     annotations =

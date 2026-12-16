@@ -122,7 +122,7 @@ public struct ChannelRoleCard<Extra: View>: View {
   private var binding: RoleProviderBinding { settingsStore.binding(for: role) }
 
   /// 「测试连接」测的是哪一套配置;变了就清掉旧结果。Key 换没换看设置的 `secretRevision`,
-  /// 不在渲染里读钥匙串。
+  /// 不在渲染里读密钥。
   private var connectionTestSubject: [String] {
     [
       effectiveChannel.id, selection?.model ?? "", binding.selectedASRResourceID,

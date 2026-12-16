@@ -93,13 +93,14 @@ package enum MeetingSlides {
         includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
         options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants])
     else { return [] }
+    guard let edits = try? InsightEdits.read(meeting) else { return [] }
     let policy = ExclusionPolicy(excludedRanges: excluded)
     var result: [Page] = []
     for case let url as URL in files {
       let name = url.deletingPathExtension().lastPathComponent
       guard url.pathExtension == "jpg", name.utf8.allSatisfy({ (48...57).contains($0) }),
         let ms = Int(name), (0..<864000000).contains(ms),
-        !policy.isExcluded(time: Double(ms) / 1000),
+        !edits.hidden.contains(ms), !policy.isExcluded(time: Double(ms) / 1000),
         let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
         info.isRegularFile == true, info.isSymbolicLink == false else { continue }
       result.append(Page(url: url, ms: ms))

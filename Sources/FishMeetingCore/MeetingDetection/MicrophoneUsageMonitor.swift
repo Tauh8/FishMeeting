@@ -52,6 +52,7 @@ public final class MicrophoneUsageMonitor: @unchecked Sendable {
   }
 
   private let provider: AudioProcessSnapshotProvider
+  private let windowProvider: (any MeetingWindowProviding)?
   private let ledger: DiagnosticEventLedger
   private let pollInterval: TimeInterval
   private let queue = DispatchQueue(label: "com.fishmeeting.meeting-detection")
@@ -63,12 +64,14 @@ public final class MicrophoneUsageMonitor: @unchecked Sendable {
   public init(
     provider: AudioProcessSnapshotProvider = CoreAudioProcessSnapshotProvider(),
     lookup: RunningAppLookup,
+    windowProvider: (any MeetingWindowProviding)? = nil,
     selfPID: Int32 = getpid(),
     thresholds: MeetingCallDetector.Thresholds = .init(),
     ledger: DiagnosticEventLedger = .shared,
     pollInterval: TimeInterval = MicrophoneUsageMonitor.defaultPollInterval
   ) {
     self.provider = provider
+    self.windowProvider = windowProvider
     self.ledger = ledger
     self.pollInterval = pollInterval
     self.state = State(
@@ -118,6 +121,10 @@ public final class MicrophoneUsageMonitor: @unchecked Sendable {
   }
   public var trackedAppKey: String? { lock.withLock { state.detector.trackedAppKey } }
 
+  public func setOptions(_ options: MeetingDetectionOptions) {
+    lock.withLock { state.detector.options = options }
+  }
+
   public func setUserExcludedAppKeys(_ keys: Set<String>) {
     lock.withLock { state.detector.userExcludedAppKeys = keys }
   }
@@ -140,11 +147,20 @@ public final class MicrophoneUsageMonitor: @unchecked Sendable {
   private func tick(at now: Date?) {
     let generation = lock.withLock { state.generation }
     let samples = provider.snapshot()
+    var windows: [MeetingWindowEvidence]?
+    if let windowProvider {
+      let (apps, docs) = lock.withLock {
+        (state.detector.windowSources(samples), state.detector.options.browserDocuments)
+      }
+      if !apps.isEmpty {
+        windows = windowProvider.windows(for: apps, allowBrowserDocuments: docs)
+      }
+    }
     let outcome:
       (events: [MeetingDetectionEvent], handler: (@Sendable ([MeetingDetectionEvent]) -> Void)?)? =
         lock.withLock {
           guard state.generation == generation else { return nil }
-          let events = state.detector.ingest(samples, at: now ?? Date())
+          let events = state.detector.ingest(samples, at: now ?? Date(), windows: windows)
           return (events, state.handler)
         }
     guard let outcome, !outcome.events.isEmpty else { return }
@@ -155,6 +171,7 @@ public final class MicrophoneUsageMonitor: @unchecked Sendable {
   /// 诊断只记 bundle ID（或无 bundle 时的进程名）与时间，不含声音、窗口标题或会议内容。
   private func log(_ event: MeetingDetectionEvent) {
     switch event {
+    case .windowsChanged: break
     case .activity(let activity):
       let operation = "\(activity.kind.rawValue)-\(activity.isActive ? "start" : "stop")"
       let who = DiagnosticSanitizer.token(activity.app.key, fallback: "unknown")

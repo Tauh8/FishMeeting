@@ -5,6 +5,7 @@ import SwiftUI
 /// 会后详情的默认首屏。结构化 sidecar 可用时忠实呈现六原语；旧会议只显示
 /// 从现有纪要保守提取的要点，不反推结论类型、负责人或转写锚点。
 struct OnePagerView<Trailing: View>: View {
+  let directory: URL?
   let document: MeetingMinutesDocument
   let isLegacyFallback: Bool
   /// 退化来源是会中速记(正式纪要还没生成),不是没有骨架的旧会议(10-06)。
@@ -22,6 +23,7 @@ struct OnePagerView<Trailing: View>: View {
 
   init(
     document: MeetingMinutesDocument,
+    directory: URL? = nil,
     isLegacyFallback: Bool,
     isQuickDraft: Bool = false,
     topics: [SummaryTopic] = [],
@@ -29,6 +31,7 @@ struct OnePagerView<Trailing: View>: View {
     scrollOffset: Binding<CGFloat>? = nil,
     @ViewBuilder trailing: () -> Trailing = { EmptyView() }
   ) {
+    self.directory = directory
     self.document = document
     self.isLegacyFallback = isLegacyFallback
     self.isQuickDraft = isQuickDraft
@@ -69,7 +72,15 @@ struct OnePagerView<Trailing: View>: View {
         if !orderedConclusions.isEmpty || !document.decisions.isEmpty {
           conclusionsBand
         }
-        skeletonSection
+        if !hasInsights || document.skeleton?.blocks.isEmpty == false { skeletonSection }
+        if hasInsights, let directory {
+          sectionCard(title: "图文纪要", identifier: "one-page.insights") {
+            let points = document.keyDiscussions.map(InsightPoint.init)
+            InsightScope(directory: directory, points: points) {
+              InsightChapters(points: points, jump: onJumpToTranscript)
+            }.id(directory)
+          }
+        }
         actionAndOpenWorkRow
         trailing
       }
@@ -82,6 +93,10 @@ struct OnePagerView<Trailing: View>: View {
   }
 
   /// 只给能由同名留痕或纪要自身锚定讨论证明位置的项补点击；拿不准就保持文字。
+  private var hasInsights: Bool {
+    directory != nil && document.keyDiscussions.contains { $0.insight != nil }
+  }
+
   @ViewBuilder
   private func topicTrailItem(_ item: String, index: Int) -> some View {
     if let seconds = OnePagerTopicNavigation.startSeconds(

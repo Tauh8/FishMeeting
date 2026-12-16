@@ -98,7 +98,6 @@ public struct ProviderSettingsView: View {
   private let injectedDigest: (any StoredSecretDigest)?
   @State private var summary: ProviderSettingsStore.SettingsKeySummary?
   @State private var checkingKeys = true
-  @State private var requestingKeys = false
   @State private var keyFailure: String?
   @State private var voiceRevision = 0
   private var secretDigest: any StoredSecretDigest {
@@ -210,8 +209,8 @@ public struct ProviderSettingsView: View {
     .sheet(item: $channelEditorRequest) { request in
       ChannelEditorView(
         request: request, registry: registry, settingsStore: settingsStore, secretDigest: secretDigest,
-        requestingAccess: requestingKeys || checkingKeys, keyFailure: keyFailure,
-        requestAccess: { Task { await reloadKeys(authorize: true) } }
+        requestingAccess: checkingKeys, keyFailure: keyFailure,
+        requestAccess: { Task { await reloadKeys() } }
       )
     }
   }
@@ -222,42 +221,40 @@ public struct ProviderSettingsView: View {
     let voiceRevision: Int
   }
 
-  private func reloadKeys(authorize: Bool) async {
-    guard injectedDigest == nil, !requestingKeys else { return }
-    requestingKeys = authorize
-    defer { if authorize { requestingKeys = false } }
+  private func reloadKeys() async {
+    guard injectedDigest == nil else { return }
+    checkingKeys = true
     do {
-      let result = try await settingsStore.settingsKeySummary(requestAccess: authorize)
-      guard !Task.isCancelled, authorize || !requestingKeys else { return }
+      let result = try await settingsStore.settingsKeySummary()
+      guard !Task.isCancelled else { return }
       summary = result
       keyFailure = nil
     } catch {
-      guard !Task.isCancelled, authorize || !requestingKeys else { return }
+      guard !Task.isCancelled else { return }
       summary = nil
-      if let error = error as? KeychainError, case .unexpectedStatus = error {
-        keyFailure = authorize ? "暂时无法读取密钥。请在系统弹窗中允许访问。" : nil
-      } else {
-        keyFailure = "无法读取密钥记录，原有数据已保留。"
-      }
+      keyFailure = "无法读取本机凭证文件。原有记录已保留。"
     }
     checkingKeys = false
   }
 
-  private var keyAccessRow: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "lock.shield").foregroundStyle(Tokens.V1.Color.accent)
-      Text(checkingKeys ? "正在检查密钥状态…" :
-        (keyFailure ?? "允许访问钥匙串后，可使用已保存的密钥。"))
-        .font(.system(size: 13)).foregroundStyle(Tokens.V1.Color.ink2)
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 4)
-      if !checkingKeys {
-        Button(requestingKeys ? "等待授权…" : "允许访问") {
-          Task { await reloadKeys(authorize: true) }
-        }.buttonStyle(.v1Outline).disabled(requestingKeys)
+  @ViewBuilder private var credentialStatus: some View {
+    if let keyFailure {
+      HStack {
+        Text(keyFailure).foregroundStyle(.secondary)
+        Spacer()
+        Button("重试读取") { Task { await reloadKeys() } }.disabled(checkingKeys)
       }
+    } else if let notice = settingsStore.credentialImportNotice {
+      HStack(spacing: 12) {
+        Image(systemName: "key").foregroundStyle(Tokens.V1.Color.accent)
+        Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 4)
+        Button(settingsStore.importingCredentials ? "正在导入…" : "继续导入") {
+          Task { await settingsStore.migrateLegacyCredentials(retry: true) }
+        }.buttonStyle(.v1Outline).disabled(settingsStore.importingCredentials)
+      }
+      .padding(13).background(Tokens.V1.Color.accentSoft, in: RoundedRectangle(cornerRadius: 10))
     }
-    .padding(13).background(Tokens.V1.Color.accentSoft, in: RoundedRectangle(cornerRadius: 10))
   }
 
   private var sectionTabs: some View {
@@ -350,7 +347,7 @@ public struct ProviderSettingsView: View {
             ScrollView {
               VStack(alignment: .leading, spacing: 19) {
                 recoveryContextNotice(for: nil)
-                if !secretDigest.isAccessible { keyAccessRow }
+                credentialStatus
                 providerContents
               }
               .frame(maxWidth: 644, alignment: .leading)
@@ -372,7 +369,7 @@ public struct ProviderSettingsView: View {
     .tint(Tokens.V1.Color.accent)
     .task(id: KeyRefresh(configuration: settingsStore.configuration, revision: settingsStore.secretRevision,
                          voiceRevision: voiceRevision)) {
-      await reloadKeys(authorize: false)
+      await reloadKeys()
     }
   }
 
@@ -393,6 +390,7 @@ public struct ProviderSettingsView: View {
         Button { pane = .providers } label: { Label("管理服务商", systemImage: "server.rack") }
           .buttonStyle(.v1Outline)
       }
+      InsightSettings(store: settingsStore)
       SettingsFormGroup("语音服务") {
         serviceShortcut(.live, value: settingsStore.binding(for: .liveTranscriber).providerID == DoubaoRealtimeEngine.providerID
           ? "豆包流式 2.0 · \(liveOptions.delay.rawValue)" : "本机转写")

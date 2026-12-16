@@ -3,12 +3,7 @@ import SwiftUI
 
 /// 设置页读取「已存凭证」的唯一通道。
 ///
-/// 为什么要这一层:设置页每渲染一帧,都会问「这把 key 存了吗、末四位是多少」——
-/// 真实实现里这是一次 Keychain 读取,而 Keychain 会向用户弹授权框。
-/// `UIHierarchyVerification` 反复构造设置页,于是把用户的屏幕轰成了弹窗雨
-/// (2026-07-29 实测)。红线由此定下:**任何验证程序都不许碰真钥匙串**。
-///
-/// 沿用项目既有的可插拔数据源模式(T8):真实实现读 Keychain,验证与预览注入内存桩。
+/// 真实实现只读本机凭证摘要。预览与验证注入内存桩。
 /// 凭证明文永远不经过这层——只出「存没存」和「末四位」两种非敏感摘要。
 @MainActor
 public protocol StoredSecretDigest: Sendable {
@@ -48,7 +43,7 @@ struct SettingsKeyDigest: StoredSecretDigest {
   }
 }
 
-/// 内存桩:验证程序与预览用。构造它不会触发任何钥匙串访问。
+/// 内存桩:验证程序与预览用。构造它不会读取本机凭证文件。
 ///
 /// 只需要末四位——这本来就是界面上唯一会显示的部分,桩里不需要、也不该出现完整凭证。
 public struct InMemorySecretDigest: StoredSecretDigest {

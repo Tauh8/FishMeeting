@@ -32,7 +32,7 @@ struct DoubaoReadAloudSettings: View {
           label: "豆包语音 API Key", isSaved: suffix != nil, suffix: suffix, draft: $key,
           onSave: {
             let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            try KeychainStore().save(value, account: TTS.account)
+            try ProviderCredentials.shared.save(value, account: TTS.account)
             onSave()
           })
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,7 +162,7 @@ struct DoubaoReadAloudButton: View {
         let voiceID = voice
         let rate = speed
         let options = DoubaoVoiceOptions.load()
-        let saved = try await Task.detached { try KeychainStore().load(account: TTS.account) }.value
+        let saved = try await Task.detached { try ProviderCredentials.shared.load(account: TTS.account) }.value
         try Task.checkCancellation()
         guard let key = saved, !key.isEmpty
         else { throw TTS.Failure.missingKey }
@@ -181,7 +181,7 @@ struct DoubaoReadAloudButton: View {
         }
       } catch {
         guard !Task.isCancelled, requestID == id else { return }
-        problem = (error as? TTS.Failure)?.errorDescription ?? "请检查网络、钥匙串授权和音频输出设备。"
+        problem = (error as? TTS.Failure)?.errorDescription ?? "请检查网络、语音密钥和音频输出设备。"
       }
     }
     .onDisappear { requestID = nil }

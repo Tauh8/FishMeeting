@@ -3,22 +3,36 @@ import SwiftUI
 
 extension MeetingLibraryView {
   func tabBar(_ item: MeetingLibraryItem) -> some View {
-    let namingPendingCount = model.namingSuggestionRows(for: item).pendingPrefillCount
-    return HStack(spacing: Tokens.Spacing.xs) {
-      ForEach(MeetingDetailTab.visibleCases) { tab in
-        LibraryDetailTabButton(
-          tab: tab,
-          isSelected: model.tab == tab,
-          isEmpty: !model.hasContent(for: item, tab: tab),
-          namingPendingCount: tab == .transcript ? namingPendingCount : 0
-        ) {
-          model.tab = tab
-        }
-      }
+    HStack(spacing: 28) {
+      readerTab(.onePage)
+      readerTab(.transcript)
+      MeetingSlidesButton(directory: item.paths.directory, excluded: item.excludedRanges, asTab: true)
+      if model.hasContent(for: item, tab: .inMeeting) { readerTab(.inMeeting) }
       Spacer(minLength: 0)
-    }
-    .padding(.horizontal, Tokens.Spacing.lg)
-    .padding(.vertical, Tokens.Spacing.xs)
+      if model.tab == .onePage && model.showsFormalMinutes {
+        Button("返回正文") { model.showsFormalMinutes = false }
+          .buttonStyle(.borderless)
+      }
+      if !readerExportStatus.isEmpty { Text(readerExportStatus).font(.caption) }
+      if model.hasContent(for: item, tab: readerCopyTab) {
+        Button { readerCopy(item) } label: { Label(copyTitle, systemImage: "doc.on.doc") }
+          .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+      }
+    }.foregroundStyle(Tokens.V1.Color.ink2).readerMeasure()
+  }
+
+  private func readerTab(_ tab: MeetingDetailTab) -> some View {
+    Button {
+      model.tab = tab
+      model.showsFormalMinutes = false
+    } label: {
+      Text(tab.title).font(.system(size: 14, weight: .semibold)).fixedSize()
+        .foregroundStyle(model.tab == tab ? Color.accentColor : Tokens.V1.Color.ink2)
+        .frame(height: 44)
+        .overlay(alignment: .bottom) {
+          if model.tab == tab { Capsule().fill(Color.accentColor).frame(height: 3) }
+        }
+    }.buttonStyle(.plain).runtimeAccessibilityIdentifier("library.tab.\(tab.rawValue)")
   }
 
   func hasMinutesToolContent(_ item: MeetingLibraryItem) -> Bool {

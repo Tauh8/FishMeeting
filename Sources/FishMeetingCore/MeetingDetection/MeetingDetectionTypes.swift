@@ -84,8 +84,13 @@ public struct AppIdentity: Equatable, Hashable, Sendable {
 
 public struct MeetingCallInfo: Equatable, Sendable {
   public var app: AppIdentity
-  /// 进入「通话中」的时刻：输入与输出首次连续同开的时刻，不是满 5 s 后的检测时刻。
+  /// 本次有效信号的起点，早于防抖计时完成。
   public var startedAt: Date
+
+  /// Ephemeral window matches for the prompt only. Never serialized in meeting.json.
+  public var windows: [MeetingWindowEvidence] = []
+  public var scene: String?
+  public var pictureID: UInt32?
 
   public init(app: AppIdentity, startedAt: Date) {
     self.app = app
@@ -107,9 +112,11 @@ public struct AudioActivity: Equatable, Sendable {
 }
 
 public enum MeetingDetectionEvent: Equatable, Sendable {
-  /// 输入与输出连续同开满 `startHold`。每次通话只发一次。
+  /// 连续有效的通话信号达到阈值。每次通话只发一次。
   case callStarted(MeetingCallInfo)
-  /// 输入输出都停满 `endHold`，或整个家族消失满 `endHold`。`endedAt` 是两路首次同时停的时刻。
+  /// 已显示提醒的匹配窗口发生变化，保留会话与项目选择。
+  case windowsChanged
+  /// 稳定失去通话信号。
   case callEnded(MeetingCallInfo, endedAt: Date)
   /// 正在记录、被跟踪的 App 通话结束：该问用户是否结束记录。
   case stopPromptDue(MeetingCallInfo, endedAt: Date)

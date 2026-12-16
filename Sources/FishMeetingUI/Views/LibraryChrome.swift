@@ -130,7 +130,8 @@ struct ImportRecordingForm: View {
       Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 14) {
         GridRow {
           Text("会议标题")
-          TextField("会议标题", text: $title)
+          TextField(sheet.suggestedTitle, text: $title)
+            .help("留空时暂用文件名，生成纪要后由 AI 命名")
         }
         GridRow {
           Text("所属项目")
@@ -182,7 +183,6 @@ struct ImportRecordingForm: View {
     .padding(Tokens.Spacing.lg)
     .frame(width: 496)
     .onAppear {
-      title = sheet.suggestedTitle
       project = initialProject
       method = preferredMethod
       startedAt = Date().addingTimeInterval(-sheet.probe.durationSeconds)

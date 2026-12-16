@@ -359,13 +359,16 @@ public final class MeetingStore: @unchecked Sendable {
     title: String,
     language: MeetingLanguage,
     providers: [RoleProviderBinding],
-    startedAt: Date = Date()
+    startedAt: Date = Date(),
+    project: String? = nil
   ) throws -> MeetingRecord {
     try fileManager.createDirectory(
       at: rootDirectory,
       withIntermediateDirectories: true
     )
 
+    let input = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let title = input.isEmpty ? "会议" : input
     let directory = uniqueMeetingDirectory(title: title, date: startedAt)
     let paths = MeetingPaths(directory: directory)
     try fileManager.createDirectory(
@@ -373,12 +376,13 @@ public final class MeetingStore: @unchecked Sendable {
       withIntermediateDirectories: true
     )
 
-    let metadata = MeetingMetadata(
+    var metadata = MeetingMetadata(
       title: title,
       startedAt: startedAt,
       language: language,
-      providers: providers
+      providers: providers, project: DictionaryStore.project(project)
     )
+    metadata.titleIsPlaceholder = input.isEmpty
     try write(metadata, to: paths)
     return MeetingRecord(paths: paths, metadata: metadata)
   }
@@ -774,10 +778,11 @@ public final class MeetingStore: @unchecked Sendable {
       {
         return metadata
       }
-      guard metadata.title != trimmedTitle else {
+      guard metadata.title != trimmedTitle || metadata.acceptsMinutesTitle else {
         return metadata
       }
       metadata.title = trimmedTitle
+      metadata.titleIsPlaceholder = false
       try write(metadata, to: paths)
       return metadata
     }
@@ -1910,6 +1915,7 @@ public final class MeetingStore: @unchecked Sendable {
         content: content,
         source: .generated,
         document: document,
+        transcriptFingerprint: inputTranscriptFingerprint,
         date: now
       )
       try Data(content.utf8).write(to: paths.minutes, options: .atomic)
@@ -1982,7 +1988,8 @@ public final class MeetingStore: @unchecked Sendable {
         session: session,
         content: content,
         source: .generated,
-        document: document
+        document: document,
+        transcriptFingerprint: inputTranscriptFingerprint
       )
       try Data(content.utf8).write(to: paths.minutes, options: .atomic)
       if let structuredSidecar {

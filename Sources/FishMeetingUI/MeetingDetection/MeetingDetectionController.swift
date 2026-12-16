@@ -40,7 +40,8 @@ public enum MeetingPrompt: Equatable, Sendable {
 public final class MeetingDetectionController: ObservableObject {
   public struct Actions {
     /// 开始记录。返回后才解除「正在从提醒开始」的闩锁。
-    public var start: (MeetingCallInfo) async -> Void
+    public var start: (MeetingCallInfo, String?) async -> Void
+    public var projects: @MainActor () async -> [String]
     /// 结束记录：走既有的结束路径（含聊天范围确认、纪要、跳资料库），不直接 `stop()`。
     public var end: () -> Void
     /// 废弃：走主窗既有的废弃确认（「废弃这场会议？」），不直接删。
@@ -52,7 +53,18 @@ public final class MeetingDetectionController: ObservableObject {
       start: @escaping (MeetingCallInfo) async -> Void, end: @escaping () -> Void,
       discard: @escaping () -> Void = {}, pausedCallEnded: @escaping () -> Void = {}
     ) {
-      self.start = start
+      self.init(startWithProject: { info, _ in await start(info) }, projects: { [] },
+                end: end, discard: discard, pausedCallEnded: pausedCallEnded)
+    }
+
+    public init(
+      startWithProject: @escaping (MeetingCallInfo, String?) async -> Void,
+      projects: @escaping @MainActor () async -> [String],
+      end: @escaping () -> Void, discard: @escaping () -> Void = {},
+      pausedCallEnded: @escaping () -> Void = {}
+    ) {
+      self.start = startWithProject
+      self.projects = projects
       self.end = end
       self.discard = discard
       self.pausedCallEnded = pausedCallEnded
@@ -108,6 +120,11 @@ public final class MeetingDetectionController: ObservableObject {
     isEnabled = preferences.isEnabled
 
     monitor.setUserExcludedAppKeys(preferences.excludedKeys)
+    monitor.setOptions(preferences.options)
+    preferences.$features.dropFirst().sink { [weak self] features in
+      guard let self else { return }
+      self.monitor.setOptions(MeetingDetectionPreferencesStore.options(for: features))
+    }.store(in: &cancellables)
     if phase == .recording {
       monitorKnowsRecording = true
       monitor.recordingDidStart(tracking: recordingSession.sourceApp?.app.key)
@@ -290,13 +307,22 @@ public final class MeetingDetectionController: ObservableObject {
 
   // MARK: - 提醒上的动作
 
-  public func startRecording() {
-    guard case .start(let info) = prompt else { return }
+  func availableProjects() async -> [String] { await actions.projects() }
+
+  public func startRecording(project: String? = nil, for expected: MeetingCallInfo? = nil,
+                             pictureID: UInt32? = nil) {
+    guard case .start(let info) = prompt, expected == nil || expected == info,
+          !isStartingFromPrompt else { return }
+    var confirmed = info
+    if let pictureID, info.windows.contains(where: { $0.id == pictureID }) {
+      confirmed.pictureID = pictureID
+    }
+    let chosen = DictionaryStore.project(project)
     monitor.recordPromptAction("start", appKey: info.app.key)
     isStartingFromPrompt = true
     refresh()
     Task { @MainActor in
-      await actions.start(info)
+      await actions.start(confirmed, chosen)
       isStartingFromPrompt = false
       // 用户已经对这次通话点过「开始记录」：没开成（失败，或模型没就绪退回了主窗）时不再为它重复弹。
       if phase != .recording && phase != .starting { monitor.ignore(appKey: info.app.key) }

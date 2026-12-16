@@ -158,6 +158,7 @@ public struct VolcengineBatchTranscriptionProvider: BatchTranscriptionProvider {
   private let configuration: VolcengineBatchTranscriptionConfiguration
   private let transport: any HTTPTransport
   private let requestID: @Sendable () -> UUID
+  private var project: String?
   private let dictionaryStore: DictionaryStore
   private let diagnosticsLedger: DiagnosticEventLedger
 
@@ -463,7 +464,7 @@ public struct VolcengineBatchTranscriptionProvider: BatchTranscriptionProvider {
     request.setValue(submissionRequestID, forHTTPHeaderField: "X-Api-Request-Id")
     request.setValue("-1", forHTTPHeaderField: "X-Api-Sequence")
     // 主体与称呼都进热词:它们都是会被说出口的真词(人物主体模型,2026-07-30)。
-    let hotwords = try dictionaryStore.loadEntries().flatMap(\.allSpokenForms)
+    let hotwords = try dictionaryStore.hotwords(for: project)
     // 导入源可能是 mp3/wav 等;空串回落 m4a,既有本机录制行为不变。
     let trimmed = audioFormat.trimmingCharacters(in: .whitespacesAndNewlines)
     let resolvedFormat = trimmed.isEmpty ? "m4a" : trimmed
@@ -675,6 +676,12 @@ public struct VolcengineBatchTranscriptionProvider: BatchTranscriptionProvider {
   /// 查无此任务(2026-12-04/08 实测,1.0 与 2.0 相同)。
   public static let taskNotFoundStatusCode = "45000092"
 
+  public func forProject(_ project: String?) -> any BatchTranscriptionProvider {
+    var copy = self
+    copy.project = project
+    return copy
+  }
+
   public func forModel(_ model: String) -> (any BatchTranscriptionProvider)? {
     guard model != configuration.resourceID else { return self }
     guard model.hasPrefix("volc.") else { return nil }
@@ -689,7 +696,7 @@ public struct VolcengineBatchTranscriptionProvider: BatchTranscriptionProvider {
       requestID: requestID,
       dictionaryStore: dictionaryStore,
       diagnosticsLedger: diagnosticsLedger
-    )
+    ).forProject(project)
   }
 
   private func singleStatus(

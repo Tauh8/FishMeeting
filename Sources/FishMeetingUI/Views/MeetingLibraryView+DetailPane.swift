@@ -39,21 +39,9 @@ extension MeetingLibraryView {
           .background(Tokens.V1.Color.warnSoft)
           .runtimeAccessibilityIdentifier("meeting.read-failure")
         }
-        Divider()
         minutesGenerationBanner(selected)
-        HStack(spacing: 8) {
-          tabBar(selected)
-          if assistantEnabled {
-            Spacer(minLength: 0)
-            Button {
-              AssistantWindow.shared.openArchive(selected.paths.directory)
-            } label: { Label("会议助手", systemImage: "sparkles") }
-              .buttonStyle(.v1Outline).fixedSize().padding(.trailing, 18)
-              .onReceive(NotificationCenter.default.publisher(for: .assistantNoteAdded)) { notification in
-                if notification.object as? URL == selected.paths.directory { model.reload() }
-              }
-          }
-        }
+        tabBar(selected)
+        exportStatusLine
         if model.tab == .transcript, selected.hasAuthoritativeTranscript {
           transcriptToolRow(selected)
           if let error = phrasePlayer.error {
@@ -68,12 +56,95 @@ extension MeetingLibraryView {
           onBack: followReturnTrail,
           onDismiss: { model.returnTrail = nil }
         )
-        // 左读右做(owner 2026-09-20 选定方向 B):页签以下分成两栏,
-        // 左边连续读,右边常驻「要你做的事」。原来「复制行动清单」「导出会议包」
-        // 蹲在页脚,四个角都有东西(owner「太乱了」);现在动作只剩两处:
-        // 右上角(对这场会做什么)与右栏底(带走)。
-        ZStack {
-        HStack(alignment: .top, spacing: .zero) {
+        GeometryReader { size in
+          let floating = size.size.width < 920
+          let rail = readerPanel == .assistant ? CGFloat(368) : Tokens.V1.Size.meetingRailWidth
+          ZStack(alignment: .trailing) {
+            HStack(alignment: .top, spacing: 0) {
+              readerTabContent(selected)
+              if readerPanel == nil { normalDetailRail(selected) }
+            }.padding(.trailing, readerPanel == nil || floating ? 0 : rail)
+            if readerPanel != nil {
+              if floating {
+                Color.black.opacity(0.10).onTapGesture { readerPanel = nil }
+              }
+              readerSidebar(selected).frame(width: rail)
+                .background(Tokens.V1.Color.paper2)
+                .overlay(alignment: .leading) { Divider() }
+                .shadow(color: .black.opacity(floating ? 0.08 : 0), radius: 10)
+            }
+          }
+        }
+        .onAppear { syncCandidates(selected) }
+        .onChange(of: model.artifactLoadRevision) { _, _ in syncCandidates(selected) }
+        .onChange(of: selected.id) { _, _ in
+          readerPanel = nil; readerSheet = nil; readerExportStatus = ""; syncCandidates(selected)
+        }
+        .onChange(of: showsSpeakerNaming) { _, value in if value { readerPanel = nil } }
+        .onChange(of: assistantEnabled) { _, value in if !value && readerPanel == .assistant { readerPanel = nil } }
+        .task(id: ReaderLoadKey(selected, model: model)) { await prepareReader(selected) }
+        .onReceive(NotificationCenter.default.publisher(for: .readerQuestion)) { note in
+          if note.object as? URL == selected.paths.directory, let quote = note.userInfo?["quote"] as? String {
+            askReader(selected, quote: quote, time: note.userInfo?["time"] as? Double)
+          }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .assistantNoteAdded)) { note in
+          if note.object as? URL == selected.paths.directory { model.reload() }
+        }
+        .sheet(item: $readerSheet) { sheet in readerSheetBody(sheet, selected) }
+        .onDisappear { phrasePlayer.reset() }
+      }
+      .meetingCandidateReceipt(
+        page: todoPage, meetingID: selected.meetingID,
+        trailingInset: candidateReceiptInset, onShowTodos: { onShowTodos?() })
+      .focusable(true)
+      .focused($focusedPane, equals: .detail)
+      .focusEffectDisabled()
+      .onExitCommand {
+        handleLibraryExitCommand()
+      }
+      .overlay {
+        if model.isArtifactsLoading(for: selected) {
+          VStack(spacing: Tokens.Spacing.xs) {
+            ProgressView()
+            Text("正在读取会议内容…")
+              .font(.system(size: Tokens.FontSize.ui))
+              .foregroundStyle(Tokens.Color.ink3)
+          }
+          .padding(Tokens.Spacing.md)
+          .background(
+            RoundedRectangle(cornerRadius: Tokens.Radius.card)
+              .fill(Tokens.V1.Color.raised)
+          )
+          .runtimeAccessibilityIdentifier("library.loading-detail-content")
+        }
+      }
+      .background(Tokens.Color.card)
+      .background { sourceJumpMarker }
+      .sheet(item: $recordingToTranscribe) { item in
+        RecordingTranscriptionSheet(item: item) { tracks in
+          model.submitRecording(item, tracks: tracks)
+        }
+      }
+    } else {
+      VStack(spacing: Tokens.Spacing.xsm) {
+        Text(model.isReloading ? "正在读取会议…" : "未能读取这场会议")
+          .font(.system(size: textScale.size(Tokens.FontSize.headingSmall), weight: .semibold))
+          .foregroundStyle(Tokens.Color.ink2)
+        meetingBackButton
+        Text("可以看这场会的纪要、完整转写，以及会中记录。")
+          .font(.system(size: textScale.size(Tokens.FontSize.uiEmphasis)))
+          .foregroundStyle(Tokens.Color.ink3)
+      }
+      .runtimeAccessibilityIdentifier("library.empty-detail-content")
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Tokens.Color.card)
+      .background { sourceJumpMarker }
+    }
+  }
+
+  /// 仅标识请求发布；定位验收必须检查正文目标在原生滚动视口内。
+  private func readerTabContent(_ selected: MeetingLibraryItem) -> some View {
         VStack(alignment: .leading, spacing: .zero) {
         if model.tab == .transcript {
           // 认名收进工具行那颗按钮弹出的面板,不再常驻首屏。它是一次性任务,
@@ -86,7 +157,6 @@ extension MeetingLibraryView {
         {
           // 正式纪要:自带滚动区,所以是整块换,不嵌进结构视图的滚动区。
           // 中/EN 与历史版本都只管这一块,挂在它头上。
-          formalMinutesSwitch(selected)
           if hasMinutesToolContent(selected) {
             minutesToolRow(selected)
           }
@@ -94,29 +164,16 @@ extension MeetingLibraryView {
           if model.minutesVariant == .english, selected.englishMinutesPartialFailure != nil {
             partialEnglishMinutesBanner(selected)
           }
-          if let notice = model.minutesFreshnessNotice(for: selected) {
-            MinutesFreshnessNotice(
-              text: notice,
-              probe: "library.minutes.freshness.\(model.minutesVariant == .english ? "en" : "zh")")
-              .padding(.horizontal, Tokens.V1.Space.lg)
-          }
           // 无条件实例化(红线 6):生成中投影/原始数据/盘上产物三态的
           // 显隐判断全部收在 `MinutesDocumentPane` 内部。
           minutesPane(selected)
         } else if model.tab == .onePage, let onePager = model.onePager(for: selected) {
-          formalMinutesSwitch(selected)
-          if let notice = model.onePagerFreshnessNotice(for: selected) {
-            MinutesFreshnessNotice(text: notice, probe: "library.one-pager.freshness")
-              .padding(.horizontal, Tokens.V1.Space.lg)
+          withTasks(selected) { tasks in
+            MinutesReader(document: onePager, item: selected, tasks: tasks,
+              actions: readerActions(selected), sidebarOpen: readerPanel != nil,
+              offset: tabScrollBinding(for: .onePage))
+              .id(selected.id)
           }
-          OnePagerView(
-            document: onePager,
-            isLegacyFallback: model.isLegacyOnePager(selected),
-            isQuickDraft: model.isQuickDraftOnePager(selected),
-            topics: model.selectedHistoryTopics,
-            onJumpToTranscript: model.jumpToTranscript,
-            scrollOffset: tabScrollBinding(for: .onePage)
-          )
         } else if model.tab == .transcript,
           model.hasContent(for: selected, tab: .transcript)
         {
@@ -187,14 +244,6 @@ extension MeetingLibraryView {
           )
           .environment(\.assistantArchive, selected.paths.directory)
           .environment(\.recordingInteraction, phrasePlayer.interaction(id: recordingID, paths: selected.paths))
-          .task(id: recordingID) {
-            guard selected.hasAudio, let snapshot = model.artifactCache[selected.id]?.transcript else {
-              phrasePlayer.reset()
-              return
-            }
-            await phrasePlayer.prepare(id: recordingID, paths: selected.paths, snapshot: snapshot)
-          }
-          .onDisappear { phrasePlayer.reset() }
           // Esc 先退搜索,再沿用 0.7 的“清选段 → 清高亮”顺序。
           // 输入框内的 Esc 在字段级先行消费。
           .onExitCommand {
@@ -206,79 +255,23 @@ extension MeetingLibraryView {
           inMeetingPage(selected)
         } else {
           if model.tab == .onePage {
-            // 结构视图还画不出来(只有英文纪要、或结构化投影缺)时,切换照样给:
-            // 否则正式纪要在「这场会」里就没有入口了。
-            formalMinutesSwitch(selected)
-          }
+            if model.hasFormalMinutesView(for: selected) {
+              minutesToolRow(selected)
+              minutesPane(selected)
+            } else {
+              readerEmpty(selected)
+            }
+          } else {
           MeetingDocumentView(
             document: model.document(for: selected, tab: model.tab),
             scrollOffset: tabScrollBinding(for: model.tab)
           )
+          }
         }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // 右栏跟着页签走(owner 2026-09-20 走查:「右侧栏不会跟着转到转写这里,
-        // 转写这里就变成了一个长的,直接跳下去了,这个体验又不一致」)。
-        // 原来不论在哪一页,右栏都是「我要做什么」——在完整转写和会中记录上,
-        // 那一栏跟你当下在做的事没有关系,只是占着位置。
-        //
-        // 这场会/纪要 → 要你做的事;完整转写 → 认名(按需);会中记录 → 补充记录。
-        detailRail(selected)
-        }
-        .onAppear { syncCandidates(selected) }
-        .onChange(of: model.artifactLoadRevision) { _, _ in syncCandidates(selected) }
-        }
-      }
-      .meetingCandidateReceipt(
-        page: todoPage, meetingID: selected.meetingID,
-        trailingInset: candidateReceiptInset, onShowTodos: { onShowTodos?() })
-      .focusable(true)
-      .focused($focusedPane, equals: .detail)
-      .focusEffectDisabled()
-      .onExitCommand {
-        handleLibraryExitCommand()
-      }
-      .overlay {
-        if model.isArtifactsLoading(for: selected) {
-          VStack(spacing: Tokens.Spacing.xs) {
-            ProgressView()
-            Text("正在读取会议内容…")
-              .font(.system(size: Tokens.FontSize.ui))
-              .foregroundStyle(Tokens.Color.ink3)
-          }
-          .padding(Tokens.Spacing.md)
-          .background(
-            RoundedRectangle(cornerRadius: Tokens.Radius.card)
-              .fill(Tokens.V1.Color.raised)
-          )
-          .runtimeAccessibilityIdentifier("library.loading-detail-content")
-        }
-      }
-      .background(Tokens.Color.card)
-      .background { sourceJumpMarker }
-      .sheet(item: $recordingToTranscribe) { item in
-        RecordingTranscriptionSheet(item: item) { tracks in
-          model.submitRecording(item, tracks: tracks)
-        }
-      }
-    } else {
-      VStack(spacing: Tokens.Spacing.xsm) {
-        Text(model.isReloading ? "正在读取会议…" : "未能读取这场会议")
-          .font(.system(size: textScale.size(Tokens.FontSize.headingSmall), weight: .semibold))
-          .foregroundStyle(Tokens.Color.ink2)
-        meetingBackButton
-        Text("可以看这场会的纪要、完整转写，以及会中记录。")
-          .font(.system(size: textScale.size(Tokens.FontSize.uiEmphasis)))
-          .foregroundStyle(Tokens.Color.ink3)
-      }
-      .runtimeAccessibilityIdentifier("library.empty-detail-content")
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(Tokens.Color.card)
-      .background { sourceJumpMarker }
-    }
   }
 
-  /// 仅标识请求发布；定位验收必须检查正文目标在原生滚动视口内。
   @ViewBuilder
   var sourceJumpMarker: some View {
     if returnsToTodos, let seconds = model.transcriptJumpRequest?.seconds {
@@ -306,9 +299,6 @@ extension MeetingLibraryView {
     )
   }
 
-  /// 独立「生成纪要」状态条:运行中 / 成功 / 失败都必须可见(F1)。
-  /// 这里**不做任何显隐判断**——`.none` 收成空由 `MinutesGenerationStatusBanner` 负责,
-  /// 判断点只留一处,才能被 UIHierarchy 的变异验证真正守住。
   @ViewBuilder
   private func minutesGenerationBanner(_ item: MeetingLibraryItem) -> some View {
     if case .failed = model.minutesGenerationStage(for: item) {
@@ -316,7 +306,7 @@ extension MeetingLibraryView {
         advice: model.postMeetingTasks.recoveryAdvice(for: item.paths.directory, feature: .minutes)
           ?? .history(feature: .minutes),
         paths: item.paths, retry: { model.pendingMinutesGeneration = item })
-    } else {
+    } else if model.minutesGenerationStage(for: item).isRunning {
       minutesGenerationStatusRow(item)
     }
   }
@@ -402,7 +392,7 @@ extension MeetingLibraryView {
   /// 复制与导出的回执。原来写在整页页脚里,方向 B 拆页脚时它跟着没了:点「复制行动清单」
   /// 没有任何回应,导出看不到进度、不能取消,失败也不说。放回右栏底按钮的正上方。
   @ViewBuilder
-  private var exportStatusLine: some View {
+  var exportStatusLine: some View {
     if model.isExporting {
       HStack(spacing: Tokens.V1.Space.xs) {
         ProgressView()
@@ -590,7 +580,9 @@ extension MeetingLibraryView {
   }
 
   private func handleLibraryExitCommand() {
-    if model.isTranscriptBatchSelecting {
+    if readerPanel != nil {
+      readerPanel = nil
+    } else if model.isTranscriptBatchSelecting {
       model.cancelTranscriptBatch()
     } else if isTranscriptSearchPresented {
       closeTranscriptSearch()
@@ -613,24 +605,9 @@ extension MeetingLibraryView {
   /// - 会中记录:补充记录——左边是机器记的,右边是你写的,并排对着看。
   ///
   /// owner 2026-09-20 走查:「右侧栏不会跟着转到转写这里…这个体验又不一致」。
-  @ViewBuilder
-  func detailRail(_ item: MeetingLibraryItem) -> some View {
-    // 点开「加入待办」「核对」时右栏原位换成表单，任何页签都一样：
-    // 从表单里回跳转写，表单也留在右栏。
-    if let todoPage {
-      MeetingCandidateRailSwitch(
-        page: todoPage, meetingID: item.meetingID, onJump: model.jumpToTranscript
-      ) {
-        normalDetailRail(item)
-      }
-    } else {
-      normalDetailRail(item)
-    }
-  }
-
   /// 加入后的回执贴着右栏左沿；这一页没有右栏时贴窗口边。
   var candidateReceiptInset: CGFloat {
-    model.tab == .transcript && !showsSpeakerNaming ? 0 : Tokens.V1.Size.meetingRailWidth
+    readerPanel != nil ? Tokens.V1.Size.meetingRailWidth : 0
   }
 
   @ViewBuilder
@@ -645,7 +622,7 @@ extension MeetingLibraryView {
     case .inMeeting:
       inMeetingNotesRail(item)
     default:
-      meetingActionRail(item)
+      EmptyView()
     }
   }
 
@@ -677,27 +654,6 @@ extension MeetingLibraryView {
       .frame(maxWidth: .infinity, alignment: .leading)
       }
       .scrollBounceBehavior(.basedOnSize)
-      // 「带走」钉在栏底,不跟着滚:它是这一栏的出口,不是列表的一部分。
-      // 按 meeting.html 的 b2-rail-foot 排成一行:主按钮撑满,导出是贴着它的描边菜单按钮。
-      // 原来两颗按钮上下摞着、各按字数定宽再居中(owner 2026-09-21「放到这里好丑」)。
-      Divider()
-      VStack(alignment: .leading, spacing: Tokens.V1.Space.xs) {
-        exportStatusLine
-        HStack(spacing: Tokens.V1.Space.xs) {
-          ActionItemsCopyButton(text: model.actionItemsCopyText(for: item), fillsWidth: true) {
-            model.reportCopySuccess("已复制 \(model.actionItemCount(for: item)) 条")
-          }
-          .buttonStyle(.v1Primary)
-          .help(model.actionItemsCopyDisabledHelp(for: item) ?? "复制这场会议的结构化行动清单")
-          exportMeetingPackageMenu(item, showsIndicator: true)
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.v1Outline)
-            .fixedSize()
-        }
-      }
-      .padding(.horizontal, Tokens.V1.Space.md)
-      .padding(.vertical, Tokens.V1.Space.sm)
       }
       .frame(width: Tokens.V1.Size.meetingRailWidth, alignment: .leading)
       .frame(maxHeight: .infinity, alignment: .top)
@@ -727,31 +683,6 @@ extension MeetingLibraryView {
     )
   }
 }
-
-extension MeetingLibraryView {
-  /// 「这场会」页内的两种看法:结构 / 正式纪要。一个入口,两种呈现——
-  /// 它们是同一份结构化纪要,不是两份产物,所以不该是两个页签(owner 2026-09-20)。
-  @ViewBuilder
-  func formalMinutesSwitch(_ item: MeetingLibraryItem) -> some View {
-    if model.hasFormalMinutesView(for: item) {
-      HStack(spacing: Tokens.V1.Space.xs) {
-        Spacer(minLength: .zero)
-        V1SegmentedPicker(
-          "这场会的看法",
-          selection: Binding(
-            get: { model.showsFormalMinutes },
-            set: { model.showsFormalMinutes = $0 }
-          ),
-          options: [.init(false, "结构"), .init(true, "正式纪要")]
-        )
-        .runtimeAccessibilityIdentifier("meeting.view-switch")
-      }
-      .padding(.horizontal, Tokens.V1.Space.md)
-      .padding(.top, Tokens.V1.Space.xs)
-    }
-  }
-}
-
 
 extension MeetingLibraryView {
   /// 认名面板占右栏的位置:有自己的滚动区,顶上带标题与关闭。

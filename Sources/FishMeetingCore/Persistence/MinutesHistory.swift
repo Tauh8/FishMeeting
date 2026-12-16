@@ -12,14 +12,17 @@ public struct MinutesHistorySidecar: Codable, Equatable, Sendable {
   public let source: MinutesHistorySource
   /// 仅 `generated` 时有;用户编辑归档通常只有 Markdown 正文。
   public let document: MeetingMinutesDocument?
+  public let transcriptFingerprint: String?
 
   public init(
     source: MinutesHistorySource,
-    document: MeetingMinutesDocument? = nil
+    document: MeetingMinutesDocument? = nil,
+    transcriptFingerprint: String? = nil
   ) {
     version = 1
     self.source = source
     self.document = document
+    self.transcriptFingerprint = transcriptFingerprint
   }
 }
 
@@ -118,9 +121,10 @@ public struct MinutesHistoryWriter {
     session: StreamingChineseMinutesSession,
     content: String,
     source: MinutesHistorySource,
-    document: MeetingMinutesDocument? = nil
+    document: MeetingMinutesDocument? = nil,
+    transcriptFingerprint: String? = nil
   ) throws {
-    let sidecar = MinutesHistorySidecar(source: source, document: document)
+    let sidecar = MinutesHistorySidecar(source: source, document: document, transcriptFingerprint: transcriptFingerprint)
     try StructuredArtifactCodec.encode(sidecar).write(
       to: session.sidecarURL,
       options: .atomic
@@ -134,6 +138,7 @@ public struct MinutesHistoryWriter {
     content: String,
     source: MinutesHistorySource,
     document: MeetingMinutesDocument? = nil,
+    transcriptFingerprint: String? = nil,
     sequence: Int? = nil,
     date: Date = Date()
   ) throws -> URL {
@@ -149,7 +154,7 @@ public struct MinutesHistoryWriter {
     let stem = String(format: "%03d-%@", seq, formatter.string(from: date))
     let url = directory.appendingPathComponent(stem).appendingPathExtension("md")
     let sidecarURL = directory.appendingPathComponent(stem).appendingPathExtension("json")
-    let sidecar = MinutesHistorySidecar(source: source, document: document)
+    let sidecar = MinutesHistorySidecar(source: source, document: document, transcriptFingerprint: transcriptFingerprint)
     // 先写 sidecar：若 Markdown 随后失败，孤立 JSON 不会被读取；反过来则会产生
     // 看似成功却永久丢掉类型信息的留痕。
     try StructuredArtifactCodec.encode(sidecar).write(to: sidecarURL, options: .atomic)

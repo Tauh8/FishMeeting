@@ -155,6 +155,9 @@ struct MeetingQAPaneView: View {
   let host: MeetingQAHost
   let onJumpToTranscript: (TimeInterval) -> Void
 
+  var archive: MinutesSources? = nil
+  @State private var imageReference: AssistantSlide?
+  @Environment(\.recordingInteraction) private var playback
   @FocusState private var inputFocused: Bool
 
   /// 预置问题,文字照 `docs/features/meeting-qa/prd.md` §4 逐字。点了直接发。
@@ -163,6 +166,7 @@ struct MeetingQAPaneView: View {
   static let pastMeetingPreset = "上次会留了哪些事没了结？"
 
   private var presets: [String] {
+    if archive != nil { return ["最终决定了什么？", "我接下来要做什么？", "还有哪些分歧？"] }
     let data = snapshot()
     var result = [Self.presets[0]]
     if let time = controller.focusTime {
@@ -190,6 +194,11 @@ struct MeetingQAPaneView: View {
       composer
     }
     .task { await controller.restore(snapshot()) }
+    .sheet(item: $imageReference) { image in
+      if let directory = host.meetingDirectory {
+        MeetingSlideGallery(directory: directory, revision: 0, startAtLatest: false, preferredID: image.id)
+      }
+    }
     .onAppear { if controller.focusToken > 0 { inputFocused = true } }
     .onChange(of: controller.focusToken) { _, _ in inputFocused = true }
     // 问答页出现、开始有转写、话题变多、每问一次时重新判断有没有历史纪要可带。
@@ -207,12 +216,28 @@ struct MeetingQAPaneView: View {
   private var emptyState: some View {
     VStack(alignment: .leading, spacing: Tokens.V1.Space.sm) {
       Spacer(minLength: 0)
+      if archive != nil {
+        Image(systemName: "sparkles").font(.system(size: 26)).foregroundStyle(Color.indigo)
+        Text("想了解什么？").font(.system(size: 20, weight: .semibold))
+        ForEach(presets, id: \.self) { title in
+          Button {
+            controller.ask(title, snapshot: snapshot(), settings: host.settings)
+          } label: {
+            HStack { Text(title); Spacer(); Image(systemName: "arrow.up.right") }
+              .padding(12).background(.background, in: RoundedRectangle(cornerRadius: 10))
+          }.buttonStyle(.plain)
+        }
+        Spacer()
+      } else {
       Image(systemName: "sparkles").font(.title).foregroundStyle(Color.accentColor)
       Text("有什么想确认的？").font(.headline)
-      Text("可以问发言、决定或下一步，也可以右键转写，从一句话开始。")
+      Text(controller.runtime.reminders.directory == host.meetingDirectory && host.meetingDirectory != nil
+        ? "可以问发言和决定，也可以说「待会点名了提醒我一下」。"
+        : "可以问发言、决定或下一步，也可以右键转写，从一句话开始。")
         .font(Tokens.V1.Text.body.font)
         .foregroundStyle(Tokens.V1.Color.ink3)
         .fixedSize(horizontal: false, vertical: true)
+      }
     }
     .padding(.horizontal, Tokens.V1.Space.md)
     .padding(.vertical, Tokens.V1.Space.sm)
@@ -320,6 +345,9 @@ struct MeetingQAPaneView: View {
   @ViewBuilder
   private func answerContent(_ turn: MeetingQATurn) -> some View {
     switch turn.state {
+    case .reminder(let receipt):
+      ReminderReceiptView(receipt: receipt, tool: controller.runtime.reminders,
+        directory: host.meetingDirectory, jump: onJumpToTranscript)
     case .answering(let partial):
       // 流式写出时末尾一枚墨青块形光标(与纪要生成中的光标同一写法)。
       let waitingForWeb = partial.isEmpty && turn.webSearch == .attached
@@ -344,9 +372,8 @@ struct MeetingQAPaneView: View {
             identifier: "dashboard.meeting-qa.answer.\(turn.id)")
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if let ms = turn.slide {
-          Label("已附截图 · " + MeetingQATimeLabel.format(Double(ms) / 1000), systemImage: "photo")
-            .font(.caption).foregroundStyle(.secondary)
+        if let ms = turn.slide, let directory = host.meetingDirectory {
+          AssistantImageLink(directory: directory, milliseconds: ms, show: { imageReference = $0 })
         }
         if !answer.sources.isEmpty {
           sourceChips(answer.sources, answer: answer, turnID: turn.id)
@@ -423,7 +450,11 @@ struct MeetingQAPaneView: View {
         .buttonStyle(.plain)
         .help("跳到转写原话")
         Button {
-          if !AssistantWindow.shared.replay(seconds, in: host.meetingDirectory) {
+          if let archive {
+            if let line = archive.lookup[Int(seconds)]?.first, let playback, let clip = playback.index.clips[line.index] {
+              playback.toggle(line.index, clip)
+            } else { onJumpToTranscript(seconds) }
+          } else if !AssistantWindow.shared.replay(seconds, in: host.meetingDirectory) {
             onJumpToTranscript(seconds)
           }
         } label: { Image(systemName: "play.circle").foregroundStyle(Color.accentColor) }
@@ -514,7 +545,7 @@ struct MeetingQAPaneView: View {
         Button("配置会议助手模型  ›") { AssistantRuntime.shared.coordinator?.showSettings(section: .providers) }
           .buttonStyle(.plain).foregroundStyle(Color.accentColor).help(issue)
       }
-      if controller.items.isEmpty && controller.draft.isEmpty { presetRow }
+      if archive == nil && controller.items.isEmpty && controller.draft.isEmpty { presetRow }
       AssistantTools(controller: controller, host: host)
       HStack(alignment: .center, spacing: 8) {
         input
@@ -592,5 +623,26 @@ private struct MeetingQAChip: ViewModifier {
       .padding(.horizontal, Tokens.V1.Space.xs)
       .padding(.vertical, Tokens.V1.Space.s3xs)
       .background(Capsule().fill(background))
+  }
+}
+
+private struct AssistantImageLink: View {
+  let directory: URL
+  let milliseconds: Int
+  let show: (AssistantSlide) -> Void
+  @State private var image: AssistantSlide?
+  var body: some View {
+    Group {
+      if let image {
+        Button { show(image) } label: {
+          Label("截图 · " + image.label, systemImage: "photo")
+        }.buttonStyle(.borderless).font(.caption)
+      }
+    }.task(id: milliseconds) {
+      let page = await Task.detached { [directory, milliseconds] in
+        AssistantSlide.list(directory).first { $0.id == milliseconds }
+      }.value
+      if !Task.isCancelled { image = page }
+    }
   }
 }

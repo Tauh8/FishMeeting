@@ -2,11 +2,7 @@ import Foundation
 
 /// 「通话中」检测与提醒候选的纯逻辑：输入是带时间的进程快照，没有时钟、线程、系统调用。
 ///
-/// 判定（design「检测」）：
-/// - 通话中 = 同一 App 家族的输入与输出连续同开满 `startHold`；只有输入不算（语音消息、听写、命令行录音）。
-/// - 结束 = 输入输出都停（或家族从快照里消失）满 `endHold`。家族消失按「两路都停」处理，
-///   与 helper 进程反复起落、pid 重启保持一致：瞬断不算结束。
-/// - 静音时输入可能松开，但输出仍在，所以不结束。
+/// 双向音频或与活动窗口匹配的单向输出持续到阈值才触发。窗口关联的通话使用更长的断流容忍时间。
 public struct MeetingCallDetector {
   public struct Thresholds: Equatable, Sendable {
     public var startHold: TimeInterval
@@ -32,6 +28,16 @@ public struct MeetingCallDetector {
     var sawInput = false
     var phase = Phase.idle
     var ignored = false
+    var matches: [MeetingWindowEvidence] = []
+    var scene: String?
+    var windowBased = false
+
+    func info(startedAt: Date) -> MeetingCallInfo {
+      var info = MeetingCallInfo(app: identity, startedAt: startedAt)
+      info.windows = matches
+      info.scene = scene
+      return info
+    }
   }
 
   public var thresholds: Thresholds
@@ -39,6 +45,13 @@ public struct MeetingCallDetector {
   /// 各自成家、bundle ID 相同，按 bundle 存会一次排掉所有这类 App（#157 复审 N12）。
   public var userExcludedAppKeys: Set<String> = []
 
+  public var options = MeetingDetectionOptions()
+  private struct RecentCall {
+    let until: Date
+    let windowIDs: Set<UInt32>
+    let ignored: Bool
+  }
+  private var recent: [String: RecentCall] = [:]
   private let resolver: MeetingAppIdentityResolver
   private var families: [String: Family] = [:]
   private var isRecording = false
@@ -73,7 +86,7 @@ public struct MeetingCallDetector {
       .compactMap { family -> MeetingCallInfo? in
         guard !family.excluded, case .inCall(let startedAt, _) = family.phase else { return nil }
         if family.ignored && !includeIgnored { return nil }
-        return MeetingCallInfo(app: family.identity, startedAt: startedAt)
+        return family.info(startedAt: startedAt)
       }
       .sorted { ($0.startedAt, $0.app.key) < ($1.startedAt, $1.app.key) }
   }
@@ -100,6 +113,7 @@ public struct MeetingCallDetector {
   /// 丢掉对进程的观察（正在进行的通话、计时），保留录制状态、被跟踪的 App 与用户排除清单。
   public mutating func resetObservations() {
     families = [:]
+    recent = [:]
     resolver.prune(keeping: [])
   }
 
@@ -111,9 +125,22 @@ public struct MeetingCallDetector {
 
   // MARK: 快照
 
-  public mutating func ingest(_ samples: [AudioProcessSample], at now: Date)
+  func windowSources(_ samples: [AudioProcessSample]) -> [AppIdentity] {
+    var sources = [String: AppIdentity]()
+    for sample in samples where sample.isRunningOutput {
+      guard case let .app(app) = resolver.resolve(sample), !isListed(app) else { continue }
+      let client = MeetingClient.identify(app)
+      guard client != .other, client != .personal, client.enabled(in: options) else { continue }
+      sources[app.key] = app
+    }
+    return Array(sources.values)
+  }
+
+  public mutating func ingest(_ samples: [AudioProcessSample], at now: Date,
+                              windows: [MeetingWindowEvidence]? = nil)
     -> [MeetingDetectionEvent]
   {
+    recent = recent.filter { $0.value.until > now }
     var events: [MeetingDetectionEvent] = []
     var seen: [String: (identity: AppIdentity, input: Bool, output: Bool)] = [:]
     var pids: Set<Int32> = []
@@ -136,15 +163,19 @@ public struct MeetingCallDetector {
       let input = seen[key]?.input ?? false
       let output = seen[key]?.output ?? false
       // 排除状态每拍重算：用户在通话中途点「不再提醒」时，静默丢弃该家族的通话状态。
-      family.excluded = isListed(family.identity)
+      family.excluded = isListed(family.identity) || !MeetingClient.identify(family.identity).enabled(in: options)
       if family.excluded {
+        if case .inCall = family.phase { events.append(.windowsChanged) }
         family.phase = .idle
+        family.matches = []
         family.ignored = false
       }
 
       Self.emitActivity(&family, input: input, output: output, at: now, into: &events)
       if !family.excluded {
-        step(&family, input: input, output: output, at: now, into: &events)
+        let signal = MeetingSignal.evaluate(app: family.identity, duplex: input && output,
+                                            windows: windows, options: options)
+        step(&family, input: input, output: output, signal: signal, at: now, into: &events)
       }
       family.input = input
       family.output = output
@@ -192,40 +223,77 @@ public struct MeetingCallDetector {
   }
 
   private mutating func step(
-    _ family: inout Family, input: Bool, output: Bool, at now: Date,
+    _ family: inout Family, input: Bool, output: Bool, signal: MeetingSignal, at now: Date,
     into events: inout [MeetingDetectionEvent]
   ) {
+    let key = family.identity.key
+    let qualified = output && signal.canStart
     switch family.phase {
-    case .idle:
-      if input && output { family.phase = .arming(since: now) }
-    case .arming(let since):
-      guard input && output else {
+    case .idle, .arming:
+      guard qualified else {
         family.phase = .idle
+        family.matches = []
         return
       }
-      if now.timeIntervalSince(since) >= thresholds.startHold {
-        family.phase = .inCall(startedAt: since, stoppedSince: nil)
-        events.append(.callStarted(MeetingCallInfo(app: family.identity, startedAt: since)))
-        if isRecording && !isRecordingPaused && trackedAppKey == nil {
-          trackedAppKey = family.identity.key
-        }
+      let ids = Set(signal.windows.map(\.id))
+      let sameWindows = ids == Set(family.matches.map(\.id))
+      family.matches = signal.windows
+      family.scene = signal.label
+      guard case .arming(let since) = family.phase, sameWindows else {
+        family.phase = .arming(since: now)
+        return
       }
+      guard now.timeIntervalSince(since) >= thresholds.startHold else { return }
+      if let last = recent[key], !isRecording,
+         last.windowIDs.isEmpty || ids.isEmpty || !last.windowIDs.isDisjoint(with: ids) {
+        // Suppress an ignored call for the whole reconnect, not just until its cooldown expires.
+        if last.ignored { family.ignored = true }
+        else { return }
+      }
+      recent[key] = nil
+      family.windowBased = !ids.isEmpty
+      family.phase = .inCall(startedAt: since, stoppedSince: nil)
+      events.append(.callStarted(family.info(startedAt: since)))
+      if isRecording && !isRecordingPaused && trackedAppKey == nil {
+        trackedAppKey = key
+      }
+
     case .inCall(let startedAt, let stoppedSince):
-      if input || output {
+      // Keep an established call through mute, momentary audio route switches and slide changes.
+      let unrelated = signal.titleBlocked && output && (!input || !isRecording)
+      // If the user disables a category while a prompt is open, retract it immediately.
+      if !isRecording && output && !input && !options.muted {
+        family.phase = .idle
+        family.ignored = false
+        family.matches = []
+        events.append(.windowsChanged)
+        return
+      }
+      if (input || output) && !unrelated {
+        if output && (family.matches != signal.windows || family.scene != signal.label) {
+          family.matches = signal.windows
+          family.scene = signal.label
+          family.windowBased = family.windowBased || !signal.windows.isEmpty
+          events.append(.windowsChanged)
+        }
         family.phase = .inCall(startedAt: startedAt, stoppedSince: nil)
         return
       }
       let stopped = stoppedSince ?? now
-      if now.timeIntervalSince(stopped) >= thresholds.endHold {
-        let info = MeetingCallInfo(app: family.identity, startedAt: startedAt)
-        events.append(.callEnded(info, endedAt: stopped))
-        if isRecording && trackedAppKey == family.identity.key {
-          events.append(.stopPromptDue(info, endedAt: stopped))
-        }
-        family.phase = .idle
-      } else {
+      let grace = unrelated && !isRecording ? thresholds.endHold :
+        (family.windowBased ? max(thresholds.endHold, 10) : thresholds.endHold)
+      guard now.timeIntervalSince(stopped) >= grace else {
         family.phase = .inCall(startedAt: startedAt, stoppedSince: stopped)
+        return
       }
+      let info = family.info(startedAt: startedAt)
+      events.append(.callEnded(info, endedAt: stopped))
+      if isRecording && trackedAppKey == key { events.append(.stopPromptDue(info, endedAt: stopped)) }
+      recent[key] = RecentCall(until: now.addingTimeInterval(family.ignored ? 45 : 12),
+                                windowIDs: Set(family.matches.map(\.id)), ignored: family.ignored)
+      family.phase = .idle
+      family.ignored = false
+      family.matches = []
     }
   }
 }

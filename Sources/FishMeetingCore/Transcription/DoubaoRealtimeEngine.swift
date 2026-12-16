@@ -56,9 +56,12 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
 
   private let notices = AsyncStream.makeStream(of: LiveEngineEvent.self)
   private let options: DoubaoLiveOptions
+  private let keywords: [String]
   private let archive: LiveReplayArchive
   private let request: URLRequest
   private let connect: SocketFactory
+  private let ledger: DiagnosticEventLedger
+  private let meetingHash: String?
   private let workers = Mutex<[AudioSource: Worker]>([:])
   public var results: AsyncStream<TranscriptSegment> { output.stream }
   public var engineEvents: AsyncStream<LiveEngineEvent> { notices.stream }
@@ -69,7 +72,11 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
   }
 
   init(apiKey: String, archive: LiveReplayArchive? = nil, options: DoubaoLiveOptions = .init(),
+       keywords: [String] = [], meetingHash: String? = nil, ledger: DiagnosticEventLedger = .shared,
        connect: @escaping SocketFactory = { LiveDoubaoSocket($0) }) throws {
+    self.keywords = keywords
+    self.meetingHash = meetingHash
+    self.ledger = ledger
     self.options = options
     self.archive = archive ?? LiveReplayArchive(rate: options.rate)
     self.request = try Wire.request(key: apiKey)
@@ -91,8 +98,10 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
       guard workers.isEmpty else { throw TranscriberEngineError.invalidState("豆包速记正在运行") }
       for source in AudioSource.allCases {
         let (stream, queue) = AsyncStream.makeStream(of: Input.self, bufferingPolicy: .bufferingNewest(500))
-        let track = Track(source: source, archive: archive, options: options, request: request, connect: connect,
-                          output: output.continuation, observations: observations, notices: notices.continuation)
+        let track = Track(source: source, archive: archive, options: options, keywords: keywords,
+                          request: request, connect: connect,
+                          output: output.continuation, observations: observations, notices: notices.continuation,
+                          ledger: ledger, meetingHash: meetingHash)
         let task = Task.detached(priority: .userInitiated) { await track.run(stream) }
         workers[source] = Worker(queue: queue, task: task)
       }
@@ -138,128 +147,265 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
     let source: AudioSource
     let archive: LiveReplayArchive
     let options: DoubaoLiveOptions
+    let keywords: [String]
     let request: URLRequest
     let connect: SocketFactory
     let output: AsyncStream<TranscriptSegment>.Continuation
     let observations: LiveDecodeObservationChannel
     let notices: AsyncStream<LiveEngineEvent>.Continuation
 
+    let ledger: DiagnosticEventLedger
+    let meetingHash: String?
+
     func run(_ inputs: AsyncStream<Input>) async {
       let rate = Double(options.rate.rawValue)
-      let bytesPerSecond = rate * 2
-      let packetBytes = options.rate.rawValue * 80 / 1000 * 2
       guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate,
                                        channels: 1, interleaved: false) else { return }
       let converter = PCMBufferConverter(outputFormat: format, primeMethod: .none)
-      var pending = Data()
-      var connection: Connection?
+      var sender = Sender(track: self)
       var expectedTime: Double?
-      var failures = 0
-      var reportedBacklog = false
-      defer { connection?.cancel() }
+      defer { sender.connection?.cancel() }
       for await input in inputs {
         if Task.isCancelled { break }
+        if let expectedTime, abs(input.time - expectedTime) > 0.35 {
+          // Never replay through a mute, suspension or a real capture gap.
+          await sender.drain()
+          if sender.denied { return }
+          sender = Sender(track: self)
+        }
         do {
-          if let expectedTime, abs(input.time - expectedTime) > 0.35 {
-            // A muted source or suspended capture may resume at a different meeting offset.
-            await connection?.finish(tail: pending)
-            pending.removeAll()
-            connection = nil
-          }
           let audio = try converter.convert(input.audio.value)
           guard let samples = audio.int16ChannelData?[0], audio.frameLength > 0 else { continue }
-          let count = Int(audio.frameLength)
-          archive.append(Data(bytes: samples, count: count * 2), source: source, at: input.time)
-          let start = input.time - Double(pending.count) / bytesPerSecond
-          expectedTime = input.time + Double(count) / rate
-          pending.append(UnsafeRawBufferPointer(start: samples, count: count * 2).bindMemory(to: UInt8.self))
-          // 80 ms of mono PCM16, little-endian. Keep the tail for session.close.
-          var offset = 0
-          while pending.count >= packetBytes {
-            if connection == nil {
-              let current = Connection(socket: connect(request), track: self, origin: start + Double(offset) / bytesPerSecond)
-              connection = current
-              try await current.open()
-            }
-            guard let current = connection else { throw Wire.Failure.interrupted }
-            try await current.append(Data(pending.prefix(packetBytes)))
-            pending.removeFirst(packetBytes)
-            offset += packetBytes
-            failures = 0
-            reportedBacklog = false
-          }
+          let pcm = Data(bytes: samples, count: Int(audio.frameLength) * 2)
+          archive.append(pcm, source: source, at: input.time)
+          expectedTime = input.time + Double(audio.frameLength) / rate
+          await sender.feed(pcm, at: input.time)
+          if sender.denied { return }
         } catch {
-          connection?.cancel()
-          connection = nil
-          pending.removeAll()
-          if Task.isCancelled { break }
-          if case Wire.Failure.rejected = error {
-            notices.yield(.cloudInterruption(source, .rejected))
-            return
-          }
-          failures += 1
-          if !reportedBacklog {
-            let issue: LiveTranscriptionIssue
-            if case Wire.Failure.invalidMessage = error { issue = .invalidResponse }
-            else { issue = .connection }
-            notices.yield(.cloudInterruption(source, issue))
-            reportedBacklog = true
-          }
-          try? await Task.sleep(for: .milliseconds(min(3000, 250 * failures)))
+          notices.yield(.cloudInterruption(source, .conversion))
         }
       }
-      if !Task.isCancelled { await connection?.finish(tail: pending) }
+      if !Task.isCancelled { await sender.drain() }
+      else { notices.yield(.cloudInterruption(source, .finalPhrase)) }
     }
   }
 
-  /// Sender is owned by one track. The read loop has its own timeline and signals closure via state.
+  /// One serial owner per audio source. Capture continues during retry backoff.
+  private struct Sender {
+    let track: Track
+    var window: DoubaoAudioWindow?
+    var connection: Connection?
+    var denied = false
+    var retryAt = ContinuousClock.now
+    var failures = 0
+    var overflowReported = false
+
+    mutating func feed(_ pcm: Data, at time: Double) async {
+      if window == nil { window = DoubaoAudioWindow(origin: time, rate: track.options.rate.rawValue) }
+      if window?.append(pcm) == true, !overflowReported {
+        overflowReported = true
+        track.notices.yield(.cloudInterruption(track.source, .backlog))
+      }
+      if ContinuousClock.now >= retryAt { _ = await send(closing: false) }
+    }
+
+    mutating func drain() async {
+      guard window != nil else { return }
+      // An interruption can also be discovered while draining the final phrase.
+      for _ in 0..<2 {
+        if Task.isCancelled || denied { break }
+        if await send(closing: true) { return }
+      }
+      if !denied { track.notices.yield(.cloudInterruption(track.source, .finalPhrase)) }
+    }
+
+    mutating func send(closing: Bool) async -> Bool {
+      guard var buffer = window else { return true }
+      window = nil
+      defer { window = buffer }
+      do {
+        while let data = buffer.packet(allowTail: closing) {
+          try Task.checkCancellation()
+          if connection == nil {
+            let current = Connection(socket: track.connect(track.request), track: track,
+                                     origin: buffer.nextTime, replayMS: buffer.replayMS,
+                                     isRetry: failures > 0)
+            connection = current
+            try await current.open()
+          }
+          guard let current = connection else { throw Wire.Failure.interrupted }
+          try await current.append(data)
+          buffer.sent(data)
+          if let time = current.finalizedThrough {
+            buffer.acknowledge(through: time)
+            failures = 0
+            overflowReported = false
+          }
+        }
+        if closing {
+          try await connection?.finish()
+          connection = nil
+        }
+        return true
+      } catch {
+        // Settle the old reader before taking the watermark: no late final
+        // may race a replacement socket and appear twice in notes or alerts.
+        let failed = connection
+        connection = nil
+        await failed?.abort(error)
+        if let time = failed?.finalizedThrough { buffer.acknowledge(through: time) }
+        buffer.rewind()
+        if Task.isCancelled { return false }
+        let issue = failed?.issue ?? .connection
+        if issue == .rejected { denied = true }
+        if failures == 0 || denied {
+          track.notices.yield(.cloudInterruption(track.source, issue))
+        }
+        failures += 1
+        retryAt = .now.advanced(by: .milliseconds(min(3000, 250 * failures)))
+        return false
+      }
+    }
+  }
+
   private final class Connection: Sendable {
     private struct State: Sendable {
-      var seconds: Double = 0
-      var ended = false
-      var denied = false
+      var samples = 0
+      var confirmed: Double?
+      var failure: LiveTranscriptionIssue?
+      var closing = false
+      var closed = false
       var reader: Task<Void, Never>?
+      var report: DoubaoConnectionReport
+      var loggedRecovery = false
+      var loggedRequestError = false
+      var serverCode: String?
+      var reason: String?
     }
-    private let state = Mutex(State())
+
+    private let state: Mutex<State>
     let socket: any DoubaoSocket
     let track: Track
     let origin: Double
+    let isRetry: Bool
+    let diagnostics: DoubaoDiagnostics
+    var issue: LiveTranscriptionIssue? { state.withLock { $0.failure } }
+    var finalizedThrough: Double? { state.withLock { $0.confirmed } }
 
-    init(socket: any DoubaoSocket, track: Track, origin: Double) {
+    init(socket: any DoubaoSocket, track: Track, origin: Double, replayMS: Int, isRetry: Bool) {
+      self.isRetry = isRetry
       self.socket = socket
       self.track = track
       self.origin = origin
+      diagnostics = DoubaoDiagnostics(ledger: track.ledger, meetingHash: track.meetingHash, source: track.source)
+      state = Mutex(State(report: DoubaoConnectionReport(originMS: Int(origin * 1000), replayMS: replayMS)))
+    }
+
+    private func log(_ stage: String) {
+      let snapshot = state.withLock { ($0.report, $0.reason, $0.serverCode) }
+      diagnostics.record(stage, snapshot.0, socket: socket, category: snapshot.1, code: snapshot.2)
+    }
+
+    private func fail(_ error: Error, stage: String) {
+      state.withLock { s in
+        guard s.failure == nil else { return }
+        s.reason = stage
+        switch error {
+        case Wire.Failure.rejected: s.failure = .rejected
+        case Wire.Failure.invalidMessage:
+          s.failure = .invalidResponse
+          s.report.malformedMessages += 1
+        default:
+          s.failure = .connection
+          s.report.networkCode = (error as? URLError)?.errorCode
+        }
+      }
+    }
+
+    private func receive() async throws -> Wire.Event {
+      let event = try Wire.Event.parse(try await socket.receive())
+      let firstDegradation = state.withLock { s in
+        let previous = s.report.firstInvalidWordIndex
+        s.report.observe(event)
+        if event.isFailure { s.serverCode = event.error?.code }
+        return previous == nil && s.report.firstInvalidWordIndex != nil
+      }
+      if firstDegradation { log("wordTimingFallback") }
+      return event
     }
 
     func open() async throws {
       let timeout = Task {
         try await Task.sleep(for: .seconds(10))
-        socket.cancel()
+        self.fail(URLError(.timedOut), stage: "openTimeout")
+        self.socket.cancel()
       }
       defer { timeout.cancel() }
-      try await withTaskCancellationHandler {
-        try await socket.send(Wire.command("session.create", options: track.options))
-        let first = try Wire.Event.decode(try await socket.receive())
-        guard first.type == "session.created" else { throw Wire.Failure.invalidMessage }
-      } onCancel: { self.socket.cancel() }
+      do {
+        try await withTaskCancellationHandler {
+          try await socket.send(Wire.command("session.create", options: track.options, keywords: track.keywords))
+          let first = try await receive()
+          if first.isFailure { throw Wire.Failure.rejected }
+          guard first.type == "session.created" else { throw Wire.Failure.invalidMessage }
+        } onCancel: { self.socket.cancel() }
+      } catch {
+        fail(error, stage: "open")
+        throw error
+      }
+      log("opened")
       let reader = Task { await self.listen() }
       state.withLock { $0.reader = reader }
     }
 
     func listen() async {
       var timeline = Wire.Timeline(source: track.source, origin: origin, archive: track.archive, options: track.options)
-      defer {
-        state.withLock { $0.ended = true }
-        socket.cancel()
-      }
+      defer { socket.cancel() }
       do {
         while !Task.isCancelled {
-          let event = try Wire.Event.decode(try await socket.receive())
-          if event.type == "session.closed" { return }
-          for segment in timeline.acceptAll(event, sentSeconds: state.withLock({ $0.seconds })) {
-            // RecordingSession consumes only the observations stream, including
-            // its embedded transcript. File import consumes only results. Never
-            // accumulate a second, unread copy of a long meeting.
+          let event = try await receive()
+          if event.type == "session.closed" {
+            let requested = state.withLock { s in s.closed = true; return s.closing }
+            if !requested { fail(Wire.Failure.interrupted, stage: "remoteClose") }
+            else if timeline.hasPendingSpeech { fail(Wire.Failure.interrupted, stage: "missingFinal") }
+            return
+          }
+          if event.isFailure {
+            if event.type == "error" {
+              // Rejection of one event does not end a running session.
+              let alreadyLogged = state.withLock { s in
+                defer { s.loggedRequestError = true }
+                return s.loggedRequestError
+              }
+              if !alreadyLogged {
+                log("requestError")
+                track.notices.yield(.cloudInterruption(track.source, .requestRejected))
+              }
+              continue
+            }
+            let retryable = event.type.hasSuffix(".input_audio_transcription.failed")
+              || ["audio_input_timeout", "session_expired", "session_conflict", "server_error",
+                  "internal_error", "service_unavailable"].contains(event.error?.code ?? "")
+            fail(retryable ? Wire.Failure.interrupted : Wire.Failure.rejected, stage: "server")
+            return
+          }
+          let seconds = Double(state.withLock { $0.samples }) / Double(track.options.rate.rawValue)
+          let rows = timeline.acceptAll(event, sentSeconds: seconds)
+          if event.type.hasSuffix(".completed"), track.source == .others, track.options.text.speakers {
+            let counts = timeline.speakerCounts
+            state.withLock { $0.report.speakers = counts }
+          }
+          if timeline.recoveredDraft {
+            if state.withLock({ $0.report.partialFallbacks += 1; return $0.report.partialFallbacks == 1 }) {
+              log("partialFallback")
+              track.notices.yield(.cloudInterruption(track.source, .draftFallback))
+            }
+          } else if timeline.emptySpeech {
+            if state.withLock({ $0.report.emptyFinals += 1; return $0.report.emptyFinals == 1 }) {
+              log("emptyFinal")
+              track.notices.yield(.cloudInterruption(track.source, .emptyResult))
+            }
+          }
+          for segment in rows {
             if track.observations.hasConsumer {
               track.observations.yield(LiveDecodeObservation(
                 source: segment.source, kind: segment.isFinal ? .final : .partial,
@@ -270,39 +416,64 @@ public final class DoubaoRealtimeEngine: LiveDecodeObservationProviding, LiveEng
               track.output.yield(segment)
             }
           }
+          if let last = rows.filter(\.isFinal).map(\.t1).max() {
+            let recovered = state.withLock { s in
+              let end = max(s.confirmed ?? origin, min(last, origin + seconds))
+              s.confirmed = end
+              s.report.finalizedThroughMS = Int(end * 1000)
+              guard isRetry, !s.loggedRecovery,
+                    end >= origin + Double(s.report.replayMS) / 1000 else { return false }
+              s.loggedRecovery = true
+              return true
+            }
+            if recovered {
+              log("recovered")
+              track.notices.yield(.cloudRecovered(track.source))
+            }
+          }
         }
       } catch {
-        if case Wire.Failure.rejected = error { state.withLock { $0.denied = true } }
+        if !Task.isCancelled { fail(error, stage: error is Wire.Failure ? "decode" : "receive") }
       }
     }
 
     func append(_ data: Data) async throws {
-      try state.withLock { state in
-        if state.denied { throw Wire.Failure.rejected }
-        if state.ended { throw Wire.Failure.interrupted }
-        state.seconds += Double(data.count) / Double(track.options.rate.rawValue * 2)
+      try state.withLock { s in
+        guard !s.closed, s.failure == nil else { throw Wire.Failure.interrupted }
+        s.samples += data.count / 2
       }
       try await withTaskCancellationHandler {
         try await socket.send(Wire.command("input_audio_buffer.append", audio: data))
+        state.withLock { $0.report.sentMS = $0.samples * 1000 / track.options.rate.rawValue }
       } onCancel: { self.socket.cancel() }
     }
 
-    func finish(tail: Data) async {
+    func finish() async throws {
       let timeout = Task {
         try await Task.sleep(for: .seconds(4))
+        self.fail(URLError(.timedOut), stage: "closeTimeout")
         self.cancel()
       }
-      defer { timeout.cancel(); cancel() }
-      await withTaskCancellationHandler {
-        do {
-          if !tail.isEmpty { try await append(tail) }
-          try await socket.send(Wire.command("session.close"))
-          let reader = state.withLock { $0.reader }
-          await reader?.value
-        } catch {
-          track.notices.yield(.cloudInterruption(track.source, .finalPhrase))
+      defer { timeout.cancel() }
+      try await withTaskCancellationHandler {
+        let reader = try state.withLock { s in
+          guard !s.closed, s.failure == nil else { throw Wire.Failure.interrupted }
+          s.closing = true
+          return s.reader
         }
+        try await socket.send(Wire.command("session.close"))
+        await reader?.value
+        guard state.withLock({ $0.closed && $0.failure == nil }) else { throw Wire.Failure.interrupted }
+        log("closed")
       } onCancel: { self.cancel() }
+    }
+
+    func abort(_ error: Error) async {
+      fail(error, stage: "send")
+      cancel()
+      let reader = state.withLock { $0.reader }
+      await reader?.value
+      log("interrupted")
     }
 
     func cancel() {

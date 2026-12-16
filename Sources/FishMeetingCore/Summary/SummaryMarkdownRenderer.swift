@@ -410,7 +410,7 @@ public enum SummaryMarkdownRenderer {
     render(visualization)
   }
 
-  private static func render(_ visualization: SummaryVisualization) -> [String] {
+  static func render(_ visualization: SummaryVisualization) -> [String] {
     switch visualization {
     case .steps(let title, let items):
       var lines = ["### \(TextAssetSanitizer.sanitize(title))", ""]

@@ -6,15 +6,17 @@ import Synchronization
 /// overloaded, but a file import must send every frame and wait for the server's final acknowledgement.
 struct DoubaoRecordingRecognizer: Sendable {
   private typealias Wire = DoubaoRealtimeProtocol
+  private let keywords: [String]
   private let options: DoubaoLiveOptions
   private let request: URLRequest
   private let connect: DoubaoRealtimeEngine.SocketFactory
 
-  init(apiKey: String, options: DoubaoLiveOptions = .init(),
+  init(apiKey: String, options: DoubaoLiveOptions = .init(), keywords: [String] = [],
        connect: @escaping DoubaoRealtimeEngine.SocketFactory = { LiveDoubaoSocket($0) }) throws {
     // Import decodes the mono M4A produced by PostMeetingAudioCompressor at 16 kHz.
     var options = options
     options.rate = .hz16000
+    self.keywords = keywords
     self.options = options
     request = try Wire.request(key: apiKey)
     self.connect = connect
@@ -29,7 +31,7 @@ struct DoubaoRecordingRecognizer: Sendable {
         socket.cancel()
       }
       defer { opening.cancel() }
-      try await socket.send(Wire.command("session.create", options: options))
+      try await socket.send(Wire.command("session.create", options: options, keywords: keywords))
       let created = try Wire.Event.decode(try await socket.receive())
       opening.cancel()
       guard created.type == "session.created" else { throw Wire.Failure.invalidMessage }

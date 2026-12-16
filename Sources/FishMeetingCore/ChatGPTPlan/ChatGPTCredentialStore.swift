@@ -1,7 +1,6 @@
 import Foundation
-import Security
 
-/// 一个 ChatGPT 账户注册(正式 client ID + 已验证身份)的受保护凭证记录。
+/// 一个 ChatGPT 账户注册(正式 client ID + 已验证身份)的本机凭证记录。
 ///
 /// 令牌字段整体为 nil 表示已退出:注册映射(client ID、身份、本机 host ID)保留,
 /// 下次登录复用同一注册。access/refresh/ID token、scope 与到期时间作为一个版本整体替换。
@@ -67,14 +66,11 @@ public protocol ChatGPTCredentialStore: Sendable {
 }
 
 public enum ChatGPTCredentialStoreError: LocalizedError, Equatable, Sendable {
-  case keychain(OSStatus)
   case invalidAccount
   case corrupted
 
   public var errorDescription: String? {
     switch self {
-    case .keychain(let status):
-      return "钥匙串读写 ChatGPT 授权失败（\(status)）"
     case .invalidAccount:
       return "ChatGPT 授权记录的账户标识无效"
     case .corrupted:
@@ -109,69 +105,7 @@ enum ChatGPTCredentialCoding {
   }
 }
 
-/// App 用:每个账户一个独立钥匙串通用密码项(服务名与现有 API Key 合并包分开),
-/// 整份记录原子替换,删除可确认;没有进程级缓存,读到的就是系统里的值。
-public struct KeychainChatGPTCredentialStore: ChatGPTCredentialStore {
-  public static var service: String { PreviousRelease.migrated?.chatService ?? "com.fishmeeting.chatgpt-plan" }
-
-  private let security: any SecurityItemAccess
-
-  public init() { security = SystemSecurityItemAccess() }
-
-  @_spi(KeychainVerification)
-  public init(security: any SecurityItemAccess) { self.security = security }
-
-  private func query(account: String) -> [CFString: Any] {
-    [
-      kSecClass: kSecClassGenericPassword,
-      kSecAttrService: Self.service,
-      kSecAttrAccount: account,
-    ]
-  }
-
-  public func load(account: String) throws -> ChatGPTCredentialRecord? {
-    try ChatGPTCredentialCoding.validate(account: account)
-    var lookup = query(account: account)
-    lookup[kSecReturnData] = true
-    lookup[kSecMatchLimit] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    let status = security.copyMatching(lookup as CFDictionary, &result)
-    if status == errSecItemNotFound { return nil }
-    guard status == errSecSuccess else {
-      throw ChatGPTCredentialStoreError.keychain(status)
-    }
-    guard let data = result as? Data else { throw ChatGPTCredentialStoreError.corrupted }
-    return try ChatGPTCredentialCoding.decode(data)
-  }
-
-  public func save(_ record: ChatGPTCredentialRecord, account: String) throws {
-    try ChatGPTCredentialCoding.validate(account: account)
-    let data = try ChatGPTCredentialCoding.encode(record)
-    let status = security.update(
-      query(account: account) as CFDictionary, [kSecValueData: data] as CFDictionary)
-    if status == errSecSuccess { return }
-    guard status == errSecItemNotFound else {
-      throw ChatGPTCredentialStoreError.keychain(status)
-    }
-    var item = query(account: account)
-    item[kSecValueData] = data
-    item[kSecAttrLabel] = "FishMeeting ChatGPT 授权"
-    item[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-    let added = security.add(item as CFDictionary, nil)
-    guard added == errSecSuccess else { throw ChatGPTCredentialStoreError.keychain(added) }
-  }
-
-  public func delete(account: String) throws {
-    try ChatGPTCredentialCoding.validate(account: account)
-    let status = security.delete(query(account: account) as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw ChatGPTCredentialStoreError.keychain(status)
-    }
-  }
-}
-
-/// 手动 Real 工具用:仓外 0700 目录里每个账户一个 0600 文件,原子写入。
-/// 与 App 的钥匙串授权分开,工具自己登录、自己持有轮换后的 refresh token。
+/// Standalone development tools can use a separate, explicitly selected directory.
 public struct FileChatGPTCredentialStore: ChatGPTCredentialStore {
   public let directory: URL
 

@@ -4,9 +4,7 @@ import SwiftUI
 
 /// 词典与收割箱共用一份可直接编辑的本地词表。搜索只筛选，写入需要用户明确确认。
 public struct DictionaryPageView: View {
-  private let store: DictionaryStore
-  private let meetingStore: MeetingStore
-  private let harvestIgnoreStore: HarvestIgnoreStore
+  @StateObject private var model: DictionaryPaneModel
   private let onHarvestCountChange: ((Int) -> Void)?
   private let onOpenRecent: ((URL, TimeInterval?) -> Void)?
   private let onDone: (() -> Void)?
@@ -18,10 +16,17 @@ public struct DictionaryPageView: View {
     onOpenRecent: ((URL, TimeInterval?) -> Void)? = nil,
     onDone: (() -> Void)? = nil
   ) {
-    self.store = store
-    self.meetingStore = meetingStore
-    self.harvestIgnoreStore = harvestIgnoreStore
+    _model = StateObject(wrappedValue: DictionaryPaneModel(
+      store: store, meetingStore: meetingStore, harvestIgnoreStore: harvestIgnoreStore))
     self.onHarvestCountChange = onHarvestCountChange
+    self.onOpenRecent = onOpenRecent
+    self.onDone = onDone
+  }
+
+  init(model: DictionaryPaneModel, onOpenRecent: @escaping (URL, TimeInterval?) -> Void,
+       onDone: @escaping () -> Void) {
+    _model = StateObject(wrappedValue: model)
+    self.onHarvestCountChange = nil
     self.onOpenRecent = onOpenRecent
     self.onDone = onDone
   }
@@ -30,7 +35,7 @@ public struct DictionaryPageView: View {
     VStack(spacing: .zero) {
       WorkspaceTopBar("词典") { EmptyView() }
       DictionarySettingsView(
-        store: store, meetingStore: meetingStore, harvestIgnoreStore: harvestIgnoreStore,
+        model: model,
         onHarvestCountChange: onHarvestCountChange,
         onOpenRecent: onOpenRecent
       )
@@ -47,6 +52,14 @@ public struct DictionarySettingsView: View {
   private let onHarvestCountChange: ((Int) -> Void)?
   private let onOpenRecent: ((URL, TimeInterval?) -> Void)?
   @State private var editor: DictionaryEditRequest?
+  @State private var projectAction: DictionaryProjectAction?
+
+  init(model: DictionaryPaneModel, onHarvestCountChange: ((Int) -> Void)?,
+       onOpenRecent: ((URL, TimeInterval?) -> Void)?) {
+    _model = StateObject(wrappedValue: model)
+    self.onHarvestCountChange = onHarvestCountChange
+    self.onOpenRecent = onOpenRecent
+  }
 
   private var searchTerm: String { model.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -107,6 +120,8 @@ public struct DictionarySettingsView: View {
 
   @State private var bulkAction: BulkAction?
   @State private var selectedWords: Set<String> = []
+  @State private var managing = false
+  private var isSelecting: Bool { managing || !selectedWords.isEmpty }
   @State private var deletionWords: [String]?
 
   private var selectedVisibleWords: [String] {
@@ -155,6 +170,7 @@ public struct DictionarySettingsView: View {
     GeometryReader { geometry in
       SettingsPage(fullWidth: true) {
         VStack(alignment: .leading, spacing: Tokens.V1.Space.lg) {
+          DictionaryProjectBar(model: model, action: $projectAction)
           if let errorMessage = model.errorMessage {
             DegradedBanner(text: errorMessage)
               .overlay(alignment: .trailing) {
@@ -178,10 +194,10 @@ public struct DictionarySettingsView: View {
           .frame(
             height: max(
               Tokens.V1.Size.settingsSheetMinHeight,
-              geometry.size.height - Tokens.V1.Size.barHeight - Tokens.V1.Space.lg)
+              geometry.size.height - 124)
           )
           .runtimeAccessibilityIdentifier("settings.dictionary.regions")
-          .disabled(model.isLoading)
+          .disabled(model.isLoading || model.readErrorMessage != nil)
         }
       }
     }
@@ -193,6 +209,18 @@ public struct DictionarySettingsView: View {
     .runtimeAccessibilityIdentifier(
       model.isLoading ? "settings.dictionary.loading" : "settings.dictionary.ready"
     )
+    .sheet(item: $projectAction) { action in
+      DictionaryProjectSheet(action: action, model: model)
+    }
+    .onChange(of: model.project) { _, _ in
+      managing = false
+      selectedWords.removeAll()
+      deletionWords = nil
+      selectedHarvestWords.removeAll()
+      adoptedForms.removeAll()
+      expandedHarvestFolds.removeAll()
+      bulkAction = nil
+    }
     .sheet(item: $editor) { request in
       DictionaryEntryEditor(request: request, model: model) {
         selectedWords.removeAll()
@@ -202,7 +230,7 @@ public struct DictionarySettingsView: View {
       deletionWords == nil
         ? "settings.dictionary.deletion.closed" : "settings.dictionary.deletion.pending"
     )
-    .onChange(of: model.actionableHarvestCount) { _, count in onHarvestCountChange?(count) }
+    .onChange(of: model.totalHarvestCount) { _, count in onHarvestCountChange?(count) }
     .onChange(of: model.visibleWords) { _, words in
       selectedWords.formIntersection(words)
     }
@@ -213,6 +241,8 @@ public struct DictionarySettingsView: View {
     ) { words in
       Button("删除 \(words.count) 个词条", role: .destructive) {
         model.confirmRemove(words)
+        managing = false
+        selectedWords.removeAll()
         deletionWords = nil
       }
       Button("取消", role: .cancel) { deletionWords = nil }
@@ -251,10 +281,28 @@ public struct DictionarySettingsView: View {
   private var wordsSection: some View {
     VStack(spacing: .zero) {
       HStack(spacing: Tokens.V1.Space.xs) {
-        Text("我的词条").font(Tokens.V1.Text.heading.font).foregroundStyle(Tokens.V1.Color.ink)
+        Text(model.project == nil ? "通用词条" : "项目词条")
+          .font(Tokens.V1.Text.heading.font).foregroundStyle(Tokens.V1.Color.ink)
         Text("\(model.words.count) 个")
           .font(Tokens.V1.Text.meta.font).foregroundStyle(Tokens.V1.Color.ink3)
         Spacer(minLength: .zero)
+        if !model.visibleWords.isEmpty || isSelecting {
+          Button {
+            if isSelecting {
+              selectedWords.removeAll()
+              managing = false
+            } else {
+              model.disarmDeletion()
+              managing = true
+            }
+          } label: {
+            Label(isSelecting ? "完成" : "批量管理", systemImage: isSelecting ? "checkmark" : "checklist")
+              .font(Tokens.V1.Text.strong.font).foregroundStyle(Tokens.V1.Color.accent)
+          }
+          .buttonStyle(.plain)
+          .help("选择多个词条，移动到其他词典或删除")
+          .runtimeAccessibilityIdentifier("settings.dictionary.manage")
+        }
       }
       .padding(.horizontal, Tokens.V1.Space.md)
       .frame(height: Tokens.V1.Size.barHeight)
@@ -277,12 +325,14 @@ public struct DictionarySettingsView: View {
   private var header: some View {
     HStack(spacing: Tokens.V1.Space.sm) {
       searchTools
-      Button(action: addWord) {
-        Label("添加词条", systemImage: "plus")
+      if !isSelecting {
+        Button(action: addWord) {
+          Label("添加词条", systemImage: "plus")
+        }
+        .buttonStyle(.v1Primary)
+        .fixedSize()
+        .runtimeAccessibilityIdentifier("settings.dictionary.add")
       }
-      .buttonStyle(.v1Primary)
-      .fixedSize()
-      .runtimeAccessibilityIdentifier("settings.dictionary.add")
     }
     .padding(.horizontal, Tokens.V1.Space.md)
     .padding(.vertical, Tokens.V1.Space.sm)
@@ -291,11 +341,11 @@ public struct DictionarySettingsView: View {
   @ViewBuilder
   private var searchTools: some View {
     VStack(alignment: .leading, spacing: Tokens.V1.Space.sm) {
-      if !selectedVisibleWords.isEmpty {
+      if isSelecting {
         HStack(spacing: Tokens.V1.Space.xs) {
           harvestCheckbox(
-            "全选", isSelected: selectedVisibleWords.count == model.visibleWords.count,
-            isMixed: selectedVisibleWords.count < model.visibleWords.count, showsTitle: false
+            "全选", isSelected: !selectedVisibleWords.isEmpty && selectedVisibleWords.count == model.visibleWords.count,
+            isMixed: !selectedVisibleWords.isEmpty && selectedVisibleWords.count < model.visibleWords.count, showsTitle: false
           ) {
             selectedWords =
               selectedVisibleWords.count == model.visibleWords.count ? [] : Set(model.visibleWords)
@@ -306,9 +356,17 @@ public struct DictionarySettingsView: View {
             .runtimeAccessibilityIdentifier(
               "settings.dictionary.selection-count.\(selectedVisibleWords.count)")
           Spacer(minLength: Tokens.V1.Space.xs)
+          Button {
+            projectAction = .init(kind: .move, words: selectedVisibleWords)
+          } label: {
+            Label("移动到", systemImage: "folder")
+          }.buttonStyle(.v1Outline).fixedSize()
+            .disabled(selectedVisibleWords.isEmpty)
+            .runtimeAccessibilityIdentifier("settings.dictionary.move-selected")
           Button("删除") { deletionWords = selectedVisibleWords }
             .buttonStyle(.v1Outline)
             .foregroundStyle(Tokens.V1.Color.danger)
+            .disabled(selectedVisibleWords.isEmpty)
             .runtimeAccessibilityIdentifier("settings.dictionary.delete-selected")
         }
         .frame(minHeight: Tokens.V1.Size.controlLg)
@@ -381,7 +439,7 @@ public struct DictionarySettingsView: View {
               DictionaryWordCard(
                 word: word,
                 isSelected: selectedWords.contains(word),
-                isSelecting: !selectedWords.isEmpty,
+                isSelecting: isSelecting,
                 onSelect: {
                   if !selectedWords.insert(word).inserted { selectedWords.remove(word) }
                 },
@@ -391,6 +449,7 @@ public struct DictionarySettingsView: View {
                   model.disarmDeletion()
                   editor = DictionaryEditRequest(original: word)
                 },
+                onMove: { projectAction = .init(kind: .move, words: [word]) },
                 onArmDelete: { model.armDeletion(word) },
                 onConfirmDelete: { model.confirmRemove(word) },
                 onDisarmDelete: { model.disarmDeletion() }
@@ -798,6 +857,7 @@ private struct DictionaryWordCard: View {
   let isRecentlySaved: Bool
   let isArmedForDeletion: Bool
   let onEdit: () -> Void
+  let onMove: () -> Void
   let onArmDelete: () -> Void
   let onConfirmDelete: () -> Void
   let onDisarmDelete: () -> Void
@@ -831,6 +891,12 @@ private struct DictionaryWordCard: View {
       // 用 opacity 而不是 if:悬停按钮始终在布局树里,鼠标移入不会把卡片撑变形。
       // 间距 8、字号 12(2026-07-30 用户实测:原 spacing 2 / 10.5 号太挤,分不清也易误触)。
       HStack(spacing: Tokens.V1.Space.xs) {
+        Button(action: onMove) {
+          Image(systemName: "folder").foregroundStyle(Tokens.V1.Color.ink3)
+        }
+        .help("移动到其他词典")
+        .accessibilityLabel("移动「\(word)」到其他词典")
+        .runtimeAccessibilityIdentifier("dictionary.move.\(word)")
         Button(action: onEdit) {
           Image(systemName: "pencil")
             .foregroundStyle(isHoveringEdit ? Tokens.V1.Color.ink : Tokens.V1.Color.ink3)
@@ -969,6 +1035,9 @@ private struct DictionaryEntryEditor: View {
             options: [.init(false, "单个"), .init(true, "批量")], fills: true).frame(width: 146)
         }
       }
+      Label(model.scopeTitle, systemImage: model.project == nil ? "globe" : "folder")
+        .font(Tokens.V1.Text.meta.font).foregroundStyle(Tokens.V1.Color.accent)
+        .lineLimit(1).truncationMode(.middle)
       if let item = request.harvest {
         VStack(alignment: .leading, spacing: 4) {
           Text("识别结果  \(item.forms.joined(separator: "、"))")
@@ -1120,23 +1189,33 @@ final class DictionaryPaneModel: ObservableObject {
   /// 收割箱三段。组头和角标只数 `actionable`。
   @Published private(set) var harvest = HarvestBoxSections.empty
 
+  @Published private(set) var project: String?
+  @Published private(set) var index = DictionaryProjectIndex()
+  var projects: [String] { index.projects }
+  var scopeTitle: String { project ?? "通用词典" }
   var actionableHarvestCount: Int { harvest.actionable.count }
+  var totalHarvestCount: Int { index.totalPending }
+  private var editingStore: DictionaryStore { store.scoped(to: project) }
+  var harvestIgnoreStore: HarvestIgnoreStore { baseIgnores.scoped(to: project) }
+  private let projectDirectory: ClientProjectDirectory
 
   /// internal:壳里的设置页要把同一个 store 交给词典分区,不另开一个。
   let store: DictionaryStore
   private let meetingStore: MeetingStore
-  let harvestIgnoreStore: HarvestIgnoreStore
+  let baseIgnores: HarvestIgnoreStore
   private var flashTask: Task<Void, Never>?
   private var deleteArmTask: Task<Void, Never>?
 
   init(
     store: DictionaryStore,
     meetingStore: MeetingStore = MeetingStore(),
-    harvestIgnoreStore: HarvestIgnoreStore = HarvestIgnoreStore()
+    harvestIgnoreStore: HarvestIgnoreStore = HarvestIgnoreStore(),
+    projectDirectory: ClientProjectDirectory? = nil
   ) {
     self.store = store
     self.meetingStore = meetingStore
-    self.harvestIgnoreStore = harvestIgnoreStore
+    self.baseIgnores = harvestIgnoreStore
+    self.projectDirectory = projectDirectory ?? ClientProjectDirectory()
     // 首帧只安排读取；会议枚举与纪要解码不占主线程。
     reload()
   }
@@ -1150,54 +1229,62 @@ final class DictionaryPaneModel: ObservableObject {
   func reload(flashing saved: String? = nil) {
     reloadTask?.cancel()
     isLoading = true
-    let previousWords = words
-    let store = store
-    let meetingStore = meetingStore
-    let ignoreStore = harvestIgnoreStore
+    projectDirectory.refreshCreatedProjects()
+    let known = projectDirectory.projects(for: "")
+    let worker = Task.detached(priority: .userInitiated) { [store, meetingStore, baseIgnores] in
+      DictionaryProjectIndex.read(store: store, meetings: meetingStore, ignores: baseIgnores, known: known)
+    }
     reloadTask = Task { [weak self] in
-      let snapshot = await Task.detached(priority: .userInitiated) {
-        var loadedWords = previousWords
-        var readFailure: String?
-        do { loadedWords = try store.load() } catch {
-          readFailure = "读取词典文件失败：\(error.localizedDescription)"
-        }
-        let roster = DictionaryEntry.parseAll(loadedWords).flatMap(\.allSpokenForms)
-        let ignored = (try? ignoreStore.load()) ?? []
-        let sources = meetingStore.listMeetings().flatMap { record -> [HarvestSourceCandidate] in
-          guard let data = try? Data(contentsOf: record.paths.minutesStructured),
-            let document = try? StructuredArtifactCodec.decode(
-              MeetingMinutesDocument.self, from: data),
-            let candidates = document.unknownProperNouns
-          else { return [] }
-          let meeting = HarvestMeetingRef(
-            directory: record.paths.directory,
-            title: record.metadata.title,
-            startedAt: record.metadata.startedAt
-          )
-          return candidates.map { candidate in
-            HarvestSourceCandidate(
-              text: candidate.text,
-              variants: candidate.variants ?? [],
-              count: candidate.count,
-              anchor: candidate.anchor,
-              meeting: meeting
-            )
-          }
-        }
-        return (
-          loadedWords, readFailure,
-          HarvestAggregator.aggregate(
-            sources: sources, rosterForms: roster, ignored: ignored)
-        )
-      }.value
-      // A superseded read must never replace a newer edit/reload.
+      let snapshot = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
       guard !Task.isCancelled, let self else { return }
-      words = snapshot.0
-      readErrorMessage = snapshot.1
-      harvest = snapshot.2
+      index = snapshot
+      if let current = project {
+        project = projects.first { DictionaryStore.projectKey($0) == DictionaryStore.projectKey(current) }
+      }
+      showSection()
       isLoading = false
       if writeErrorMessage == nil, let saved, words.contains(saved) { flash(saved) }
     }
+  }
+
+  private func showSection() {
+    let section = index[project]
+    words = section.words
+    readErrorMessage = section.error
+    harvest = section.harvest
+  }
+
+  func selectProject(_ name: String?) {
+    let destination = projects.first { DictionaryStore.projectKey($0) == DictionaryStore.projectKey(name) }
+    guard name == nil || destination != nil else { return }
+    disarmDeletion()
+    flashTask?.cancel()
+    recentlySaved = nil
+    writeErrorMessage = nil
+    query = ""
+    project = destination
+    showSection()
+  }
+
+  func createProject(_ raw: String) {
+    guard let name = DictionaryStore.project(raw) else { return }
+    if !projects.contains(where: { DictionaryStore.projectKey($0) == DictionaryStore.projectKey(name) }) {
+      projectDirectory.createProject(name)
+      index.projects.insert(name, at: 0)
+    }
+    selectProject(name)
+  }
+
+  func move(_ selected: [String], to destination: String?) throws {
+    guard !isLoading, readErrorMessage == nil else { throw DictionaryStore.Conflict() }
+    do {
+      try store.move(selected, from: project, to: destination, ifUnchanged: words)
+    } catch {
+      reload()
+      throw error
+    }
+    selectProject(destination)
+    reload(flashing: selected.first)
   }
 
   func dismissWriteError() {
@@ -1224,6 +1311,7 @@ final class DictionaryPaneModel: ObservableObject {
 
   /// 成功写入后才清空搜索和关闭表单。外部改动时回读并保留输入，供用户核对。
   func save(_ draft: DictionaryDraft, replacing original: String? = nil, harvest item: HarvestBoxItem? = nil) throws {
+    guard !isLoading, readErrorMessage == nil else { throw DictionaryStore.Conflict() }
     guard draft.canSave, let first = draft.lines.first else { return }
     var updated = words
     if let original {
@@ -1233,7 +1321,7 @@ final class DictionaryPaneModel: ObservableObject {
       updated.insert(contentsOf: draft.lines, at: 0)
     }
     do {
-      try store.save(updated, ifUnchanged: words)
+      try editingStore.save(updated, ifUnchanged: words)
     } catch {
       reload()
       throw error
@@ -1271,9 +1359,9 @@ final class DictionaryPaneModel: ObservableObject {
   }
 
   private func persist(_ candidate: [String], flashing saved: String?) {
-    guard !isLoading else { return }
+    guard !isLoading, readErrorMessage == nil else { return }
     do {
-      try store.save(candidate, ifUnchanged: words)
+      try editingStore.save(candidate, ifUnchanged: words)
       writeErrorMessage = nil
     } catch {
       writeErrorMessage = "写入词典文件失败：\(error.localizedDescription)"
@@ -1310,7 +1398,7 @@ final class DictionaryPaneModel: ObservableObject {
   }
 
   func harvestIgnoreAll(_ candidates: [String]) {
-    guard !isLoading else { return }
+    guard !isLoading, readErrorMessage == nil else { return }
     do {
       try harvestIgnoreStore.ignoreAll(candidates)
       writeErrorMessage = nil
@@ -1350,7 +1438,7 @@ final class DictionaryPaneModel: ObservableObject {
 
   /// 忽略:进忽略表,不碰词典,也不回写任何会议的 minutes.json。
   func harvestIgnore(_ forms: [String]) {
-    guard !isLoading else { return }
+    guard !isLoading, readErrorMessage == nil else { return }
     do {
       try harvestIgnoreStore.ignoreAll(forms)
       writeErrorMessage = nil
@@ -1362,7 +1450,7 @@ final class DictionaryPaneModel: ObservableObject {
 
   /// 从忽略表删掉这个候选的全部写法。不改词典，也不改任何 minutes.json。
   func harvestRestore(_ forms: [String]) {
-    guard !isLoading else { return }
+    guard !isLoading, readErrorMessage == nil else { return }
     do {
       try harvestIgnoreStore.removeAll(forms)
       writeErrorMessage = nil

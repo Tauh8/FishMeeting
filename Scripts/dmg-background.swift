@@ -1,22 +1,26 @@
 import AppKit
 
-// Finder icon positions are measured from the top left in points. Keep these
-// in sync with dmg-settings.py. Only Finder draws the three interactive icons.
-let width = 760, height = 480
+// Finder places the three real icons above this artwork. All coordinates here
+// are top-left points, matching the layout in dmg-settings.py.
+let width = 760, height = 516
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let mark = NSImage(contentsOfFile: "Support/Brand/FishMeeting.png")!
-let ink = NSColor(srgbRed: 0.085, green: 0.145, blue: 0.29, alpha: 1)
-let blue = NSColor(srgbRed: 0.155, green: 0.37, blue: 0.85, alpha: 1)
+let ink = NSColor(srgbRed: 0.075, green: 0.13, blue: 0.25, alpha: 1)
+let secondary = NSColor(srgbRed: 0.28, green: 0.34, blue: 0.45, alpha: 1)
+let blue = NSColor(srgbRed: 0.11, green: 0.33, blue: 0.84, alpha: 1)
+
 func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
   NSRect(x: x, y: CGFloat(height) - y - h, width: w, height: h)
 }
-func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont, _ color: NSColor,
+
+func label(_ text: String, _ x: CGFloat, _ centerY: CGFloat, _ font: NSFont, _ color: NSColor,
            centered: Bool = false) {
   let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
   let size = text.size(withAttributes: attrs)
-  text.draw(at: rect(x - (centered ? size.width / 2 : 0), y, size.width, size.height).origin,
-            withAttributes: attrs)
+  let box = rect(x - (centered ? size.width / 2 : 0), centerY - size.height / 2, size.width, size.height)
+  text.draw(at: box.origin, withAttributes: attrs)
 }
+
 func tile(_ box: NSRect, _ radius: CGFloat, _ fill: NSColor, border: NSColor? = nil) {
   let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
   fill.setFill()
@@ -27,37 +31,57 @@ func tile(_ box: NSRect, _ radius: CGFloat, _ fill: NSColor, border: NSColor? = 
     shape.stroke()
   }
 }
+
+func symbol(_ name: String, x: CGFloat, y: CGFloat, size: CGFloat, color: NSColor) {
+  let config = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
+    .applying(.init(paletteColors: [color]))
+  let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)!.withSymbolConfiguration(config)!
+  let box = rect(x - image.size.width / 2, y - image.size.height / 2, image.size.width, image.size.height)
+  image.draw(in: box)
+}
+
+func instruction(_ number: String, _ text: String, _ y: CGFloat) {
+  let font = NSFont.systemFont(ofSize: 16, weight: .medium)
+  let left = (CGFloat(width) - text.size(withAttributes: [.font: font]).width - 32) / 2
+  blue.setFill()
+  NSBezierPath(ovalIn: rect(left, y - 11, 22, 22)).fill()
+  label(number, left + 11, y, .systemFont(ofSize: 13, weight: .bold), .white, centered: true)
+  label(text, left + 32, y, font, ink)
+}
+
 func draw() {
-  let bounds = rect(0, 0, 760, 480)
-  NSGradient(colors: [NSColor(srgbRed: 0.88, green: 0.955, blue: 1, alpha: 1),
-                      NSColor(srgbRed: 0.965, green: 0.975, blue: 1, alpha: 1),
-                      NSColor(srgbRed: 0.91, green: 0.895, blue: 1, alpha: 1)])!
+  let bounds = rect(0, 0, CGFloat(width), CGFloat(height))
+  NSGradient(colors: [NSColor(srgbRed: 0.88, green: 0.96, blue: 1, alpha: 1),
+                      NSColor(srgbRed: 0.972, green: 0.98, blue: 1, alpha: 1),
+                      NSColor(srgbRed: 0.93, green: 0.925, blue: 1, alpha: 1)])!
     .draw(in: bounds, angle: -32)
-  // A single open wave behind the icon shelf.
-  for offset in [0, 9, 21, 36, 54] {
+  for offset in [0, 10, 23, 39] {
     let dy = CGFloat(offset)
     let wave = NSBezierPath()
-    wave.move(to: NSPoint(x: -20, y: 221 - dy))
-    wave.curve(to: NSPoint(x: 780, y: 291 - dy), controlPoint1: NSPoint(x: 172, y: 474 - dy),
-               controlPoint2: NSPoint(x: 557, y: 29 + dy))
-    NSColor.white.withAlphaComponent(0.8 - dy / 100).setStroke()
-    wave.lineWidth = 1.2
+    wave.move(to: NSPoint(x: -20, y: 278 - dy))
+    wave.curve(to: NSPoint(x: 780, y: 357 - dy), controlPoint1: NSPoint(x: 172, y: 545 - dy),
+               controlPoint2: NSPoint(x: 557, y: 65 + dy))
+    NSColor.white.withAlphaComponent(0.84 - dy / 90).setStroke()
+    wave.lineWidth = 1.3
     wave.stroke()
   }
-  mark.draw(in: rect(235, 14, 70, 70))
-  let bold = NSFont.systemFont(ofSize: 34, weight: .bold)
-  label("FishMeeting", 308, 28, NSFont(descriptor: bold.fontDescriptor.withDesign(.rounded)!, size: 34)!, ink)
-  label("将左侧的 FishMeeting 拖到右侧「应用程序」文件夹", 380, 88,
-        .systemFont(ofSize: 16, weight: .medium), ink.withAlphaComponent(0.82), centered: true)
-  for x in [196.0, 564.0] {
-    tile(rect(x - 70, 130, 140, 140), 36, .white.withAlphaComponent(0.63), border: .white)
+
+  let wordmark = NSFont.systemFont(ofSize: 31, weight: .bold)
+  let rounded = NSFont(descriptor: wordmark.fontDescriptor.withDesign(.rounded)!, size: 31)!
+  let start = (CGFloat(width) - "FishMeeting".size(withAttributes: [.font: rounded]).width - 69) / 2
+  mark.draw(in: rect(start, 7, 64, 64))
+  label("FishMeeting", start + 69, 39, rounded, ink)
+  instruction("1", "将 FishMeeting 拖到右侧的「应用程序」文件夹", 85)
+  for x in [204.0, 556.0] {
+    tile(rect(x - 72, 112, 144, 137), 32, .white.withAlphaComponent(0.72), border: .white)
   }
   let arrow = NSBezierPath()
-  arrow.move(to: NSPoint(x: 346, y: 291))
-  arrow.line(to: NSPoint(x: 414, y: 291))
-  arrow.move(to: NSPoint(x: 398, y: 307))
-  arrow.line(to: NSPoint(x: 414, y: 291))
-  arrow.line(to: NSPoint(x: 398, y: 275))
+  let axis = CGFloat(height) - 169
+  arrow.move(to: NSPoint(x: 344, y: axis))
+  arrow.line(to: NSPoint(x: 427, y: axis))
+  arrow.move(to: NSPoint(x: 411, y: axis + 16))
+  arrow.line(to: NSPoint(x: 427, y: axis))
+  arrow.line(to: NSPoint(x: 411, y: axis - 16))
   arrow.lineCapStyle = .round
   arrow.lineJoinStyle = .round
   arrow.lineWidth = 5
@@ -65,17 +89,29 @@ func draw() {
   arrow.stroke()
   for i in 0..<3 {
     blue.withAlphaComponent(CGFloat(i + 1) / 5).setFill()
-    NSBezierPath(ovalIn: rect(305 + CGFloat(i) * 13, 186.5, 5, 5)).fill()
+    NSBezierPath(ovalIn: rect(305 + CGFloat(i) * 13, 166.5, 5, 5)).fill()
   }
-  tile(rect(24, 298, 712, 158), 24, .white.withAlphaComponent(0.88), border: .white)
-  label("首次打开前", 48, 315, .systemFont(ofSize: 17, weight: .semibold), ink)
-  label("此版本未经 Apple 开发者签名和公证。核对来源及 SHA-256 后，在终端执行", 48, 344,
-        .systemFont(ofSize: 13), ink.withAlphaComponent(0.85))
-  tile(rect(47, 373, 528, 40), 11, blue.withAlphaComponent(0.075))
-  label(#"xattr -d com.apple.quarantine "/Applications/FishMeeting.app""#,
-        60, 384, .monospacedSystemFont(ofSize: 13.25, weight: .medium), ink)
-  label("双击右侧「安装说明」可复制命令，或查看系统设置中的打开方式。", 48, 422,
-        .systemFont(ofSize: 12), ink.withAlphaComponent(0.69))
+  instruction("2", "拷贝完成后，从「应用程序」打开 FishMeeting", 278)
+
+  // The route is a conditional illustration, not an extra installer or a command.
+  tile(rect(24, 308, 712, 185), 23, .white.withAlphaComponent(0.94), border: .white)
+  label("首次打开时，如果提示无法验证开发者", 48, 337, .systemFont(ofSize: 17, weight: .semibold), ink)
+  label("本版未使用 Apple Developer ID 签名，未经公证。请先确认安装包来自项目发布页。", 48, 365,
+        .systemFont(ofSize: 13), secondary)
+  tile(rect(46, 387, 531, 50), 12, blue.withAlphaComponent(0.058))
+  symbol("gearshape.fill", x: 72, y: 412, size: 17, color: secondary)
+  label("系统设置", 90, 412, .systemFont(ofSize: 14, weight: .medium), ink)
+  symbol("hand.raised.fill", x: 214, y: 412, size: 16, color: blue)
+  label("隐私与安全性", 232, 412, .systemFont(ofSize: 14, weight: .medium), ink)
+  label("仍要打开", 401, 412, .systemFont(ofSize: 14, weight: .semibold), blue, centered: true)
+  label("打开", 527, 412, .systemFont(ofSize: 14, weight: .semibold), blue, centered: true)
+  for x in [174.0, 345.0, 470.0] {
+    symbol("chevron.right", x: x, y: 412, size: 11, color: secondary)
+  }
+  label("若提示「已损坏」，双击右侧「安装说明」，查看终端命令。", 48, 463,
+        .systemFont(ofSize: 13), secondary)
+  secondary.withAlphaComponent(0.15).setFill()
+  rect(599, 333, 1, 135).fill()
 }
 
 for scale in [1, 2] {

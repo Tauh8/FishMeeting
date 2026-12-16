@@ -68,7 +68,7 @@ struct StorageSettingsCard: View {
     var errorDescription: String? {
       switch self {
       case .unsavedTargetScope(let field, let confirmTitle):
-        return "\(field) 的修改还没保存。请先点上方「\(confirmTitle)」或「恢复原值」，再保存密钥，避免覆写旧账号的钥匙串。"
+        return "\(field) 的修改还没保存。请先点上方「\(confirmTitle)」或「恢复原值」，再保存密钥，避免覆写旧账号的凭证。"
       }
     }
   }
@@ -238,7 +238,7 @@ struct StorageSettingsCard: View {
   }
 
   /// 目标字段（账号/桶/容器）处于未保存草稿态时的就地确认条：
-  /// 放在目标字段紧下方、密钥行之前，避免用户按自上而下顺序把新账号密钥写进旧账号的钥匙串槽位；
+  /// 放在目标字段紧下方、密钥行之前，避免用户按自上而下顺序把新账号密钥写进旧账号的凭证槽位；
   /// 若编辑期间待清理录音已全部清完，转为中性提示并改配「保存修改」，与底部草稿文案保持一致。
   @ViewBuilder
   private var targetChangeNotice: some View {
@@ -405,7 +405,7 @@ struct StorageSettingsCard: View {
       identifierPrefix: "settings.storage.r2.secret-key"
     )
     .disabled(hasUnsavedR2AccountDraft)
-    Text("Access Key / Secret Key 只进钥匙串，不会写入会议档案。")
+    Text("Access Key / Secret Key 仅保存在本机，不会写入会议档案。")
       .font(Tokens.V1.Text.meta.font)
       .foregroundStyle(Tokens.V1.Color.ink3)
   }

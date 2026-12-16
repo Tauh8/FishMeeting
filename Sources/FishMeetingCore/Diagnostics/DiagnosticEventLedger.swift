@@ -26,6 +26,7 @@ public struct DiagnosticWebSearch: Codable, Equatable, Sendable {
 /// 这里刻意不用 `[String: Any]`：Codable 的自由字典很容易把 prompt、响应正文或
 /// provider body 顺手带进诊断包。新增字段必须先在这个类型里立契约。
 public struct DiagnosticEventFields: Codable, Equatable, Sendable {
+  var liveASR: DoubaoConnectionReport?
   public var webSearch: DiagnosticWebSearch?
   public var family: String?
   public var operation: String?

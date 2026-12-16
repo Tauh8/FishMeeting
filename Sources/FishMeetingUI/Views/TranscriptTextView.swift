@@ -1323,8 +1323,11 @@ private final class InteractiveTranscriptTextView: NSTextView {
     let isSpeakerExcluded = styleSnapshot.excludedSpeakers.contains(line.originalSpeaker)
 
     if let assistantArchive, let time = rendered.seconds, coveringRange == nil, !isSpeakerExcluded, MeetingQASettings.isEnabled() {
+      let selection = NSIntersectionRange(selectedRange(), rendered.bodyRange)
+      let quote = selection.length > 0 ? (string as NSString).substring(with: selection) : line.text
       addAction("问会议助手", to: menu) {
-        AssistantWindow.shared.openArchive(assistantArchive, focus: time)
+        NotificationCenter.default.post(name: .readerQuestion, object: assistantArchive,
+                                        userInfo: ["time": time, "quote": quote])
       }
       menu.addItem(.separator())
     }

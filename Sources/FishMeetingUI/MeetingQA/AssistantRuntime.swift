@@ -73,6 +73,37 @@ final class AssistantRuntime: ObservableObject {
   var modeProvider: () -> AssistantPreference.Mode = { AssistantPreference.mode }
   var privacyEnabled: () -> Bool = { AssistantPreference.hidden }
   private weak var feed: LiveSummaryFeed?
+  let reminders = MeetingReminderTool()
+  let reminderPanel = EventReminderPanel()
+  private var wasPrivate = false
+  var aliases: () -> [String] = { [] }
+
+  func reminderCommand(_ intent: MeetingReminderIntent, directory: URL?) -> MeetingReminderReceipt {
+    guard let session, session.phase == .recording, let directory,
+      session.currentMeetingDirectory?.standardizedFileURL == directory.standardizedFileURL else {
+      return .init("只能在正在记录的会议里设置事件提醒。")
+    }
+    var canAnalyze = false
+    if case .create(let condition) = intent {
+      guard session.sleepPause == nil else { return .init("会议已暂停。恢复记录后再设置提醒。") }
+      guard session.hasLiveTranscriber else {
+        return .init("当前没有实时转写，无法检测事件。请检查「设置 → 模型与服务 → 实时转写」。")
+      }
+      if condition.usesModel && !privacyEnabled() {
+        canAnalyze = feed?.canCheckReminders(in: directory) == true
+      }
+    }
+    let now = max(session.meetingElapsed(at: Date()), session.liveSegments.last?.t1 ?? 0)
+    return reminders.handle(intent, in: directory, at: now, aliases: aliases(), modelAvailable: canAnalyze)
+  }
+
+  func askAbout(_ hit: MeetingReminderHit) {
+    guard let directory = reminders.directory, reminders.hits.contains(hit) else { return }
+    reminderPanel.close()
+    focus(time: hit.time, question: hit.reminder.condition == .rollCall
+      ? "刚才点名有什么要求？我需要怎么回应？"
+      : "这句话的背景是什么？我需要做什么？", directory: directory)
+  }
   @Published private(set) var call: AssistantCall?
   @Published private(set) var suggestion = ""
   @Published private(set) var checking = false
@@ -92,7 +123,10 @@ final class AssistantRuntime: ObservableObject {
     self.coordinator = coordinator
     self.settings = settings
     self.notes = notes
+    self.feed?.reminderTool = nil
     self.feed = feed
+    feed?.reminderTool = reminders
+    aliases = { [weak coordinator] in coordinator?.nameAlertPreferences.preferences.aliases ?? [] }
     guard let alerts = coordinator.meetingPresence?.nameAlerts else { return }
     observe(session: session, alerts: alerts, settings: settings)
   }
@@ -105,11 +139,27 @@ final class AssistantRuntime: ObservableObject {
     tokens.removeAll()
     self.alerts = alerts
     self.session = session
+    wasPrivate = privacyEnabled()
+    reminders.isPrivate = { [weak self] in self?.privacyEnabled() ?? true }
+    reminders.onHit = { [weak self] hit in
+      guard let self, let coordinator, self.session?.phase == .recording else { return }
+      // The standard name alert already owns the panel and sound for the same utterance.
+      if hit.reminder.condition == .myName, let event = alerts.pendingEvent,
+        event.decodedRange.upperBound >= hit.time - 1, event.decodedRange.lowerBound <= hit.time + 5 { return }
+      reminderPanel.show(hit, runtime: self, sound: coordinator.nameAlertPreferences.preferences.soundEnabled)
+    }
+    session.finalizedSpeech.sink { [weak self] row in
+      guard let self, let session = self.session, let directory = session.currentMeetingDirectory else { return }
+      reminders.receive(row, in: directory, speakerNames: session.liveSpeakerNames)
+    }.store(in: &tokens)
     alerts.$pendingEvent.removeDuplicates().sink { [weak self] event in
       self?.receive(event)
     }.store(in: &tokens)
     session.$phase.removeDuplicates().sink { [weak self] phase in
-      guard let self, phase != .recording else { return }
+      guard let self else { return }
+      reminderPanel.close()
+      reminders.start(phase == .recording ? self.session?.currentMeetingDirectory : nil)
+      guard phase != .recording else { return }
       clearCall()
       clearReview()
       lastReview = 0
@@ -117,9 +167,12 @@ final class AssistantRuntime: ObservableObject {
       AssistantWindow.shared.closeLive()
     }.store(in: &tokens)
     session.$sleepPause.sink { [weak self] pause in
+      guard let self, let session = self.session else { return }
+      reminders.setPaused(pause != nil, at: pause?.meetingTime ?? session.meetingElapsed(at: Date()))
       guard pause != nil else { return }
-      self?.clearCall()
-      self?.clearReview()
+      reminderPanel.close()
+      self.clearCall()
+      self.clearReview()
     }.store(in: &tokens)
     session.$liveSegments.compactMap { $0.last(where: \.isFinal)?.t1 }.removeDuplicates()
       .throttle(for: .seconds(5), scheduler: RunLoop.main, latest: true)
@@ -129,6 +182,17 @@ final class AssistantRuntime: ObservableObject {
       .receive(on: RunLoop.main).sink { [weak self] _ in
         guard let self, lastScope != preferences else { return }
         lastScope = preferences
+        if wasPrivate != privacyEnabled() {
+          wasPrivate = privacyEnabled()
+          reminders.privacyChanged(at: self.session?.meetingElapsed(at: Date()) ?? 0)
+          reminderPanel.close()
+        }
+        if !MeetingQASettings.isEnabled() {
+          reminders.start(nil)
+          reminderPanel.close()
+        } else if reminders.directory == nil, self.session?.phase == .recording {
+          reminders.start(self.session?.currentMeetingDirectory)
+        }
         clearCall()
         clearReview()
         MeetingQAControllerRegistry.shared.clearHints()

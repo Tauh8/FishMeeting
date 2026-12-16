@@ -48,8 +48,15 @@ public enum MeetingBrowsers {
     "com.apple.Safari",
     "com.microsoft.edgemac",
     "company.thebrowser.Browser",
-    "org.mozilla.firefox",
+    "org.mozilla.firefox", "com.citrolabs.ego", "com.citrolabs.ego.lite", "com.brave.browser",
+    "com.apple.SafariTechnologyPreview", "com.google.Chrome.beta", "com.google.Chrome.canary",
+    "com.microsoft.edgemac.beta", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "org.mozilla.firefoxdeveloperedition",
+    "company.thebrowser.dia", "com.openai.atlas", "com.apple.Safari.WebApp",
   ]
 
-  public static func isBrowser(appKey: String) -> Bool { bundleIDs.contains(appKey) }
+  private static let keys = Set(bundleIDs.map { $0.lowercased() })
+  public static func isBrowser(appKey: String) -> Bool {
+    let key = appKey.lowercased()
+    return keys.contains(key) || key.hasPrefix("com.apple.safari.webapp.")
+  }
 }

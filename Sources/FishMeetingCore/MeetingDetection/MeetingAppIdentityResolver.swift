@@ -48,6 +48,32 @@ public final class MeetingAppIdentityResolver: @unchecked Sendable {
     // 规则 1：自身与后代。
     if isSelfOrDescendant(sample) { return .selfProcess }
 
+    // Some helpers have a different bundle root. Prefer an actual running parent
+    // (notably for Ego vs Ego Lite) and keep audio capture on the same identity as detection.
+    let bundle = sample.bundleID.lowercased()
+    let owners: [String]
+    if bundle.hasPrefix("com.citrolabs.ego.helper") {
+      owners = ["com.citrolabs.ego", "com.citrolabs.ego.lite"]
+    } else if bundle.hasPrefix("com.tencent.meeting.services.") {
+      owners = ["com.tencent.meeting"]
+    } else if bundle == "us.zoom.cpthost" || bundle == "us.zoom.xos.cpthost" {
+      owners = ["us.zoom.xos"]
+    } else if bundle.hasPrefix("com.microsoft.teams2.helper") || bundle == "com.microsoft.teams2.modulehost" {
+      owners = ["com.microsoft.teams2"]
+    } else {
+      owners = []
+    }
+    if !owners.isEmpty {
+      if let parent = lookup.app(pid: sample.parentPID), let id = parent.bundleID,
+         owners.contains(id), parent.isRegular {
+        return .app(Self.identity(of: parent, fallbackName: sample.processName))
+      }
+      let running = owners.compactMap { lookup.app(bundleID: $0) }
+      if running.count == 1 {
+        return .app(Self.identity(of: running[0], fallbackName: sample.processName))
+      }
+    }
+
     // 规则 2：`<主程序>.helper…` 归到主程序。
     if let range = sample.bundleID.range(of: ".helper"),
       range.lowerBound != sample.bundleID.startIndex

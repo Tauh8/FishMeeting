@@ -2,85 +2,89 @@ import FishMeetingCore
 import SwiftUI
 
 extension MeetingLibraryView {
-  /// 只留一枚箭头。原来是「‹ 会议库」文字按钮,和会名抢同一行,而图标轨上「会议库」
-  /// 本来就亮着——你在哪已经说过一遍了(owner 2026-09-20「感觉跟整个 app 不自然」)。
-  /// 见 docs/design-system/README.md「往里走一层」。从待办进入时同样只留箭头,
-  /// 上一层是谁写在提示里(2026-09-27 去掉「‹ 我的待办」这个例外)。
   var meetingBackButton: some View {
-    Group {
-      if returnsToTodos {
-        Button {
-          onReturnToTodos?()
-        } label: {
-          Image(systemName: "chevron.left")
-        }
-        .buttonStyle(.v1Icon)
-        .help("返回我的待办 ⌘[")
-        .accessibilityLabel("返回我的待办")
-        .keyboardShortcut("[", modifiers: .command)
-        .runtimeAccessibilityIdentifier("meeting.back-to-todos")
-      } else {
-        Button(action: returnToMeetingLibrary) {
-          Image(systemName: "chevron.left")
-        }
-        .buttonStyle(.v1Icon)
-        .help("返回会议库 ⌘[")
-        .accessibilityLabel("返回会议库")
-        .keyboardShortcut("[", modifiers: .command)
-        .runtimeAccessibilityIdentifier("meeting.back-to-library")
-      }
-    }
+    Button {
+      if returnsToTodos { onReturnToTodos?() } else { returnToMeetingLibrary() }
+    } label: { Label(returnsToTodos ? "待办" : "会议库", systemImage: "chevron.left") }
+      .keyboardShortcut("[", modifiers: .command)
+      .runtimeAccessibilityIdentifier(returnsToTodos ? "meeting.back-to-todos" : "meeting.back-to-library")
   }
 
   func detailHeader(_ item: MeetingLibraryItem) -> some View {
-    VStack(alignment: .leading, spacing: Tokens.V1.Space.s3xs) {
-      HStack(spacing: Tokens.V1.Space.sm) {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 16) {
         meetingBackButton
-        EditableMeetingTitle(
-          id: item.id, title: item.title, focus: $focusedMeetingTitleID,
-          onCommit: { model.rename(item, to: $0) }
-        )
-        .id(item.id)
-        .frame(maxWidth: Tokens.V1.Size.meetingTitleMaxWidth, alignment: .leading)
-        .help(item.title)
-        // 这里原来还挂一颗只读的客户胶囊。它和下面那枚可编辑的客户标签是同一个值,
-        // 而标题有最大宽度,于是它既重复又飘在顶栏正中(owner 2026-09-20 圈了这一处)。
-        // 留可编辑的那一枚,删这一枚。
-        Spacer(minLength: Tokens.V1.Space.xs)
-        SlideFolderButton(directory: item.paths.directory)
+        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+        Button {
+          projectRequest = LibraryProjectRequest(meeting: item)
+        } label: {
+          Text(item.project ?? "选择项目").lineLimit(1).truncationMode(.middle)
+            .foregroundStyle(Tokens.V1.Color.ink)
+        }.help("更改项目")
+        Spacer(minLength: 4)
+        readerExport(item)
+        withTasks(item) { rows in
+          Button { toggleReader(.actions) } label: {
+            HStack(spacing: 6) {
+              Label("待办", systemImage: "checkmark.circle")
+              let count = rows.filter { !$0.added }.count
+              if count > 0 {
+                Text("\(count)").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                  .background(Color.accentColor.opacity(0.08), in: Capsule())
+              }
+            }
+          }.foregroundStyle(readerPanel == .actions ? Color.accentColor : Tokens.V1.Color.ink2)
+        }
+        if assistantEnabled {
+          Divider().frame(height: 18)
+          Button { toggleReader(.assistant) } label: {
+            Label("问助手", systemImage: "sparkles")
+              .foregroundStyle(Color.indigo).padding(.horizontal, 14).padding(.vertical, 8)
+              .background(Color.indigo.opacity(readerPanel == .assistant ? 0.16 : 0.07),
+                          in: RoundedRectangle(cornerRadius: 10))
+          }.fixedSize()
+        }
         headerNextActions(item)
       }
-      .frame(minHeight: Tokens.V1.Size.barHeight)
-      // 一条会议身份信息原来被切成三截:时间事实一行、流水线条一行、归属标签一行,
-      // 三行各占一条,谁也没说清(owner 2026-09-20「排列不好看」)。合成一行——
-      // 左边是这场会什么时候、多久、怎么来的,一道细线之后是它属于谁。
-      // 「·」是同类项之间的分隔,标签是另一类东西,所以不用「·」接下去。
-      HStack(spacing: Tokens.V1.Space.xs) {
-        Text(item.compactStartedLabel)
-        Text("·")
-        Text(item.compactDurationLabel)
-        Text("·")
-        // 部分录音胶囊 2026-12-09 去掉(capture-source-exit 票 04 第二轮):缺口不露在外层,
-        // 只在完整转写里缺口发生处插一行。
-        Text(item.isImportedRecording ? "导入录音" : "本机录制")
-        Divider().frame(height: Tokens.V1.Text.meta.size)
-        LibraryProjectButton(project: item.project) {
-          projectRequest = LibraryProjectRequest(meeting: item)
-        }
-        .frame(maxWidth: 180, alignment: .leading)
-        if let tagError = model.tagError {
-          Text(tagError)
-            .font(.system(size: Tokens.V1.Text.meta.size))
-            .foregroundStyle(Tokens.V1.Color.warn)
-            .runtimeAccessibilityIdentifier("library.detail.tag.error")
-        }
-        Spacer(minLength: .zero)
+      .font(.system(size: 13, weight: .medium)).buttonStyle(.plain)
+      .foregroundStyle(Tokens.V1.Color.ink2)
+      .padding(.horizontal, 26).frame(height: 58)
+      Divider()
+      VStack(alignment: .leading, spacing: 12) {
+        EditableMeetingTitle(id: item.id, title: item.title, focus: $focusedMeetingTitleID,
+          onCommit: { model.rename(item, to: $0) }).id(item.id).help(item.title)
+        HStack(spacing: 20) {
+          Label(item.compactStartedLabel, systemImage: "calendar")
+          Label(item.compactDurationLabel, systemImage: "clock")
+          let speakers = model.speakerRoster(for: item).count
+          if speakers > 0 { Label("\(speakers) 位发言人", systemImage: "person.2") }
+          if model.onePagerFreshnessNotice(for: item) != nil {
+            Button { readerSheet = .versions } label: {
+              Label("转写有更新  ›", systemImage: "clock.arrow.circlepath")
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .foregroundStyle(Tokens.V1.Color.warn).background(Tokens.V1.Color.warnSoft, in: Capsule())
+            }.buttonStyle(.plain)
+          }
+          if model.onePagerFreshnessNotice(for: item) == nil && model.minutesRevisions.count > 1 {
+            Button { readerSheet = .versions } label: {
+              Label("版本记录", systemImage: "clock.arrow.circlepath")
+            }.buttonStyle(.plain).help("对比结论与转写来源")
+          }
+          if let gap = item.transcriptGapNotes.first {
+            Button("转写缺失 \(item.transcriptGapNotes.count) 处") {
+              if case .at(let time) = gap.placement { model.jumpToTranscript(time) }
+              else { model.tab = .transcript }
+            }.help(gap.text)
+          }
+          Spacer(minLength: 0)
+          if let error = model.tagError { Text(error).foregroundStyle(Tokens.V1.Color.warn) }
+        }.font(.system(size: 13)).foregroundStyle(Tokens.V1.Color.ink3)
+          .runtimeAccessibilityIdentifier("library.metadata-row")
       }
-      .font(Tokens.V1.Text.meta.font)
-      .foregroundStyle(Tokens.V1.Color.ink3)
-      .id(item.id)
-      .runtimeAccessibilityIdentifier("library.metadata-row")
-      if model.shouldShowPipelineStrip(for: item) {
+      .padding(.top, model.tab == .onePage ? 26 : 14)
+      .padding(.bottom, 14)
+      .readerMeasure()
+      if model.shouldShowPipelineStrip(for: item) && !item.hasFormalMinutes {
         pipelineStrip(item)
       }
       if model.postMeetingStage(for: item).isRunning {
@@ -117,9 +121,6 @@ extension MeetingLibraryView {
       } else if let notice = item.remoteAudioCleanupNotice {
         remoteAudioCleanupNotice(item, notice: notice)
       }
-      if !item.inMeetingFailures.isEmpty || item.captureInterruptions.contains(where: { $0.recoveredSecondsIntoMeeting != nil }) {
-        MeetingEventLog(entries: MeetingLogEntry.entries(for: item)).id(item.id)
-      }
       if let note = item.sourceGoneNote {
         sourceGoneNotice(note)
       }
@@ -129,8 +130,6 @@ extension MeetingLibraryView {
           .foregroundStyle(Tokens.V1.Color.warn)
       }
     }
-    .padding(.horizontal, Tokens.V1.Space.lg)
-    .padding(.vertical, Tokens.V1.Space.sm)
   }
 
   func meetingActionDialogs<Content: View>(_ content: Content) -> some View {
@@ -180,35 +179,16 @@ extension MeetingLibraryView {
         Button("重新生成纪要…") { model.pendingMinutesGeneration = item }
           .disabled(!model.canGenerateMinutes(for: item) || model.minutesGenerationStage(for: item).isRunning)
         Divider()
-        Button(model.tab == .transcript ? "复制整理后全文" : "复制当前页全文") {
-          guard let text = model.textForCopy(for: item, tab: model.tab) else { return }
-          NSPasteboard.general.clearContents()
-          if NSPasteboard.general.setString(text, forType: .string) {
-            model.reportCopySuccess(model.tab == .transcript ? "已复制整理后全文" : "已复制当前页全文")
-          }
+        if !model.minutesRevisions.isEmpty || model.onePagerFreshnessNotice(for: item) != nil {
+          Button("版本与来源…") { readerSheet = .versions }
         }
-        .disabled(model.document(for: item, tab: model.tab).body == nil)
-        .help(model.tab == .transcript ? "复制整份应用人名和排除规则的转写，不受当前搜索或只看范围限制" : "复制当前页全文")
-        .runtimeAccessibilityIdentifier("library.copy-transcript")
+        if item.project != nil { Button("项目纪要模板…") { readerSheet = .template } }
+        if !MeetingLogEntry.entries(for: item).isEmpty {
+          Button("会议日志…") { readerSheet = .log }
+        }
         Button("在 Finder 中显示") {
           NSWorkspace.shared.activateFileViewerSelecting([item.paths.directory])
         }
-        // 「导出会议包」在右栏底也有一份,但右栏在**没有待办、也没有未决**时整栏不画
-        // (owner 定的「空栏不画」),认名面板打开时右栏又被整个替换——两种情况下
-        // 导出就够不着了。我删页脚时漏了这条路,台账写的「同样常驻可达」不成立。
-        // 右上角这颗 ⋯ 本来就是「对这场会做什么」,把它并进来,不动右栏的规矩。
-        // 「复制行动清单」同理:右栏现在跟着页签走(2026-09-20),
-        // 在完整转写和会中记录上根本没有那一栏,这条路就断了。
-        // ⋯ 是「对这场会做什么」的常驻入口,两条带走的路都收在这里。
-        Button("复制行动清单") {
-          guard let text = model.actionItemsCopyText(for: item) else { return }
-          if NSPasteboard.general.setString(text, forType: .string) {
-            model.reportCopySuccess("已复制 \(model.actionItemCount(for: item)) 条")
-          }
-        }
-        .disabled(model.actionItemsCopyText(for: item) == nil)
-        .runtimeAccessibilityIdentifier("library.copy-actions.overflow")
-        exportMeetingPackageMenu(item)
         exportMeetingDiagnosticsMenu(item)
         Divider()
         Button("处理信息…") { processingInfoMeeting = item }

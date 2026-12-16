@@ -100,3 +100,13 @@ public final class HarvestIgnoreStore: @unchecked Sendable {
     return try work()
   }
 }
+
+extension HarvestIgnoreStore {
+  public func scoped(to project: String?) -> HarvestIgnoreStore {
+    guard let name = DictionaryStore.project(project) else { return self }
+    let folder = fileURL.deletingLastPathComponent().appendingPathComponent("项目词典", isDirectory: true)
+      .appendingPathComponent(DictionaryStore.folder(name), isDirectory: true)
+    return HarvestIgnoreStore(fileURL: folder.appendingPathComponent(fileURL.lastPathComponent),
+                              fileManager: fileManager)
+  }
+}

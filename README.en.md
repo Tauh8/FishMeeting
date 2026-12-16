@@ -36,9 +36,15 @@ In a meeting, right-click a remark to ask how the decision compares with last ti
 
 “Change the numbers in this table.” “Go with the design on the right.” “This problem will be on the exam.”
 
-Pin the Tencent Meeting window in Picture in Picture. FishMeeting captures slide changes and major updates to the shared screen. After the meeting, a vision model can [use the images alongside the transcript](使用说明.md#让模型结合演示画面整理纪要) to fill in the details.
+Choose a meeting, browser-based class or presentation window. FishMeeting captures slide changes in the background. Open Screenshots in the live notes or meeting details to browse them by time. After the meeting, a vision model can [use the images alongside the transcript](使用说明.md#让模型结合演示画面整理纪要) to fill in the details.
 
 ![Two captured slides supply the target activation rate and user count in the final minutes.](docs/slide-notes.gif)
+
+## See what was decided.
+
+Start with decisions and next steps. Select a timestamp to read or replay the original exchange, or ask a follow-up in the side panel. When you include screenshots, the assistant can place a relevant chart or slide beside the passage it explains. Click to enlarge it.
+
+Review tasks before adding them, compare revised conclusions with their sources, and save a writing template for each project.
 
 ## Put a name to “I’ll do it.”
 
@@ -50,9 +56,11 @@ Doubao distinguishes speakers as they talk. Right-click to replay a line, then g
 
 ## One click to start taking notes.
 
-When FishMeeting detects a Tencent Meeting call, click the reminder to start recording. When the call ends, it reminds you to stop.
+FishMeeting uses audio activity and window titles to recognize meetings and online classes, even when you join muted. Pick a project and confirm slide capture in the reminder, then start recording.
 
-Your microphone stays off until you turn it on. No bot needs to join the call. [Set up call reminders](使用说明.md#腾讯会议开始和结束时提醒)
+Leave the title blank and the minutes model will name the meeting from the discussion. Your own titles are preserved.
+
+Your microphone stays off until you turn it on. No bot needs to join the call. [Set up call reminders](使用说明.md#会议和网课检测)
 
 ![A Tencent Meeting call triggers a prompt to record, followed by live transcription and a reminder to stop.](docs/tencent-meeting.gif)
 
@@ -79,17 +87,38 @@ Need a status report or a study outline? Copy the cleaned transcript into your p
 
 ## Install and update
 
-FishMeeting requires an Apple silicon Mac running macOS 15 or later.
+Requires an Apple silicon Mac running macOS 15 or later. Standard installation requires no Terminal commands.
 
-Download the DMG and SHA256SUMS from the [latest release](https://github.com/Tauh8/FishMeeting/releases/latest). In the download folder run `shasum -a 256 -c SHA256SUMS` and verify the result before opening the disk image. Drag FishMeeting to Applications. This build does not have an Apple Developer ID signature or notarization. For trusted, verified downloads, follow [Apple's instructions](https://support.apple.com/guide/mac-help/mh40616/mac) for opening the app.
+1. Download the `.dmg` from [FishMeeting’s official releases](https://github.com/Tauh8/FishMeeting/releases/latest). If upgrading manually, finish any recording and quit FishMeeting first.
+2. Open the disk image and drag FishMeeting into **Applications**.
+3. Wait for the copy to finish, eject the disk image, then open FishMeeting from **Applications** in Finder.
+
+**If macOS cannot verify the developer**
+
+This build lacks Apple Developer ID signing and notarization. Only proceed if you have confirmed the source and trust this download. Dismiss the alert, go to **System Settings → Privacy & Security**, scroll to **Security** and choose **Open Anyway** next to FishMeeting. Authenticate if prompted, then click **Open**. The option is available for one hour after you try to open the app. [See Apple’s illustrated instructions](https://support.apple.com/en-us/102445).
+
+<details>
+<summary>If macOS says “FishMeeting is damaged and can’t be opened”</summary>
+
+Download a fresh copy from the official release and reinstall it first. If the message persists, type `shasum -a 256` and a space in Terminal, drag in the DMG and press Return. Compare the result with `SHA256SUMS` from that release. Do not run the command below if the checksum differs or macOS explicitly reports malware.
+
+Only if the checksum matches, you trust this build and you have copied it to Applications, run this line. It checks the app bundle’s signature integrity first and only then removes the download quarantine attribute from FishMeeting.
+
+```sh
+codesign --verify --deep --strict /Applications/FishMeeting.app && xattr -d com.apple.quarantine /Applications/FishMeeting.app
+```
+
+Open FishMeeting again from Applications. `No such xattr` means the attribute is absent. If verification fails or the app still won’t open, [report the issue](https://github.com/Tauh8/FishMeeting/issues).
+
+</details>
 
 Sparkle 2 verifies both the update feed and the downloaded package with Ed25519. Scheduled checks run on launch and hourly. Background downloads and beta releases are opt-in under General settings.
 
 ## First use
 
-Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. The first upgrade retains the previous library and keeps using your existing Keychain entries.
+Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. FishMeeting stores API keys and its ChatGPT login credentials in plaintext in `~/Library/Application Support/FishMeeting/Credentials/providers.json`. Keep this file private. On upgrade, the app imports its old Keychain entries once and preserves any newer local values. To resume an interrupted import, go to Settings → Models & Services and select Continue Import.
 
-Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions include relevant transcript excerpts and any material you choose to share. Optional name-alert assistance uses up to 90 seconds of recent transcript. Proactive checks also share relevant excerpts with the model. Both are off by default. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Turn it off to keep images on your Mac. Name alerts depend on transcription accuracy and may be delayed.
+Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions include relevant transcript excerpts and any material you choose to share. Optional name-alert assistance uses up to 90 seconds of recent transcript. Proactive checks also share relevant excerpts with the model. Both are off by default. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Live image analysis is a separate opt-in. Disable both options to keep screenshots local during summarization. You can select a separate vision model, set writing preferences, edit suggested tags, search across meetings by project, and export illustrated minutes as a self-contained HTML file. Name alerts depend on transcription accuracy and may be delayed.
 
 ## Build
 

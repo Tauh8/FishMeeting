@@ -181,7 +181,7 @@ struct CloudRerunAdmission: Codable, Equatable, Sendable {
 }
 
 /// 账本里的一个会后临时音频。`objectURL` 是上传时存储给出的完整地址(主机加桶或容器,不含凭证),
-/// 认出它在哪个存储上;凭证仍只从钥匙串按当前存储配置取。
+/// 认出它在哪个存储上;凭证仍只从本机凭证文件按当前存储配置取。
 public struct PostMeetingRemoteObject: Codable, Equatable, Hashable, Sendable {
   public enum CleanupState: String, Codable, Sendable {
     case pending
@@ -647,6 +647,11 @@ public struct SpeakerAcousticObservation: Codable, Equatable, Sendable {
 public struct MeetingMetadata: Codable, Equatable, Identifiable, Sendable {
   public let id: UUID
   public var title: String
+  /// nil 为旧档案。保留用户特意输入的“会议”，也区分导入文件名和手写标题。
+  public var titleIsPlaceholder: Bool?
+  var acceptsMinutesTitle: Bool {
+    titleIsPlaceholder ?? ["", "会议", "未命名会议"].contains(title.trimmingCharacters(in: .whitespacesAndNewlines))
+  }
   public var startedAt: Date
   public var endedAt: Date?
   public var language: MeetingLanguage

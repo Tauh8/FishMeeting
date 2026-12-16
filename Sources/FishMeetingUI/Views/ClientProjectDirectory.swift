@@ -25,7 +25,13 @@ final class ClientProjectDirectory: ObservableObject {
     createdProjects = defaults.stringArray(forKey: Self.projectsKey) ?? []
   }
 
+  func refreshCreatedProjects() {
+    let current = defaults.stringArray(forKey: Self.projectsKey) ?? []
+    if createdProjects != current { createdProjects = current }
+  }
+
   func createProject(_ value: String) {
+    refreshCreatedProjects()
     let name = clean(value)
     guard !name.isEmpty, name != "未标注",
       !createdProjects.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
@@ -35,6 +41,7 @@ final class ClientProjectDirectory: ObservableObject {
   }
 
   func forgetEmptyProject(_ name: String) {
+    refreshCreatedProjects()
     guard !meetings.contains(where: { $0.project == name }) else { return }
     createdProjects.removeAll { $0 == name }
     defaults.set(createdProjects, forKey: Self.projectsKey)

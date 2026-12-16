@@ -2,8 +2,7 @@ import AVFAudio
 import Foundation
 import Synchronization
 import Testing
-import Security
-@_spi(KeychainVerification) @testable import FishMeetingCore
+@testable import FishMeetingCore
 
 final class MemorySecrets: ProviderSecretStore {
   let secrets = Mutex<[String: String]>([:])
@@ -754,49 +753,6 @@ final class MockFileASR: HTTPTransport {
   _ = try settings.makeLLMClient(forChannel: channel, model: "a", draftKey: "draft-key")
   #expect(settings.secretSuffix(slot: .apiKey, forChannel: channel) == "-key")
   #expect(settings.postMeetingTranscriptionMode == .liveTranscript)
-}
-
-private final class LockedTestKeychain: SecurityItemAccess {
-  let attempts = Mutex(0)
-  let allow = Mutex(false)
-  let onMain = Mutex(false)
-  func copyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
-    if Thread.isMainThread { onMain.withLock { $0 = true } }
-    attempts.withLock { $0 += 1 }
-    guard allow.withLock({ $0 }) else { return errSecUserCanceled }
-    result?.pointee = try? JSONEncoder().encode([DoubaoSpeechSynthesis.account: "voice-fake-5678"]) as NSData
-    return errSecSuccess
-  }
-  func copyMatchingNonInteractive(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
-    if Thread.isMainThread { onMain.withLock { $0 = true } }
-    let account = (query as NSDictionary)[kSecAttrAccount] as? String
-    return account == KeychainStore.bundleAccount ? errSecInteractionNotAllowed : errSecItemNotFound
-  }
-  func update(_ query: CFDictionary, _ attributes: CFDictionary) -> OSStatus { errSecUnimplemented }
-  func add(_ attributes: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus { errSecUnimplemented }
-  func delete(_ query: CFDictionary) -> OSStatus { errSecUnimplemented }
-}
-
-@Test @MainActor func lockedSettingsHaveNoAutomaticPromptsAndCanRetry() async throws {
-  let name = "test-fishmeeting-" + UUID().uuidString
-  let defaults = try #require(UserDefaults(suiteName: name))
-  defer { defaults.removePersistentDomain(forName: name) }
-  let api = LockedTestKeychain()
-  let store = ProviderSettingsStore(defaults: defaults, secretStore: KeychainStore(service: name, security: api))
-  let initial = store.configuration
-  await #expect(throws: KeychainError.self) { try await store.settingsKeySummary() }
-  #expect(api.attempts.withLock { $0 } == 0)
-  await #expect(throws: KeychainError.self) { try await store.settingsKeySummary(requestAccess: true) }
-  #expect(api.attempts.withLock { $0 } == 1)
-  api.allow.withLock { $0 = true }
-  let summary = try await store.settingsKeySummary(requestAccess: true)
-  #expect(summary.voice == "5678")
-  #expect(summary.speech == nil)
-  let again = try await store.settingsKeySummary()
-  #expect(again.voice == "5678")
-  #expect(api.attempts.withLock { $0 } == 2)
-  #expect(!api.onMain.withLock { $0 })
-  #expect(initial == store.configuration)
 }
 
 @Test @MainActor func settingsSnapshotMatchesRuntimeSpeechAccount() async throws {

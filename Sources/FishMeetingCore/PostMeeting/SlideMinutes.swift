@@ -75,6 +75,7 @@ struct SlideMinutes {
   let request: LLMRequest
   let language: MeetingLanguage
   let progress: @Sendable (PostMeetingProgress) -> Void
+  var separateVision = false
   let call: Call
 
   private static let instruction = """
@@ -88,7 +89,7 @@ struct SlideMinutes {
     let order = "按行从左到右、从上到下阅读，末行空格忽略。各画面的会议时间为\n" + index
     let system = final ? request.systemPrompt : """
       你负责核对会议共享画面。仅输出供整理纪要使用的简明画面要点，不要生成纪要。
-      按时间列出各画面有意义的图表趋势、数字、标题和术语，合并重复信息，每页最多 80 字。
+      每条保留原始 HH:MM:SS 时间。按时间列出各画面有意义的图表趋势、数字、标题和术语，合并重复信息，每页最多 80 字。
       """
     return LLMRequest(systemPrompt: system + "\n" + Self.instruction,
       userPrompt: (final ? request.userPrompt + "\n\n" : "") + order,
@@ -115,7 +116,7 @@ struct SlideMinutes {
       bytes += next.jpeg.count
     }
     try Task.checkCancellation()
-    if notes.isEmpty {
+    if notes.isEmpty && !separateVision {
       do {
         return try await sendImages(group, final: true)
       } catch {

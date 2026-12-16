@@ -3,7 +3,7 @@ import Foundation
 /// ChatGPT 计划用量账户的应用级所有者:每个 ChatGPT 渠道(按渠道 ID)一个凭证保管者,
 /// 登录、退出与目录获取都经这里;界面只读发布的快照,拿不到令牌。
 ///
-/// 钥匙串与网络都在保管者 actor 上进行,不在 MainActor 同步等待。
+/// 本机凭证读写与网络请求都在保管者 actor 上进行,不在 MainActor 同步等待。
 @MainActor
 public final class ChatGPTPlanService: ObservableObject {
   /// 本机 host ID 的偏好键:首次登录前生成并持久化,同一台机器上的注册复用它。
@@ -33,7 +33,7 @@ public final class ChatGPTPlanService: ObservableObject {
   private var retryRegistrations: [String: (clientID: String, hostID: String)] = [:]
 
   public init(
-    store: any ChatGPTCredentialStore = KeychainChatGPTCredentialStore(),
+    store: any ChatGPTCredentialStore = LocalChatGPTCredentialStore(),
     defaults: UserDefaults = .standard,
     transport: any HTTPTransport = URLSessionHTTPTransport(),
     callbackTimeout: TimeInterval = 600,
@@ -78,6 +78,14 @@ public final class ChatGPTPlanService: ObservableObject {
     }
   }
 
+  /// A snapshot may have been loaded while migration awaited permission.
+  func refreshAfterImport(accounts: [String]) async {
+    for account in accounts {
+      await vaults[account]?.invalidateEmptySnapshot()
+      await reloadSnapshot(account: account)
+    }
+  }
+
   /// 调用开始时的身份快照;未加载或未就绪返回对应的推理前错误。
   public func callIdentity(account: String) throws -> ChatGPTCallIdentity {
     guard !signingOut.contains(account), !removingAccounts.contains(account),
@@ -99,7 +107,7 @@ public final class ChatGPTPlanService: ObservableObject {
     }
   }
 
-  /// 登录或再次授权。成功写入钥匙串后才启用并更新快照;任何失败都不动当前账户。
+  /// 登录或再次授权。成功写入本机文件后才启用并更新快照;任何失败都不动当前账户。
   /// - Parameter requestConsent: 用户主动开启计划用量(此前拒绝过)时为 true。
   @discardableResult
   public func signIn(account: String, requestConsent: Bool = false) async throws

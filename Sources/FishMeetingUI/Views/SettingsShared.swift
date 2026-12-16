@@ -149,7 +149,7 @@ public enum ProviderEffectiveSummary {
 
 /// 角色卡片底部常驻的一行「当前生效」。
 ///
-/// 刻意读**已存值**渲染(设置存档 + Keychain 末四位),而不是表单里正在敲的东西:
+/// 刻意读**已存值**渲染(设置存档 + 本机密钥末四位),而不是表单里正在敲的东西:
 /// 用户要的是「到底什么在生效」,不是「我刚打了什么」。
 struct EffectiveConfigurationRow: View {
   let summary: String
@@ -185,7 +185,7 @@ struct EffectiveConfigurationRow: View {
 }
 
 /// 密钥行：已保存时只显示徽章 + 末四位；点“更改”才重新露出输入框（密钥永不回显全文）。
-/// 保存失败保留草稿与输入框，并就地给出钥匙串失败原因；成功才清草稿收起。
+/// 保存失败保留草稿与输入框，并就地给出写入失败原因；成功才清草稿收起。
 struct SecretRow: View {
   let label: String
   let isSaved: Bool

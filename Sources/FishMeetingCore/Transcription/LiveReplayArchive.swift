@@ -6,19 +6,32 @@ import Synchronization
 final class LiveReplayArchive: Sendable {
   private struct Storage {
     var files: [AudioSource: FileHandle] = [:]
-    var speakers = 0
   }
   private let storage = Mutex(Storage())
 
   let rate: DoubaoLiveOptions.Rate
 
-  init(rate: DoubaoLiveOptions.Rate = .hz16000) { self.rate = rate }
+  private let speakers: LiveSpeakerResolver
 
-  func nextSpeaker() -> String {
-    storage.withLock {
-      $0.speakers += 1
-      return "说话人 \($0.speakers)"
+  init(rate: DoubaoLiveOptions.Rate = .hz16000, speakers: LiveSpeakerResolver = LiveSpeakerResolver()) {
+    self.rate = rate
+    self.speakers = speakers
+  }
+
+  func resolveSpeaker(_ id: String, from start: Double, to end: Double,
+                      channel: inout LiveSpeakerResolver.Channel) -> String? {
+    // Read at most five seconds. Inference never holds the archive lock or runs on capture.
+    let bytes = rate.rawValue * 2
+    let pcm: Data = storage.withLock { state in
+      guard start >= 0, end < 864000, end - start >= 1.5, let file = state.files[.others] else { return Data() }
+      let duration = min(end - start, 5)
+      let offset = start + (end - start - duration) / 2
+      do {
+        try file.seek(toOffset: UInt64((offset * Double(rate.rawValue)).rounded()) * 2)
+        return try file.read(upToCount: Int(duration * Double(bytes)) & ~1) ?? Data()
+      } catch { return Data() }
     }
+    return speakers.resolve(id, pcm: pcm, rate: rate.rawValue, channel: &channel)
   }
 
   func append(_ pcm: Data, source: AudioSource, at time: Double) {

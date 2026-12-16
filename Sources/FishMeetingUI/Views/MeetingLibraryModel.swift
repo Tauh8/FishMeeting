@@ -44,7 +44,7 @@ public enum MeetingDetailTab: String, CaseIterable, Identifiable, Hashable, Send
     switch self {
     // 「一页纸」和「纪要」在用户心里分不清。真实区别是给谁看:这一页是给自己的
     // 工作台(能勾待办、能跳原文),纪要是给别人的文档(能导出、能发)。
-    case .onePage: return "这场会"
+    case .onePage: return "会议纪要"
     case .minutes: return "纪要"
     case .transcript: return "完整转写"
     case .inMeeting: return "会中记录"
@@ -658,7 +658,7 @@ public final class MeetingLibraryModel: ObservableObject {
   /// 只读词典;懒加载 + reload 失效,见 `rosterForms(neededFor:)`。
   let dictionaryStore: DictionaryStore
   /// 名册词面缓存:nil = 尚未加载。转写页头部每帧都会算建议行,不能帧帧读盘。
-  var cachedRosterForms: [String]?
+  var cachedRosterForms: (project: String?, forms: [String])?
   let destinationHistory: MeetingPackageDestinationHistory
   let diagnosticsDestinationHistory: MeetingDiagnosticsDestinationHistory
   let recordingSession: RecordingSession?

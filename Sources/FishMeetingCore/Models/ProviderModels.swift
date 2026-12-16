@@ -495,15 +495,15 @@ public struct RoleProviderBinding: Equatable, Identifiable, Sendable {
   /// 两者缺席时由 effectiveReasoningEffort 从 thinkingEnabled 推导。
   public var reasoningEffort: ReasoningEffortLevel?
   /// 会后精转·火山型的非密钥标识字段；通用型不使用。密钥类字段（Access Token、
-  /// TOS AK/SK、R2 AK/SK）一律只进 Keychain，不进这个会被整体序列化进 UserDefaults 的结构体。
+  /// TOS AK/SK、R2 AK/SK）一律仅保存在本机凭证文件中，不进这个会被整体序列化进 UserDefaults 的结构体。
   public var appID: String
   public var tosBucket: String
   public var tosRegion: String
   /// 旧配置没有这两个字段，因此保持 Optional，让 Codable 能无迁移读取已有 UserDefaults。
-  /// `nil` 等价于主选 Azure；Azure 容器地址不含 SAS，凭证仍只进 Keychain。
+  /// `nil` 等价于主选 Azure；Azure 容器地址不含 SAS，凭证仍仅保存在本机凭证文件中。
   public var storageProviderKind: StorageProviderKind?
   public var azureContainerURL: String?
-  /// Cloudflare R2 非密字段。凭证(Access Key / Secret Key)只进钥匙串,绝不可进 meeting.json。
+  /// Cloudflare R2 非密字段。凭证(Access Key / Secret Key)仅保存在本机凭证文件中,绝不可进 meeting.json。
   public var r2AccountID: String?
   public var r2Bucket: String?
   /// 火山录音文件识别模型版本(2026-07-30 新控制台迁移):nil 等价 2.0(volc.seedasr.auc)。
@@ -658,7 +658,7 @@ extension RoleProviderBinding: Codable {
 /// 共用一份连接配置——地址与凭证只在这里维护,角色侧只做选择。
 ///
 /// 凭证值绝不进本结构体(它会整体序列化进 UserDefaults):只保存 `secretReference`
-/// 这个 Keychain 账户基址,实际账户为 `\(secretReference).\(slot)`。
+/// 这个 凭证账户基址,实际账户为 `\(secretReference).\(slot)`。
 public struct ProviderChannel: Codable, Equatable, Identifiable, Sendable {
   /// 稳定、不可复用的 UUID 字符串;编辑渠道不得改变它。
   public var id: String
@@ -670,9 +670,9 @@ public struct ProviderChannel: Codable, Equatable, Identifiable, Sendable {
   public var baseURL: String
   /// 火山旧控制台的非密钥身份字段(新版 API Key 鉴权不需要);其他供应商为空。
   public var appID: String
-  /// Keychain 账户基址(凭证引用),创建时定为 `channel.\(id)` 后不再改变。
+  /// 凭证账户基址(凭证引用),创建时定为 `channel.\(id)` 后不再改变。
   public var secretReference: String
-  /// 迁移来源的旧钥匙串账户基址:新账户缺失时回落读取旧账户。
+  /// 迁移来源的旧版账户基址:新账户缺失时回落读取旧账户。
   /// 读路径不回写、不删除旧账户;只有显式保存才把凭证写进新账户。
   public var legacySecretAccountBase: String?
   /// 渠道声明支持的角色;不支持的组合不能被会中/会后选择。
@@ -887,7 +887,7 @@ extension KeyedDecodingContainer {
 
 /// 会后精转 ASR 的独立对象存储配置(08-10 单 R4):
 /// Azure Blob / 火山 TOS / Cloudflare R2 **不是 AI 渠道**,不参与模型选择器。
-/// 凭证只进 Keychain;账户基址在创建/迁移时冻结,之后切换 ASR 渠道不再让存储密钥"搬家"。
+/// 凭证仅保存在本机凭证文件中;账户基址在创建/迁移时冻结,之后切换 ASR 渠道不再让存储密钥"搬家"。
 public struct StorageConfiguration: Equatable, Sendable {
   /// nil 走 `selectedKind` 的旧回退规则(有 TOS 遗留字段按 TOS,否则 Azure)。
   public var kind: StorageProviderKind?
@@ -896,7 +896,7 @@ public struct StorageConfiguration: Equatable, Sendable {
   public var azureContainerURL: String?
   public var r2AccountID: String?
   public var r2Bucket: String?
-  /// Keychain 账户基址:旧方案为 `batchASR.<providerID>`(迁移时冻结自旧绑定);
+  /// 凭证账户基址:旧方案为 `batchASR.<providerID>`(迁移时冻结自旧绑定);
   /// 冻结后切换/重建 ASR 渠道不影响存储密钥账户。
   public var secretAccountBase: String
   /// TOS 槽位的 endpoint 来源(旧方案取 batchASR 绑定的 baseURL);迁移时冻结。

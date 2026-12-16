@@ -42,7 +42,7 @@ public struct ChatGPTSignOutResult: Equatable, Sendable {
 /// 不变量:
 /// - 新凭证**写盘成功后**才在内存生效(登录与刷新都是);写盘失败就报失败。
 /// - 同一代际只有一个在途刷新,并发取令牌共享它;刷新结果回来时代际已变(退出/重新登录)即丢弃。
-/// - 暂时性失败(网络、5xx、钥匙串读失败)保留凭证;只有终止性刷新错误清令牌、要求重新登录。
+/// - 暂时性失败(网络、5xx、本机文件读取失败)保留凭证;只有终止性刷新错误清令牌、要求重新登录。
 public actor ChatGPTAccountVault {
   public nonisolated let account: String
   private let store: any ChatGPTCredentialStore
@@ -69,6 +69,10 @@ public actor ChatGPTAccountVault {
     self.account = account
     self.store = store
     self.authorizer = authorizer
+  }
+
+  func invalidateEmptySnapshot() {
+    if record == nil && !signingOut && !cleanupPending { loaded = false }
   }
 
   private func ensureLoaded() throws {

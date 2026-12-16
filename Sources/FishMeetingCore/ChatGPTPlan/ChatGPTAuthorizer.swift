@@ -24,7 +24,7 @@ public enum ChatGPTAuthorizationError: LocalizedError, Equatable, Sendable {
   /// 再次授权得到的身份与该渠道已登记的账户不同。
   case accountMismatch
   case jwksUnavailable(status: Int?)
-  /// 新凭证没能写入钥匙串;未启用新账户。
+  /// 新凭证没能写入本机文件;未启用新账户。
   case persistenceFailed
 
   public var errorDescription: String? {
@@ -47,7 +47,7 @@ public enum ChatGPTAuthorizationError: LocalizedError, Equatable, Sendable {
     case .idTokenInvalid(let reason): return "ChatGPT 身份令牌校验失败（\(reason)）"
     case .accountMismatch: return "重新登录的是另一个 ChatGPT 账户；如需使用它，请新建一个 ChatGPT 渠道"
     case .jwksUnavailable: return "暂时无法获取 ChatGPT 签名公钥，请稍后再试"
-    case .persistenceFailed: return "ChatGPT 授权没能保存到钥匙串，未登录成功"
+    case .persistenceFailed: return "ChatGPT 授权没能保存到本机文件，未登录成功"
     }
   }
 }

@@ -70,9 +70,9 @@ struct FishMeetingApp: App {
     let providerSettings = ProviderSettingsStore(registry: registry)
     let meetingStore = MeetingStore()
     let transport = URLSessionHTTPTransport()
-    // ChatGPT 计划用量账户的唯一所有者:独立钥匙串项,登录走系统默认浏览器。
+    // ChatGPT 计划用量账户的唯一所有者:本机凭证文件,登录走系统默认浏览器。
     providerSettings.chatGPTPlan = ChatGPTPlanService(
-      store: KeychainChatGPTCredentialStore(),
+      store: LocalChatGPTCredentialStore(),
       defaults: .standard,
       transport: transport,
       openBrowser: { url in
@@ -123,6 +123,7 @@ struct FishMeetingApp: App {
         laneClientResolver: { lane in
           try providerSettings.makeLLMClient(for: lane, transport: transport)
         },
+        visionResolver: { try providerSettings.visionClient(transport: transport) },
         laneFailureContextResolver: { lane in
           providerSettings.failureContext(feature: .liveSummary, lane: lane)
         },
@@ -177,6 +178,7 @@ struct FishMeetingApp: App {
       )
       .background(MainWindowOpenerRegistrar(appCoordinator: appCoordinator))
       .background(FullSizeContentWindowConfigurator())
+      .task { await providerSettings.migrateLegacyCredentials() }
       .task {
         // 菜单栏常驻入口(T11):关主窗不退出、录音继续,菜单栏是唯一入口。
         appCoordinator.installMenuBarIfNeeded(
@@ -190,7 +192,7 @@ struct FishMeetingApp: App {
           providerSettings: providerSettings,
           modelAssetManager: modelAssetManager
         )
-        // ChatGPT 渠道的账户状态在钥匙串里;保管者 actor 上读取,不在主线程等待。
+        // ChatGPT 渠道的账户状态在本机文件里;保管者 actor 上读取,不在主线程等待。
         await providerSettings.chatGPTPlan?.loadSnapshots(
           accounts: providerSettings.configuration.channels
             .filter { $0.providerID == ChatGPTPlanContract.providerID }.map(\.id))

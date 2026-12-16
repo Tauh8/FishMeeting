@@ -12,6 +12,11 @@ public struct MeetingLibraryView: View {
   @StateObject var model: MeetingLibraryModel
   @AppStorage(MeetingQASettings.defaultsKey) var assistantEnabled = true
   @StateObject var phrasePlayer = RecordedPhrasePlayer()
+  @State var readerPanel: MinutesPanel?
+  @State var readerSheet: ReaderSheet?
+  @State var readerSources: MinutesSources?
+  @State var readerExportStatus = ""
+  @State var readerExportBusy = false
   @State var pendingEnglishRetry: MeetingLibraryItem?
   @State var recordingToTranscribe: MeetingLibraryItem?
   @Binding private var retainedSelectedMeetingID: String?
@@ -57,6 +62,7 @@ public struct MeetingLibraryView: View {
   @State var suppressNextSelectionScroll = false
   @State var showsSpeakerNaming = false
   @ObservedObject var projectDirectory: ClientProjectDirectory
+  @State var showsInsights = false
   @State var projectRequest: LibraryProjectRequest?
   @State var projectNotice: String?
   @State var processingInfoMeeting: MeetingLibraryItem?

@@ -113,7 +113,7 @@ public struct TodoSourceChoice: Equatable, Identifiable {
 /// 多窗口因为共用这一个模型而一起刷新。滚动偏移不发布，避免停手之前整页重算。
 @MainActor
 public final class TodoPageModel: ObservableObject {
-  let tagDirectory = ClientProjectDirectory()
+  let tagDirectory: ClientProjectDirectory
   private var directoryObservation: AnyCancellable?
   public let store: TodoStore
   public var usesDisk: Bool
@@ -208,6 +208,7 @@ public final class TodoPageModel: ObservableObject {
     store: TodoStore, clock: @escaping () -> Date = { .now }, preferences: UserDefaults = .standard
   ) {
     self.preferences = preferences
+    tagDirectory = ClientProjectDirectory(defaults: preferences)
     inspectorPinned = preferences.bool(forKey: Self.inspectorPinnedKey)
     self.store = store
     self.clock = clock

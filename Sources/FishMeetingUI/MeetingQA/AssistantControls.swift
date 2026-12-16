@@ -144,11 +144,12 @@ struct AssistantTools: View {
         }
       }
       Spacer(minLength: 0)
+      ReminderMenu(tool: controller.runtime.reminders, controller: controller, directory: host.meetingDirectory)
       Button { showSlides.toggle() } label: { Image(systemName: "photo.on.rectangle") }
         .help("选择一张会议截图，仅随本次提问发送")
         .popover(isPresented: $showSlides) { gallery }
       Button { showScope.toggle() } label: {
-        Label(controller.project ? "同项目" : "本场", systemImage: web || memory ? "slider.horizontal.3" : "lock")
+        Image(systemName: "slider.horizontal.3").accessibilityLabel("助手可用的资料")
       }.popover(isPresented: $showScope) {
         VStack(alignment: .leading, spacing: 12) {
           Text("助手可用的资料").font(.headline)
@@ -159,11 +160,11 @@ struct AssistantTools: View {
           Toggle("使用通用设置里的个人记忆", isOn: $memory)
           Toggle("明确要求搜索时允许联网", isOn: $web)
           Divider()
-          Toggle("隐私模式 · 暂停点名建议和主动检查", isOn: $hidden)
+          Toggle("隐私模式 · 暂停自动分析和 AI 事件判断", isOn: $hidden)
           Button("配置助手模型") { showScope = false; AssistantRuntime.shared.coordinator?.showSettings(section: .providers) }
         }.toggleStyle(.switch).frame(width: 280).padding(18)
       }
-    }.font(.system(size: 12)).buttonStyle(.plain).disabled(controller.isAnswering)
+    }.font(.system(size: 12)).buttonStyle(.plain)
     if let slide = controller.slide {
       HStack {
         Label("随这一问发送截图 · \(slide.label)", systemImage: "photo")
@@ -174,7 +175,15 @@ struct AssistantTools: View {
     if let background = controller.followUpHint, !hidden {
       Text(background).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(background)
     }
-    if let focus = controller.focusTime {
+    if let quote = controller.quotedPassage {
+      HStack(alignment: .top) {
+        Image(systemName: "text.quote").foregroundStyle(Color.accentColor)
+        Text(quote).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+        Button { controller.quotedPassage = nil; controller.focusTime = nil } label: {
+          Image(systemName: "xmark.circle.fill")
+        }.buttonStyle(.plain).help("移除引用").accessibilityLabel("移除引用")
+      }.font(.callout).padding(10).background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    } else if let focus = controller.focusTime {
       HStack {
         Label("围绕 \(MeetingQATimeLabel.format(focus)) 的发言", systemImage: "quote.bubble")
         Spacer()

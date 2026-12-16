@@ -17,6 +17,7 @@ if [[ "$mode" == debug ]]; then dest="$PWD/build/FishMeeting-调试.app"; fi
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Resources,Frameworks} "$stage/Companion.iconset"
 cp Support/PreviousRelease.plist "$contents/Resources/"
+bash Scripts/bundle-speaker-model.sh "$contents/Resources"
 cp Support/MeetingCompanion-Info.plist "$contents/Info.plist"
 cp "$bin/FishMeeting" "$contents/MacOS/FishMeeting"
 cp Support/Brand/FishMeeting.png "$contents/Resources/FishMeetingMark.png"

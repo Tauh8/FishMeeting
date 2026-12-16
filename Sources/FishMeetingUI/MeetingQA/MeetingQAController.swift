@@ -7,6 +7,7 @@ struct MeetingQATurn: Identifiable, Equatable {
     /// 正在答;`partial` 是已写出的正文(来源行不在内)。
     case answering(partial: String)
     case answered(MeetingQAAnswer)
+    case reminder(MeetingReminderReceipt)
     case failed(advice: LLMRecoveryAdvice?, message: String)
   }
 
@@ -48,6 +49,8 @@ struct MeetingQASnapshot {
 final class MeetingQAController: ObservableObject {
   @Published private(set) var items: [MeetingQAThreadItem] = []
   @Published var draft = ""
+  @Published var quotedPassage: String?
+  var runtime = AssistantRuntime.shared
   @Published var mode: AssistantMode = .automatic
   @Published var project = false { didSet { if oldValue != project { session.reset() } } }
   @Published var slide: AssistantSlide?
@@ -148,8 +151,20 @@ final class MeetingQAController: ObservableObject {
   /// 直接发一问(预置问题走这里,不碰输入框里打了一半的字)。正在答时不送。
   func ask(_ question: String, snapshot: MeetingQASnapshot, settings: ProviderSettingsStore) {
     guard !question.isEmpty, !isAnswering, snapshot.meetingDirectory?.standardizedFileURL == meetingDirectory?.standardizedFileURL else { return }
+    let passage = quotedPassage
+    quotedPassage = nil
+    let query = passage.map { question + "\n\n引用段落\n「" + String($0.prefix(700)) + "」" } ?? question
     var turn = MeetingQATurn(
-      id: UUID(), question: question, askedAt: elapsed(snapshot), state: .answering(partial: ""))
+      id: UUID(), question: query, askedAt: elapsed(snapshot), state: .answering(partial: ""))
+    if let intent = MeetingReminderIntent.parse(question) {
+      // This is a local tool receipt, never an LLM answer or reusable prompt history.
+      turn.state = .reminder(runtime.reminderCommand(intent, directory: meetingDirectory))
+      followUpHint = nil
+      focusTime = nil
+      slide = nil
+      items.append(.turn(turn))
+      return
+    }
     turn.focus = focusTime
     turn.slide = slide?.id
     focusTime = nil
@@ -164,6 +179,7 @@ final class MeetingQAController: ObservableObject {
       !isAnswering, let index = position(of: turnID), case .turn(var turn) = items[index] else {
       return
     }
+    if case .reminder = turn.state { return }
     turn.id = UUID()
     turn.state = .answering(partial: "")
     turn.slide = slide?.id
@@ -176,6 +192,7 @@ final class MeetingQAController: ObservableObject {
 
   /// 「新问题」:线程里画一道分隔,之后的提问不带之前的问答。
   func reset(snapshot: MeetingQASnapshot) {
+    quotedPassage = nil
     guard !isAnswering else { return }
     focusTime = nil
     followUpHint = nil

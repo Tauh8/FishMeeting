@@ -14,10 +14,12 @@ struct SummaryTopicCardsDocumentView: View {
   @Environment(\.textScale) private var textScale
   @State private var openSourceBulletID: UUID?
 
+  @Environment(InsightSession.self) private var insights: InsightSession?
+
   private var cardsStack: some View {
     let usesHours = TopicTimeRangeDisplay.usesHours(topics.map(\.timeRangeLabel))
     return LazyVStack(alignment: .leading, spacing: Tokens.V1.Space.sm) {
-      ForEach(topics) { topic in
+      ForEach(topics.filter { insights?.show($0) != false }) { topic in
         // 外框与「这场会」的块同款:细边 + paper-2 + 大圆角,标题在块内。
         // 用 background(_:in:) + strokeBorder 而不是 background + clipShape——后者会把
         // 这一块推到离屏图层,文字的次像素抗锯齿被关掉,看着发糊(owner 2026-09-20)。

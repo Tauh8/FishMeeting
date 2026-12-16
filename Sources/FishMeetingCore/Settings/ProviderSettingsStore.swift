@@ -3,14 +3,14 @@ import CryptoKit
 import Foundation
 import OSLog
 
-/// Keychain 里区分“这是哪一个密钥”的槽位。同一个 (role, providerID) 在火山型 ASR 下
+/// 凭证文件里区分“这是哪一个密钥”的槽位。同一个 (role, providerID) 在火山型 ASR 下
 /// 需要同时保存 Access Token 与 TOS 的 AK/SK 三个互相独立的密钥，因此不能只有一个槽位。
 public enum ProviderSecretSlot: String, Sendable {
   case apiKey
   case accessToken
   case tosAccessKey
   case tosSecretKey
-  /// 旧版单 SAS 槽保留用于读取既有 Keychain 项；新代码不会把管理权限 SAS 交给外部 ASR。
+  /// 旧版单 SAS 槽保留用于读取已迁移的凭证；新代码不会把管理权限 SAS 交给外部 ASR。
   case azureSAS
   case azureManagementSAS
   case azureReadOnlySAS
@@ -49,7 +49,7 @@ public enum ProviderRuntimeConfigurationError: LocalizedError, Equatable, Sendab
     case .missingModel(let role):
       return "\(role.displayName)尚未填写模型名称"
     case .missingSecret(let role, _, let key):
-      return "\(role.displayName)缺少钥匙串凭证「\(key)」"
+      return "\(role.displayName)缺少凭证「\(key)」"
     case .missingField(let name):
       return "会后管线尚未填写\(name)"
     case .invalidField(let name):
@@ -118,7 +118,7 @@ public enum ProviderChannelError: LocalizedError, Sendable {
     case .missingChannelModel(let channelName):
       return "渠道「\(channelName)」尚未选择用于测试的模型"
     case .missingChannelSecret(let channelName, let slot):
-      return "渠道「\(channelName)」缺少钥匙串凭证(\(slot.rawValue)),请先在渠道编辑中保存"
+      return "渠道「\(channelName)」缺少凭证(\(slot.rawValue)),请先在渠道编辑中保存"
     }
   }
 }
@@ -169,8 +169,31 @@ public final class ProviderSettingsStore: ObservableObject {
   public let storageConnectionVerified = PassthroughSubject<Void, Never>()
   /// 新旧格式都无法解码时的可诊断错误;旧数据保留未动,不为 nil 时界面上必须能看到。
   @Published public private(set) var migrationFailureMessage: String?
-  /// 每存一次密钥加一。界面要知道「Key 换过了」时看它,不用每次渲染去读钥匙串
-  /// (钥匙串读取在主线程上,更新后首次启动、授权框没点之前会卡住;PR #338 增量评审)。
+  /// The upgrade runs independently of normal credential access. An interrupted
+  /// migration can only be resumed from the visible retry action.
+  @Published public private(set) var credentialImportNotice: String?
+  @Published public private(set) var importingCredentials = false
+
+  public func migrateLegacyCredentials(retry: Bool = false) async {
+    guard let credentials = secretStore as? ProviderCredentials, !importingCredentials else { return }
+    importingCredentials = true
+    defer { importingCredentials = false }
+    do {
+      let complete = try await Task.detached(priority: .userInitiated) {
+        try credentials.migrateIfNeeded(retry: retry)
+      }.value
+      credentialImportNotice = complete ? nil : "旧凭证尚未导入完成。已保存的新密钥仍可使用。"
+    } catch {
+      credentialImportNotice = (error as? KeychainError)?.errorDescription
+        ?? "无法导入旧凭证。请检查本机文件与写入权限，原记录已保留。"
+    }
+    secretRevision += 1
+    refreshCloudTranscriptionReadiness()
+    await chatGPTPlan?.refreshAfterImport(accounts: configuration.channels
+      .filter { $0.providerID == ChatGPTPlanContract.providerID }.map(\.id))
+  }
+
+  /// Views use this revision to refresh masked suffixes after an import or save.
   @Published public private(set) var secretRevision = 0
 
   public let registry: ProviderRegistry
@@ -194,7 +217,7 @@ public final class ProviderSettingsStore: ObservableObject {
   public init(
     registry: ProviderRegistry = ProviderRegistry(),
     defaults: UserDefaults = .standard,
-    secretStore: any ProviderSecretStore = KeychainStore(),
+    secretStore: any ProviderSecretStore = ProviderCredentials.shared,
     healthCheckTransport: any HTTPTransport = URLSessionHTTPTransport()
   ) {
     self.registry = registry
@@ -235,7 +258,7 @@ public final class ProviderSettingsStore: ObservableObject {
     }
     if let legacy = sanitizedSaved.legacyBindings {
       // 旧格式:内存里迁移成渠道模型(稳定确定性 ID,重建不产生新身份);
-      // 盘上旧数据保持原样,首次显式保存才写新格式与迁移后的 Keychain 引用。
+      // 盘上旧数据保持原样,首次显式保存才写新格式与迁移后的凭证引用。
       configuration = Self.migratingConfiguration(from: legacy, registry: registry)
     } else {
       configuration = sanitizedSaved
@@ -258,7 +281,7 @@ public final class ProviderSettingsStore: ObservableObject {
   }
 
   public func refreshCloudTranscriptionReadiness() {
-    updateCloudTranscriptionReadiness(load: (secretStore as? KeychainStore)?.nonInteractiveReader())
+    updateCloudTranscriptionReadiness(load: secretStore.load(account:))
   }
 
   private func updateCloudTranscriptionReadiness(load: ((String) throws -> String?)?) {
@@ -894,7 +917,7 @@ public final class ProviderSettingsStore: ObservableObject {
 
   // MARK: - 渠道 CRUD 与角色选择(新信息架构的核心 API)
 
-  /// 校验通过后先将可选密钥写入钥匙串。写入失败时不留下空连接。
+  /// 校验通过后先将可选密钥写入本机文件。写入失败时不留下空连接。
   @discardableResult
   public func createChannel(
     name: String,
@@ -1172,7 +1195,7 @@ public final class ProviderSettingsStore: ObservableObject {
     return availableModels.first { $0.lowercased() == folded }
   }
 
-  // MARK: - Keychain 密钥（多槽位）
+  // MARK: - 本机密钥（多槽位）
 
   /// 存入前必须去掉首尾空白:凭证几乎总是从控制台复制粘贴来的,尾随空格或换行看不见,
   /// 却会让签名头变成畸形。2026-08-07 实测:R2 对 Access Key ID 长度硬校验,
@@ -1202,14 +1225,14 @@ public final class ProviderSettingsStore: ObservableObject {
     }
   }
 
-  /// 设置视图只保留尾号，钥匙串不可读时抛错，与未配置区分。
+  /// 设置视图只保留尾号，凭证文件不可读时抛错，与未配置区分。
   public struct SettingsKeySummary: Sendable {
     public let channels: [String: String]
     public let speech: String?
     public let voice: String?
   }
 
-  public func settingsKeySummary(requestAccess: Bool = false) async throws -> SettingsKeySummary {
+  public func settingsKeySummary() async throws -> SettingsKeySummary {
     let store = secretStore
     let channels = configuration.channels.map { channel in
       (channel.id, channelSecretCandidates(slot: .apiKey, channel: channel,
@@ -1224,9 +1247,7 @@ public final class ProviderSettingsStore: ObservableObject {
     case .storage: speech = []
     }
     return try await Task.detached(priority: .userInitiated) {
-      let keychain = store as? KeychainStore
-      if requestAccess { try keychain?.requestSettingsAccess() }
-      let read = keychain?.nonInteractiveReader(preferAuthorizedBundle: true) ?? store.load(account:)
+      let read = store.load(account:)
       func suffix(_ accounts: [String]) throws -> String? {
         for account in accounts {
           if let value = try read(account), !value.isEmpty {
@@ -1895,6 +1916,17 @@ public final class ProviderSettingsStore: ObservableObject {
     )
   }
 
+  public func visionClient(transport: any HTTPTransport = URLSessionHTTPTransport()) throws -> (any LLMClient)? {
+    let id = defaults.string(forKey: "FishMeeting.visionChannel") ?? ""
+    guard !id.isEmpty else { return nil }
+    let model = defaults.string(forKey: "FishMeeting.visionModel") ?? ""
+    guard let channel = channelsSupporting(role: .minutesLLM).first(where: { $0.id == id }),
+          channel.availableModels.contains(model) else {
+      throw ProviderRuntimeConfigurationError.missingRoleSelection(.minutesLLM)
+    }
+    return try makeLLMClient(forChannel: channel, model: model, transport: transport)
+  }
+
   /// 已有权威转写的纯文本纪要入口；不要求配置 ASR、上传存储或认名渠道。
   public func makeMinutesOnlyPipeline(
     transport: any HTTPTransport = URLSessionHTTPTransport(),
@@ -1907,7 +1939,7 @@ public final class ProviderSettingsStore: ObservableObject {
       meetingStore: meetingStore,
       configuration: configuration,
       dictionaryStore: dictionaryStore
-    )
+    ).resolvingVisionWith { [self] in try visionClient(transport: transport) }
   }
 
   public func makeDefaultPostMeetingPipeline(
@@ -1923,7 +1955,7 @@ public final class ProviderSettingsStore: ObservableObject {
       dictionaryStore: dictionaryStore
     ).resolvingMinutesWith { [self] in
       try makeLLMClient(for: LLMLane.minutes, transport: transport)
-    }
+    }.resolvingVisionWith { [self] in try visionClient(transport: transport) }
   }
 
   /// 普通散会和手动重转只用转写管线。认名继续用可选的会中快路。
@@ -2132,10 +2164,10 @@ public final class ProviderSettingsStore: ObservableObject {
       meetingStore: meetingStore,
       configuration: configuration,
       dictionaryStore: dictionaryStore
-    )
+    ).resolvingVisionWith { [self] in try visionClient(transport: transport) }
   }
 
-  // MARK: - 钥匙串账户派生
+  // MARK: - 凭证账户派生
 
   public static func secretAccount(
     slot: ProviderSecretSlot,
@@ -2146,7 +2178,7 @@ public final class ProviderSettingsStore: ObservableObject {
       case .azureSAS, .azureManagementSAS, .azureReadOnlySAS, .azureAccountKey:
         binding.azureContainerURL ?? ""
       case .r2AccessKey, .r2SecretKey:
-        // 用 accountID 做钥匙串分区,避免不同 R2 账户的密钥互相覆盖。
+        // 用 accountID 做凭证分区,避免不同 R2 账户的密钥互相覆盖。
         binding.r2AccountID ?? ""
       default:
         binding.baseURL
@@ -2166,7 +2198,7 @@ public final class ProviderSettingsStore: ObservableObject {
 
   /// 独立存储的秘密账户:基址在创建/迁移时冻结;endpoint 规则与旧方案逐槽位一致
   /// (Azure 槽位按容器 URL、R2 槽位按 accountID、TOS 槽位按冻结的来源),
-  /// 迁移/全新安装的账户字符串与旧版逐字节相同,旧 Keychain 条目继续可读。
+  /// 迁移/全新安装的账户字符串与旧版逐字节相同,导入的旧条目继续可读。
   public nonisolated static func secretAccount(
     slot: ProviderSecretSlot,
     forStorage storage: StorageConfiguration

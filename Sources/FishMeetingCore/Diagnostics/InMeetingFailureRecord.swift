@@ -3,7 +3,8 @@ import Foundation
 /// 只持久化已知的错误类别，避免保留原始响应、密钥、模型路径或会议文字。
 public enum LiveTranscriptionIssue: String, Sendable {
   case missingKey, keyAccess, missingModel, configuration, rejected
-  case backlog, connection, finalPhrase, invalidResponse, startup, save
+  case draftFallback, emptyResult, requestRejected
+  case backlog, conversion, connection, finalPhrase, invalidResponse, startup, save
 
   static func atStartup(_ error: Error) -> Self {
     switch error {
@@ -28,10 +29,14 @@ public enum LiveTranscriptionIssue: String, Sendable {
   public var message: String {
     switch self {
     case .missingKey: return "未配置豆包语音 API Key"
-    case .keyAccess: return "无法从钥匙串读取语音密钥"
+    case .keyAccess: return "无法读取语音密钥，请在模型与服务中检查"
     case .missingModel: return "未找到本机转写模型，请下载模型或切换转写引擎"
     case .configuration: return "实时转写引擎配置不完整"
     case .rejected: return "豆包拒绝了转写请求，请检查密钥、服务权限和并发额度"
+    case .requestRejected: return "服务拒绝了单次请求，转写仍在继续，请检查对应时段"
+    case .draftFallback: return "部分语句未返回定稿，已保留临时字幕，请对照录音核实"
+    case .emptyResult: return "部分语音未返回文字，请对照录音核实"
+    case .conversion: return "音频格式转换失败，部分内容可能缺失"
     case .backlog: return "语音发送积压，部分音频未能实时转写"
     case .connection: return "实时转写连接中断，部分内容可能缺失"
     case .finalPhrase: return "转写连接在结束时断开，末句可能不完整"

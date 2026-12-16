@@ -704,8 +704,10 @@ public final class PostMeetingTaskCoordinator {
           throw RecordingTranscription.Failure.missingKey
         }
         let options = DoubaoFileOptions.load()
+        let project = try self.meetingStore.read(from: request.paths).project
+        let keywords = try self.liveTranscriptDictionary.hotwords(for: project)
         try await request.run(store: self.meetingStore, makeRecognizer: {
-          try DoubaoFileRecognition(apiKey: key, options: options)
+          try DoubaoFileRecognition(apiKey: key, options: options, keywords: keywords)
         }) { [weak self] detail in
           guard let self, self.snapshots[identity]?.runID == runID else { return }
           self.snapshots[identity] = PostMeetingTaskSnapshot(
@@ -752,14 +754,15 @@ public final class PostMeetingTaskCoordinator {
     tasks[identity] = Task { @MainActor in
       do {
         let key = try self.importAPIKey?() ?? ""
+        let keywords = try self.liveTranscriptDictionary.hotwords(for: request.project)
         let recognizer: any RecordingFileRecognizing
         let binding: RoleProviderBinding
         switch request.method {
         case .file:
-          recognizer = try DoubaoFileRecognition(apiKey: key, options: .load())
+          recognizer = try DoubaoFileRecognition(apiKey: key, options: .load(), keywords: keywords)
           binding = ExternalRecordingImport.fileBinding
         case .streaming:
-          recognizer = try DoubaoRecordingRecognizer(apiKey: key, options: .load())
+          recognizer = try DoubaoRecordingRecognizer(apiKey: key, options: .load(), keywords: keywords)
           binding = ExternalRecordingImport.speechBinding
         }
         let record = try await ExternalRecordingImport.importRecording(

@@ -1,7 +1,5 @@
 import Foundation
-import LocalAuthentication
 import Security
-import Synchronization
 
 public protocol ProviderSecretStore: Sendable {
   func save(_ secret: String, account: String) throws
@@ -12,250 +10,88 @@ public protocol ProviderSecretStore: Sendable {
 public enum KeychainError: LocalizedError {
   case unexpectedStatus(OSStatus)
   case corrupted
-  case corruptedLegacy
 
   public var errorDescription: String? {
     switch self {
     case .unexpectedStatus(let status):
-      switch status {
-      case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
-        return "无法访问钥匙串（错误码 \(status)）。请解锁登录钥匙串，在设置中重新点「保存」并在系统弹窗中允许访问；或打开「模型与服务」点击「允许访问」。"
-      default:
-        return "钥匙串操作失败（错误码 \(status)）。请在设置中重新点「保存」，或重启应用后重试。"
+      if status == errSecUserCanceled || status == errSecAuthFailed || status == errSecInteractionNotAllowed {
+        return "旧凭证尚未完成授权。本机已保存的凭证仍可使用。"
       }
+      return "旧凭证导入未完成（\(status)）。已保留原记录。"
     case .corrupted:
-      return
-        "钥匙串中的密钥记录已损坏，本次未改动原数据。可在「钥匙串访问」中找到「FishMeeting 凭证(全部)」并手动备份内容；删除该条目后需重新填写全部密钥。请勿在反馈中附上密钥。"
-    case .corruptedLegacy:
-      return
-        "旧版独立密钥记录已损坏，本次未改动原数据。请在设置中重新填写该密钥并保存。请勿在反馈中附上密钥。"
+      return "旧凭证格式异常，已保留原记录。"
     }
   }
 }
 
-/// 凭证统一存放于**单个** Keychain 条目(内含一份 account → secret 的 JSON)。
-///
-/// 为什么这么做:每个条目都有独立 ACL,应用重新签名后系统会**逐条**索要授权;
-/// 4 个角色的密钥就意味着开机后连弹 4 次以上(2026-07-29 用户实测反馈)。
-/// 合并成一条后,授权只需一次;条目内部再按 account 键取值。
-/// 旧的多条目格式仍会被读取(向后兼容),读到后自动并入合并条目。
-/// 进程内缓存:成功值与读取错误分开保存；失败阻断普通读取，主动保存或手动授权才重试。
-/// 目的是消除"一轮下来被问好几次"的体验(每次 SecItemCopyMatching 都可能触发授权框)。
-/// Safety invariant: services 由 Mutex 保护(service 注册表)；每个 service 的 lock 保护
-/// cached 与整个读取/合并/写入。注册表锁不跨 Keychain IO，私有读写 helper 由调用方持锁。
-private final class KeychainServiceState: @unchecked Sendable {
-  private static let services = Mutex<[String: KeychainServiceState]>([:])
+/// Read-only upgrade source. Only the two service identifiers used by this installation
+/// are eligible. Metadata queries never request password data. Each value is fetched
+/// individually, after the local store has checked whether it already has that entry.
+struct LegacyCredentialReader: Sendable {
+  let providerService: String
+  let bundleAccount: String
+  let chatService: String
+  let security: any SecurityItemAccess
 
-  let lock = NSLock()
-  var cached: Result<[String: String], KeychainError>?
-
-  static func shared(for service: String) -> KeychainServiceState {
-    services.withLock { services in
-      if let state = services[service] { return state }
-      let state = KeychainServiceState()
-      services[service] = state
-      return state
-    }
-  }
-}
-
-public struct KeychainStore: ProviderSecretStore, Sendable {
-  // Existing installations keep their secure storage identity. Upgrading
-  // preferences never copies, renames or deletes any secrets.
-  public static var defaultService: String {
-    PreviousRelease.migrated?.keychainService ?? "com.fishmeeting.provider-api-keys"
-  }
-  public static var bundleAccount: String {
-    PreviousRelease.migrated?.keychainAccount ?? "__fishmeeting_all_secrets__"
-  }
-
-  private let service: String
-  private let security: any SecurityItemAccess
-  private let state: KeychainServiceState
-
-  public init(service: String = KeychainStore.defaultService) {
-    self.service = service
-    security = SystemSecurityItemAccess()
-    state = .shared(for: service)
-  }
-
-  @_spi(KeychainVerification)
-  public init(service: String, security: any SecurityItemAccess) {
-    self.service = service
+  init(security: any SecurityItemAccess = SystemSecurityItemAccess()) {
+    let previous = PreviousRelease.migrated
+    providerService = previous?.keychainService ?? "com.fishmeeting.provider-api-keys"
+    bundleAccount = previous?.keychainAccount ?? "__fishmeeting_all_secrets__"
+    chatService = previous?.chatService ?? "com.fishmeeting.chatgpt-plan"
     self.security = security
-    state = .shared(for: service)
   }
 
-  /// 一个就绪探测内只取一次总包。读取旧账户时不并入总包，也不接触运行时缓存。
-  func nonInteractiveReader(preferAuthorizedBundle: Bool = false) -> (String) throws -> String? {
-    let context = LAContext()
-    context.interactionNotAllowed = true
-    var bundle: Result<[String: String], Error>?
-    // 「允许一次」后继续使用本进程已读的总包。别为了显示尾号等待另一个授权弹窗。
-    if preferAuthorizedBundle, state.lock.try() {
-      if case .success(let values)? = state.cached { bundle = .success(values) }
-      state.lock.unlock()
-    }
-
-    func read(_ account: String) throws -> Data? {
-      let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: service,
-        kSecAttrAccount as String: account,
-        kSecReturnData as String: true,
-        kSecMatchLimit as String: kSecMatchLimitOne,
-        kSecUseAuthenticationContext as String: context,
-      ]
-      var result: AnyObject?
-      let status = security.copyMatchingNonInteractive(query as CFDictionary, &result)
-      if status == errSecItemNotFound { return nil }
-      guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
-      guard let data = result as? Data else { throw KeychainError.corrupted }
-      return data
-    }
-
-    return { account in
-      let snapshot = bundle ?? Result {
-        guard let data = try read(Self.bundleAccount) else { return [:] }
-        return try JSONDecoder().decode([String: String].self, from: data)
-      }
-      bundle = snapshot
-      if let secret = try snapshot.get()[account] { return secret }
-      guard let legacy = try read(account) else { return nil }
-      guard let secret = String(data: legacy, encoding: .utf8) else {
-        throw KeychainError.corruptedLegacy
-      }
-      return secret
-    }
-  }
-
-  /// 只供用户主动点击「允许访问」时调用。读取失败不写入空包，取消后仍可再次授权。
-  func requestSettingsAccess() throws {
-    state.lock.lock()
-    defer { state.lock.unlock() }
-    if case .failure(.unexpectedStatus(let code))? = state.cached,
-       [errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed].contains(code) {
-      state.cached = nil
-    }
-    _ = try loadBundle()
-  }
-
-  // MARK: - 合并条目读写
-
-  private func recordReadFailure(_ error: KeychainError) -> KeychainError {
-    state.cached = .failure(error)
-    return error
-  }
-
-  private func loadBundle() throws -> [String: String] {
-    if let cached = state.cached { return try cached.get() }
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: Self.bundleAccount,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne,
+  private func query(service: String, account: String?) throws -> CFTypeRef? {
+    var query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword, kSecAttrService: service
     ]
-    var result: AnyObject?
-    let status = security.copyMatching(query as CFDictionary, &result)
-    if status == errSecItemNotFound { return [:] }
-    guard status == errSecSuccess else {
-      throw recordReadFailure(.unexpectedStatus(status))
-    }
-    guard let data = result as? Data,
-      let decoded = try? JSONDecoder().decode([String: String].self, from: data)
-    else {
-      throw recordReadFailure(.corrupted)
-    }
-    state.cached = .success(decoded)
-    return decoded
-  }
-
-  private func writeBundle(_ bundle: [String: String]) throws {
-    let data = try JSONEncoder().encode(bundle)
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: Self.bundleAccount,
-    ]
-    let status = security.update(
-      query as CFDictionary,
-      [kSecValueData as String: data] as CFDictionary
-    )
-    if status == errSecItemNotFound {
-      var newItem = query
-      newItem[kSecValueData as String] = data
-      newItem[kSecAttrLabel as String] = "FishMeeting 凭证(全部)"
-      let status = security.add(newItem as CFDictionary, nil)
-      guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+    if let account {
+      query[kSecAttrAccount] = account
+      query[kSecMatchLimit] = kSecMatchLimitOne
+      query[kSecReturnData] = true
     } else {
-      guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+      query[kSecMatchLimit] = kSecMatchLimitAll
+      query[kSecReturnAttributes] = true
     }
-    state.cached = .success(bundle)
+    var output: CFTypeRef?
+    let status = security.copyMatching(query as CFDictionary, &output)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+    guard let output else { throw KeychainError.corrupted }
+    return output
   }
 
-  public func save(_ secret: String, account: String) throws {
-    state.lock.lock()
-    defer { state.lock.unlock() }
-    // 用户主动保存时解除读取阻断；必须重新读取，不能把失败当成空包。
-    if case .failure? = state.cached { state.cached = nil }
-    var bundle = try loadBundle()
-    bundle[account] = secret
-    try writeBundle(bundle)
+  private func accounts(in service: String) throws -> Set<String> {
+    guard let result = try query(service: service, account: nil) else { return [] }
+    guard let rows = result as? [NSDictionary] else { throw KeychainError.corrupted }
+    return try Set(rows.map { row in
+      guard let account = row[kSecAttrAccount] as? String, !account.isEmpty,
+            row[kSecAttrService] as? String == service else { throw KeychainError.corrupted }
+      return account
+    })
   }
 
-  public func contains(account: String) -> Bool {
-    state.lock.lock()
-    defer { state.lock.unlock() }
-    // 展示用查询保留 Bool 接口；读取失败后不再访问总包或其他旧项。
-    guard let bundle = try? loadBundle() else { return false }
-    if bundle[account] != nil { return true }
-    // 兼容旧的独立条目
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecReturnData as String: false,
-    ]
-    let status = security.copyMatching(query as CFDictionary, nil)
-    if status == errSecSuccess { return true }
-    if status != errSecItemNotFound { _ = recordReadFailure(.unexpectedStatus(status)) }
-    return false
+  func providerAccounts() throws -> Set<String> { try accounts(in: providerService) }
+  func chatAccounts() throws -> Set<String> { try accounts(in: chatService) }
+
+  func bundle() throws -> [String: String] {
+    guard let data = try query(service: providerService, account: bundleAccount) as? Data,
+          let values = try? JSONDecoder().decode([String: String].self, from: data)
+    else { throw KeychainError.corrupted }
+    return values
   }
 
-  /// 供界面摘要与运行时配置的普通读取；读取失败后由主动保存解除阻断。
-  /// 密钥本身不应在读回后落盘或写日志。
-  public func load(account: String) throws -> String? {
-    state.lock.lock()
-    defer { state.lock.unlock() }
-    let query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecReturnData as String: true,
-      kSecMatchLimit as String: kSecMatchLimitOne,
-    ]
-    var bundle = try loadBundle()
-    if let merged = bundle[account] {
-      return merged
+  func individual(_ account: String) throws -> String {
+    guard let data = try query(service: providerService, account: account) as? Data,
+          let secret = String(data: data, encoding: .utf8) else { throw KeychainError.corrupted }
+    return secret
+  }
+
+  func chatRecord(_ account: String) throws -> ChatGPTCredentialRecord {
+    try ChatGPTCredentialCoding.validate(account: account)
+    guard let data = try query(service: chatService, account: account) as? Data else {
+      throw KeychainError.corrupted
     }
-    var result: AnyObject?
-    let status = security.copyMatching(query as CFDictionary, &result)
-    switch status {
-    case errSecSuccess:
-      guard let data = result as? Data,
-        let secret = String(data: data, encoding: .utf8)
-      else {
-        throw recordReadFailure(.corruptedLegacy)
-      }
-      // 旧格式读到后并入合并条目,后续不再逐条索要授权。
-      bundle[account] = secret
-      try? writeBundle(bundle)
-      return secret
-    case errSecItemNotFound:
-      return nil
-    default:
-      throw recordReadFailure(.unexpectedStatus(status))
-    }
+    return try ChatGPTCredentialCoding.decode(data)
   }
 }

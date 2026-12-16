@@ -78,6 +78,7 @@ public protocol LiveLanguageSwitching: Sendable {
 /// 会中转写连接异常与本机引擎回退。
 public enum LiveEngineEvent: Equatable, Sendable {
   case cloudInterruption(AudioSource, LiveTranscriptionIssue)
+  case cloudRecovered(AudioSource)
   /// GPU 真出错(ERR_BACKEND / ERR_OOM),或开录后 1.7B 没能装好(加载或预热出错),本场改用标准识别继续。
   /// 在失败那一刻送出,不等热备把那一段重解完;每场至多一次。输入被拒、静音与短段都不算。
   /// `callIndex`:第几次 GPU 调用(从 1 起,不含预热);0 = 开录后 1.7B 没能装好。
@@ -244,6 +245,8 @@ public enum BatchTranscriptionStatus: Equatable, Sendable {
 }
 
 public protocol BatchTranscriptionProvider: Sendable {
+  /// A per-job copy prevents a concurrent import from changing another meeting's vocabulary.
+  func forProject(_ project: String?) -> any BatchTranscriptionProvider
   var providerID: String { get }
   var model: String { get }
 
@@ -292,6 +295,8 @@ public enum BatchSubmissionProbe: Equatable, Sendable {
 }
 
 extension BatchTranscriptionProvider {
+  public func forProject(_ project: String?) -> any BatchTranscriptionProvider { self }
+
   /// 缺省 format=`m4a`,兼容既有调用方。
   public func submit(
     audioFiles: [URL],

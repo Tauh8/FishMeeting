@@ -101,12 +101,14 @@ public enum ExternalRecordingImport {
     })
     let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
     let project = request.project.trimmingCharacters(in: .whitespacesAndNewlines)
+    let fileTitle = request.sourceFileURL.deletingPathExtension().lastPathComponent
     var metadata = MeetingMetadata(
-      title: title.isEmpty ? "会议" : title, startedAt: request.startedAt,
+      title: title.isEmpty ? (fileTitle.isEmpty ? "会议" : fileTitle) : title, startedAt: request.startedAt,
       endedAt: request.startedAt.addingTimeInterval(info.durationSeconds),
       language: request.language, status: .completed, providers: providers,
       speakerChannelStats: prepared.channelStats, importedRecording: true,
       importedAudioFormat: "m4a", project: project.isEmpty ? nil : project)
+    metadata.titleIsPlaceholder = title.isEmpty
     let content = Data(prepared.content.utf8)
     let binding = recognizer.jobID == nil ? speechBinding : fileBinding
     var source = TranscriptSource(kind: recognizer.jobID == nil ? TranscriptSource.liveTranscript : TranscriptSource.cloudBatch,

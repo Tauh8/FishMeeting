@@ -34,7 +34,7 @@ struct EditableMeetingTitle: View {
       TextField("会议名称", text: $draft)
         .textFieldStyle(.plain)
         .lineLimit(1)
-        .font(.system(size: Tokens.V1.Text.barTitle.size, weight: .semibold))
+        .font(.system(size: 27, weight: .bold))
         .foregroundStyle(Tokens.V1.Color.ink)
         .focused(focus, equals: id)
         .onSubmit { commit() }

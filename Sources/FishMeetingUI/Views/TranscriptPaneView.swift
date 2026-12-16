@@ -1,5 +1,6 @@
 import FishMeetingCore
 import SwiftUI
+import AppKit
 
 /// 一份正文用于 quick/pinned；窗口只决定尺寸，不复制跳转消费者。
 public struct TranscriptPaneView: View {
@@ -12,9 +13,8 @@ public struct TranscriptPaneView: View {
   private let onRemoveExclusion: ((UUID) -> Void)?
 
   @Environment(\.textScale) private var textScale
-  @State private var position = ScrollPosition(idType: LiveTranscriptRowID.self)
-  @State private var visibleRows: [LiveTranscriptRowID] = []
-  @State private var isUserScrolling = false
+  @State private var viewport = LiveTranscriptViewport()
+  private enum Target: Hashable { case bottom }
 
   public init(
     segments: [TranscriptSegment],
@@ -76,7 +76,7 @@ public struct TranscriptPaneView: View {
   }
 
   private var firstVisibleRow: LiveTranscriptRowID? {
-    rowIDs.first { visibleRows.contains($0) }
+    rowIDs.first { viewport.visible.contains($0) }
   }
 
   public var body: some View {
@@ -97,80 +97,87 @@ public struct TranscriptPaneView: View {
         .runtimeAccessibilityIdentifier("transcript.live.pin")
       }
       Divider()
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: Tokens.Spacing.sm) {
-          if segments.isEmpty {
-            Text("会议开始后，本地识别结果可能晚几秒显示在这里。")
-              .font(.system(size: textScale.size(Tokens.FontSize.bodyMinimum)))
-              .foregroundStyle(Tokens.Color.ink3)
-              .runtimeAccessibilityIdentifier("transcript.live.empty")
-          } else {
-            let seams = seamPlacement
-            ForEach(rows) { row in
-              VStack(alignment: .leading, spacing: Tokens.Spacing.sm) {
-                ForEach(Array((seams.before[row.index] ?? []).enumerated()), id: \.offset) {
-                  SleepPauseSeamDivider(text: $0.element)
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: Tokens.Spacing.sm) {
+            if segments.isEmpty {
+              Text("会议开始后，本地识别结果可能晚几秒显示在这里。")
+                .font(.system(size: textScale.size(Tokens.FontSize.bodyMinimum)))
+                .foregroundStyle(Tokens.Color.ink3)
+                .runtimeAccessibilityIdentifier("transcript.live.empty")
+            } else {
+              let seams = seamPlacement
+              ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: Tokens.Spacing.sm) {
+                  ForEach(Array((seams.before[row.index] ?? []).enumerated()), id: \.offset) {
+                    SleepPauseSeamDivider(text: $0.element)
+                  }
+                  TranscriptRow(
+                    segment: row.segment,
+                    fontSize: textScale.size(Tokens.FontSize.bodyMinimum),
+                    isHighlighted: presentation.highlightedRow == row.id,
+                    excludedRangeID: ExclusionUI.coveringRange(
+                      at: row.segment.t0, in: excludedRanges)?.id,
+                    onMarkChatFrom: onMarkChatFrom,
+                    onRemoveExclusion: onRemoveExclusion
+                  )
+                  .background {
+                    Color.clear.runtimeAccessibilityIdentifier("transcript.live.row.\(row.index)")
+                  }
                 }
-                TranscriptRow(
-                  segment: row.segment,
-                  fontSize: textScale.size(Tokens.FontSize.bodyMinimum),
-                  isHighlighted: presentation.highlightedRow == row.id,
-                  excludedRangeID: ExclusionUI.coveringRange(
-                    at: row.segment.t0, in: excludedRanges)?.id,
-                  onMarkChatFrom: onMarkChatFrom,
-                  onRemoveExclusion: onRemoveExclusion
-                )
-                .background {
-                  Color.clear.runtimeAccessibilityIdentifier("transcript.live.row.\(row.index)")
+                .id(row.id)
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                  if visible { viewport.visible.insert(row.id) }
+                  else { viewport.visible.remove(row.id) }
                 }
+                .onDisappear { viewport.visible.remove(row.id) }
               }
-              .id(row.id)
+              ForEach(Array(seams.trailing.enumerated()), id: \.offset) {
+                SleepPauseSeamDivider(text: $0.element)
+              }
             }
-            ForEach(Array(seams.trailing.enumerated()), id: \.offset) {
-              SleepPauseSeamDivider(text: $0.element)
+            Color.clear.frame(height: max(1, Tokens.Spacing.md - Tokens.Spacing.sm)).id(Target.bottom)
+          }
+          .padding(.horizontal, Tokens.Spacing.md)
+          .padding(.top, Tokens.Spacing.md)
+          .background(TranscriptScrollLocator(viewport: viewport))
+        }
+        .onScrollPhaseChange { _, phase, context in
+          if phase == .tracking || phase == .interacting {
+            viewport.cancel()
+            if !viewport.scrolling { presentation.userScrollBegan() }
+            viewport.scrolling = true
+          } else if phase == .idle, viewport.scrolling {
+            viewport.scrolling = false
+            if presentation.pendingJump != nil || presentation.isFollowing {
+              scheduleScroll(proxy)
+            } else {
+              let geometry = context.geometry
+              presentation.userScrollEnded(
+                anchor: firstVisibleRow,
+                atBottom: geometry.contentOffset.y + geometry.containerSize.height
+                  >= geometry.contentSize.height - Tokens.Spacing.xxl
+              )
             }
           }
         }
-        .scrollTargetLayout()
-        .padding(Tokens.Spacing.md)
-      }
-      .scrollPosition($position)
-      .onScrollTargetVisibilityChange(idType: LiveTranscriptRowID.self, threshold: 0.01) {
-        visibleRows = $0
-      }
-      .onScrollPhaseChange { _, phase, context in
-        if phase == .tracking || phase == .interacting {
-          if !isUserScrolling { presentation.userScrollBegan() }
-          isUserScrolling = true
-        } else if phase == .idle, isUserScrolling {
-          isUserScrolling = false
-          if presentation.pendingJump != nil || presentation.isFollowing {
-            // 手势/惯性期间的新定位或「回最新」暂缓到这里，不被旧手势的落点覆盖。
-            applyScrollIntent()
-          } else {
-            let geometry = context.geometry
-            presentation.userScrollEnded(
-              anchor: firstVisibleRow,
-              atBottom: geometry.contentOffset.y + geometry.containerSize.height
-                >= geometry.contentSize.height - Tokens.Spacing.xxl
-            )
-          }
+        // LazyVStack 会修正估算高度。不要监听 contentSize 后再滚到底部，
+        // 否则位置变化会让布局不断重估，主线程无法退出本轮 SwiftUI 更新。
+        .onScrollGeometryChange(for: CGSize.self) { $0.containerSize } action: { _, _ in
+          scheduleScroll(proxy, restoreReading: true)
+        }
+        .onChange(of: segments) { _, _ in scheduleScroll(proxy) }
+        .onChange(of: presentation.pendingJump) { _, jump in
+          if jump != nil { scheduleScroll(proxy) }
+        }
+        .onChange(of: presentation.latestRequest) { _, _ in scheduleScroll(proxy) }
+        .onAppear { scheduleScroll(proxy, restoreReading: true) }
+        .onDisappear {
+          viewport.cancel()
+          viewport.scrolling = false
+          viewport.visible.removeAll()
         }
       }
-      .onScrollGeometryChange(for: CGSize.self) {
-        $0.contentSize
-      } action: { _, _ in
-        if presentation.isFollowing { scrollToLatest() }
-      }
-      .onScrollGeometryChange(for: CGSize.self) {
-        $0.containerSize
-      } action: { _, _ in
-        applyScrollIntent(restoringReading: true)
-      }
-      .onChange(of: segments) { _, _ in applyScrollIntent() }
-      .onChange(of: presentation.pendingJump) { _, _ in applyScrollIntent() }
-      .onChange(of: presentation.latestRequest) { _, _ in applyScrollIntent() }
-      .onAppear { applyScrollIntent(restoringReading: true) }
       .overlay(alignment: .bottomTrailing) {
         if !presentation.isFollowing {
           OutlineActionButton(icon: "arrow.down", title: "回到最新") {
@@ -195,30 +202,81 @@ public struct TranscriptPaneView: View {
     .runtimeAccessibilityIdentifier("transcript.live.expanded")
   }
 
-  private func applyScrollIntent(restoringReading: Bool = false) {
-    guard !isUserScrolling, !segments.isEmpty else { return }
-    let rows = rowIDs
-    if let request = presentation.pendingJump,
-      let target = rows.min(by: { abs($0.t0 - request.seconds) < abs($1.t0 - request.seconds) })
-    {
-      position.scrollTo(id: target, anchor: .top)
-      presentation.consumeJump(request, row: target)
-    } else if presentation.isFollowing {
-      scrollToLatest()
-    } else if let anchor = presentation.readingAnchor,
-      restoringReading || !rows.contains(anchor),
-      let target = anchor.resolved(in: rows)
-    {
-      presentation.rememberReadingAnchor(target)
-      position.scrollTo(id: target, anchor: .top)
+  /// 同一次布局里只保留最新请求。滚动动作放到下一次主线程调度，手势优先。
+  private func scheduleScroll(_ proxy: ScrollViewProxy, restoreReading: Bool = false) {
+    guard !segments.isEmpty else { viewport.cancel(); return }
+    viewport.schedule(restoreReading: restoreReading) { restore, correcting in
+      if let request = presentation.pendingJump,
+        let target = rowIDs.min(by: { abs($0.t0 - request.seconds) < abs($1.t0 - request.seconds) }) {
+        proxy.scrollTo(target, anchor: .top)
+        presentation.consumeJump(request, row: target)
+      } else if presentation.isFollowing {
+        if correcting, let scroll = viewport.locator?.enclosingScrollView,
+          let document = scroll.documentView, document.isFlipped {
+          // 跳到末行后使用已测量的真实高度，避免再次滚到估算坐标。
+          let visible = scroll.documentVisibleRect
+          let bottom = document.bounds.maxY - visible.height
+          if bottom - visible.minY > 1 {
+            document.scroll(NSPoint(x: visible.minX, y: bottom))
+          }
+        } else {
+          proxy.scrollTo(Target.bottom, anchor: .bottom)
+        }
+        return true
+      } else if let anchor = presentation.readingAnchor {
+        let ids = rowIDs
+        if (restore || !ids.contains(anchor)), let target = anchor.resolved(in: ids) {
+          presentation.rememberReadingAnchor(target)
+          proxy.scrollTo(target, anchor: .top)
+        }
+      }
+      return false
     }
   }
+}
 
-  private func scrollToLatest() {
-    guard !isUserScrolling, presentation.pendingJump == nil, !segments.isEmpty else { return }
-    // 普通展开与后续增长走同一条真实滚动接线；.bottom 指向整段原文的末尾。
-    position.scrollTo(edge: .bottom)
+/// 可见行只用于结束手势或切换固定时恢复阅读位置，变化不触发视图重绘。
+@MainActor
+final class LiveTranscriptViewport {
+  var visible: Set<LiveTranscriptRowID> = []
+  weak var locator: NSView?
+  var scrolling = false
+  private var pending: Task<Void, Never>?
+  private var restoreReading = false
+
+  func cancel() {
+    pending?.cancel()
+    pending = nil
+    restoreReading = false
   }
+
+  func schedule(restoreReading: Bool, scroll: @escaping @MainActor (Bool, Bool) -> Bool) {
+    pending?.cancel()
+    guard !scrolling else { return }
+    self.restoreReading = self.restoreReading || restoreReading
+    pending = Task { @MainActor [weak self] in
+      await Task.yield()
+      guard let self, !Task.isCancelled, !self.scrolling else { return }
+      let restore = self.restoreReading
+      self.restoreReading = false
+      guard scroll(restore, false) else { return }
+      // 首次跳到列表末尾时，懒加载可能还没测量最后几行。只做一次延迟校正，
+      // 用户开始滚动、界面消失或收到新内容都会取消，不根据内容高度继续重试。
+      do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+      guard !Task.isCancelled, !self.scrolling else { return }
+      _ = scroll(false, true)
+    }
+  }
+}
+
+private struct TranscriptScrollLocator: NSViewRepresentable {
+  let viewport: LiveTranscriptViewport
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    viewport.locator = view
+    return view
+  }
+  func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 extension EnvironmentValues {

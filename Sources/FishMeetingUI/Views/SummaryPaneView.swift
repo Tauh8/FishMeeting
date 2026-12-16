@@ -100,8 +100,18 @@ struct SummaryPaneView<Feed: SummaryFeed>: View {
     VStack(spacing: 0) {
       if feed.topics.isEmpty {
         EmptySummaryState(isSessionLive: isSessionLive, isPaused: isPaused)
+          .overlay(alignment: .topTrailing) {
+            if let directory = (feed as? LiveSummaryFeed)?.insightDirectory {
+              MeetingSlidesButton(directory: directory, excluded: transcriptExcludedRanges, compact: true)
+                .padding(.horizontal, Tokens.V1.Space.lg).padding(.vertical, 6)
+            }
+          }
       } else {
-        HistoryPaneView(
+        if let notice = (feed as? LiveSummaryFeed)?.slideNotice {
+          Label(notice, systemImage: "photo").font(.caption).foregroundStyle(.secondary)
+        }
+        InsightScope(directory: (feed as? LiveSummaryFeed)?.insightDirectory, points: feed.topics.flatMap { $0.bullets.map { InsightPoint($0) } }) {
+          HistoryPaneView(
           topics: feed.topics,
           engineStatus: feed.engineStatus,
           scrollRequest: $scrollRequest,
@@ -109,7 +119,8 @@ struct SummaryPaneView<Feed: SummaryFeed>: View {
           onJumpToTranscript: onJumpToTranscript,
           onExcludeBulletAnchor: onExcludeBulletAnchor,
           onExcludeTopicRange: onExcludeTopicRange
-        )
+          )
+        }.id((feed as? LiveSummaryFeed)?.insightDirectory)
       }
     }
   }

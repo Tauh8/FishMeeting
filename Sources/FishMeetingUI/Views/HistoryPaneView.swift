@@ -21,14 +21,10 @@ struct HistoryPaneView: View {
   @State private var isFollowing = true
   @State private var openSourceBulletID: UUID?
   @State private var highlightedTopicID: UUID?
-  @State private var isLegendHovering = false
+  @Environment(InsightSession.self) private var insights: InsightSession?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      // 头部要整体压在时间线之上。「图例」悬停卡是 topBar 内的 overlay,越界往下画,
-      // 但 VStack 里后面的兄弟(时间线)默认画在前面的兄弟之上——于是浮卡被话题行
-      // 穿过来盖住,看着像这层是半透明的(owner 2026-09-21 实测:「跟背后那个进行中叠在一起」)。
-      // legend 自己那句 zIndex(1) 只在 topBar 的 HStack 内排序,管不到这一层。
       topBar
         .zIndex(1)
       ScrollViewReader { proxy in
@@ -100,8 +96,6 @@ struct HistoryPaneView: View {
     }
   }
 
-  /// 整理区头部。**图例不常驻**（2026-08-19 R8）：五枚徽章是「第一次见时的说明」，
-  /// 常驻一整行就成了每次开会都要跳过的噪声——收进「图例」悬停卡，需要时才浮出。
   private var topBar: some View {
     HStack(spacing: Tokens.V1.Space.sm) {
       Text("整理区")
@@ -109,26 +103,12 @@ struct HistoryPaneView: View {
         .foregroundStyle(Tokens.V1.Color.ink)
       EngineStatusChip(status: engineStatus)
       Spacer()
-      legend
+      if let context = insights?.context, let directory = context.directory {
+        MeetingSlidesButton(directory: directory, excluded: context.excluded, compact: true)
+      }
     }
     .padding(.horizontal, Tokens.V1.Space.lg)
     .frame(height: Tokens.V1.Size.controlLg)
-  }
-
-  private var legend: some View {
-    Text("图例")
-      .font(Tokens.V1.Text.meta.font)
-      .foregroundStyle(isLegendHovering ? Tokens.V1.Color.ink2 : Tokens.V1.Color.ink3)
-      .contentShape(Rectangle())
-      .onHover { isLegendHovering = $0 }
-      .overlay(alignment: .topTrailing) {
-        if isLegendHovering {
-          SummaryMarkerLegendCard()
-            .offset(y: Tokens.Spacing.lg)
-        }
-      }
-      .zIndex(1)
-      .accessibilityLabel("五种标注词汇图例")
   }
 
   private var timeRangeUsesHours: Bool {
@@ -137,7 +117,7 @@ struct HistoryPaneView: View {
 
   private var timeline: some View {
     VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(topics.enumerated()), id: \.element.id) { index, topic in
+      ForEach(Array(topics.enumerated()).filter { insights?.show($0.element) != false }, id: \.element.id) { index, topic in
         SummaryTopicCardView(
           topic: topic,
           accent: Tokens.Color.chapterAccent(index),
@@ -403,9 +383,16 @@ struct SummaryTopicCardView: View {
     isFlat && topic.isInProgress ? Tokens.V1.Color.ink : Tokens.V1.Color.ink2
   }
 
+  @Environment(InsightSession.self) private var insights: InsightSession?
+
   private var content: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.xxs) {
-      ForEach(topic.bullets) { bullet in
+      let displayed = topic.bullets.filter { insights?.matches(InsightPoint($0)) != false }
+      ForEach(Array(displayed.enumerated()), id: \.element.id) { index, bullet in
+        if let section = bullet.insight?.section, section != topic.title,
+           index == 0 || section != displayed[index - 1].insight?.section {
+          Text(section).font(.system(size: fontSize, weight: .semibold)).padding(.top, 8)
+        }
         BulletRow(
           bullet: bullet,
           fontSize: fontSize,
@@ -482,6 +469,7 @@ private struct BulletRow: View {
             onSaveSourceAsNote: onSaveSourceAsNote,
             onJumpToTranscript: onJumpToTranscript
           )
+          InsightDetail(point: InsightPoint(bullet), jump: onJumpToTranscript)
           HStack(spacing: Tokens.Spacing.xxs) {
             ForEach(bullet.annotations) { annotation in
               HStack(spacing: Tokens.Spacing.hairline) {
@@ -700,9 +688,9 @@ struct DisagreementTraceView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.xxs) {
-      SummaryMarkerBadge(
-        kind: disagreement.status == .resolved ? .convergence : .disagreement
-      )
+      Text(disagreement.status == .resolved && disagreement.resolvedAt?.seconds != nil &&
+           disagreement.resolution?.isEmpty == false ? "分歧及处理结果" : "不同意见")
+        .font(.callout.weight(.medium)).foregroundStyle(.secondary)
       ForEach(disagreement.positions) { position in
         HStack(alignment: .top, spacing: Tokens.Spacing.xxs) {
           Text(position.speaker)

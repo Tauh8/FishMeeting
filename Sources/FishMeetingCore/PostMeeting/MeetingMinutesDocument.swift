@@ -8,6 +8,7 @@ extension MeetingPaths {
 }
 
 public struct AnchoredText: Codable, Equatable, Sendable {
+  public let insight: MeetingInsight?
   public let text: String
   public let anchor: TranscriptAnchor?
   public let evidence: SummaryEvidenceMark?
@@ -15,10 +16,12 @@ public struct AnchoredText: Codable, Equatable, Sendable {
 
   public init(
     text: String,
+    insight: MeetingInsight? = nil,
     anchor: TranscriptAnchor? = nil,
     evidence: SummaryEvidenceMark? = nil,
     revision: SummaryRevisionTrace? = nil
   ) {
+    self.insight = insight
     self.text = text
     self.anchor = anchor
     self.evidence = evidence

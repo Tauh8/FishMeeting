@@ -23,8 +23,18 @@ final class MeetingPromptPanelController {
   private(set) lazy var panel: NSPanel = makePanel()
   private var isLoaded = false
   private var screenObserver: AnyCancellable?
+  private var projectLayout: AnyCancellable?
 
   init() {
+    projectLayout = Publishers.CombineLatest3(
+      model.$choosingProject.removeDuplicates(), model.$choosingWindow.removeDuplicates(),
+      model.$selectedWindow.removeDuplicates()
+    ).sink { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.isShowingAny else { return }
+        self.layout()
+      }
+    }
     // 拔显示器、改分辨率：有提醒时重排回顶部居中，不能留在屏外（结束提醒不会自己消失）。
     screenObserver = NotificationCenter.default
       .publisher(for: NSApplication.didChangeScreenParametersNotification)
@@ -45,7 +55,10 @@ final class MeetingPromptPanelController {
 
   func bindActions(_ controller: MeetingDetectionController?) {
     guard let controller else {
-      model.onStart = {}
+      model.onStart = { _, _ in }
+      model.loadProjects = { [] }
+      model.autoPicture = { false }
+      model.prompt = nil
       model.onIgnore = {}
       model.onNever = {}
       model.onEnd = {}
@@ -55,7 +68,13 @@ final class MeetingPromptPanelController {
       model.onScopeDismiss = {}
       return
     }
-    model.onStart = { [weak controller] in controller?.startRecording() }
+    model.loadProjects = { [weak controller] in await controller?.availableProjects() ?? [] }
+    model.autoPicture = { [weak controller] in
+      controller?.preferences.features.contains(.autoPicture) == true && !MeetingPicture.shared.active
+    }
+    model.onStart = { [weak controller, weak model] info, project in
+      controller?.startRecording(project: project, for: info, pictureID: model?.selectedWindow)
+    }
     model.onIgnore = { [weak controller] in controller?.ignore() }
     model.onNever = { [weak controller] in controller?.neverRemind() }
     model.onEnd = { [weak controller] in controller?.endRecording() }

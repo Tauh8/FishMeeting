@@ -268,6 +268,9 @@ public final class RecordingSession: ObservableObject {
   @Published public private(set) var canSwitchLanguageLive = false
   @Published public private(set) var issue: RecordingSessionIssue?
   @Published public private(set) var liveSegments: [TranscriptSegment] = []
+  private let finalSpeech = PassthroughSubject<TranscriptSegment, Never>()
+  public var finalizedSpeech: AnyPublisher<TranscriptSegment, Never> { finalSpeech.eraseToAnyPublisher() }
+  public var hasLiveTranscriber: Bool { transcriberEngine != nil }
 
   /// 会中每次解码的非持久观察(引擎支持时)。结果任务收到观察、经幻听过滤后立即在主线程同步送出,
   /// 带 segment 的观察先于该 segment 的写盘等待与 `liveSegments` 更新发出:订阅方(点名提醒)按收到时刻
@@ -408,6 +411,7 @@ public final class RecordingSession: ObservableObject {
   /// 本场开会时定的 Pro 计划、会中速记的 providerID,以及引擎 stop 返回时的报告与记录(散会写盘与账本用)。
   private var liveProPlan: LiveProPlan = .off
   private var liveTranscriberProviderID: String?
+  package let dictionaryStore: DictionaryStore
   private let liveAPIKey: @MainActor (RoleProviderBinding) throws -> String?
   // Keep the selected channel stable through sleep/resume without serializing credentials.
   private var currentSpeechKey: String?
@@ -511,6 +515,7 @@ public final class RecordingSession: ObservableObject {
   private var captureInterruptions: [CaptureInterruption] = []
   /// 本场会中出过的问题(会中速记、麦克风静音、系统声音),散会时写进 meeting.json。
   private var inMeetingFailures = InMeetingFailureLog()
+  private var retryIssues: [AudioSource: UUID] = [:]
   /// stop 尾部派发的完备度落盘任务(utility 级 detached,stop 不等它,异步性保留)。
   /// 废弃路径删目录前必须收敛它:重载下该任务可被推迟进删除窗口,atomic 写
   /// completeness.json 与 removeItem 互撞 → 废弃失败(08-20 高负载 3/30 实证)。
@@ -551,6 +556,7 @@ public final class RecordingSession: ObservableObject {
     inputDeviceMonitor: AudioInputDeviceMonitor? = nil,
     microphoneInputSettings: MicrophoneInputSettings? = nil,
     verificationMicrophoneWaiter: (@Sendable () async -> Void)? = nil,
+    dictionaryStore: DictionaryStore = DictionaryStore(),
     liveAPIKey: @escaping @MainActor (RoleProviderBinding) throws -> String? = { _ in nil },
     transcriberFactory: @escaping @Sendable (String) throws -> any TranscriberEngine = {
       try TranscriberEngineFactory().make(providerID: $0)
@@ -578,6 +584,7 @@ public final class RecordingSession: ObservableObject {
     self.inputDeviceMonitor = inputDeviceMonitor ?? AudioInputDeviceMonitor()
     self.microphoneInputSettings = microphoneInputSettings ?? MicrophoneInputSettings()
     self.verificationMicrophoneWaiter = verificationMicrophoneWaiter
+    self.dictionaryStore = dictionaryStore
     self.liveAPIKey = liveAPIKey
     self.transcriberFactory = transcriberFactory
     self.proTranscriberFactory = proTranscriberFactory
@@ -828,20 +835,21 @@ public final class RecordingSession: ObservableObject {
   /// 归不归自己,不能只看调用返回时的相位(agent-reliability 票 29)。
   @discardableResult
   public func start(
-    title: String = "会议",
+    title: String = "",
     language: MeetingLanguage,
     providers: [RoleProviderBinding],
     systemAudioProcessIDs: [pid_t]? = nil,
     sourceApp: MeetingCallInfo? = nil,
     systemAudioFamily: (any AppFamilyProcessSource)? = nil,
-    livePro: LiveProPlan = .off
+    livePro: LiveProPlan = .off,
+    project: String? = nil
   ) async -> Bool {
     var claimedGeneration: UInt64?
     await performStart(
       title: title, language: language, providers: providers,
       systemAudioProcessIDs: systemAudioProcessIDs, sourceApp: sourceApp,
       systemAudioFamily: systemAudioFamily, livePro: livePro,
-      claimedGeneration: &claimedGeneration)
+      project: project, claimedGeneration: &claimedGeneration)
     return claimedGeneration != nil && claimedGeneration == recordingGeneration
       && phase == .recording
   }
@@ -855,6 +863,7 @@ public final class RecordingSession: ObservableObject {
     sourceApp: MeetingCallInfo?,
     systemAudioFamily: (any AppFamilyProcessSource)?,
     livePro: LiveProPlan,
+    project: String?,
     claimedGeneration: inout UInt64?
   ) async {
     // 暂停中开新会议:先按「结束记录」收掉暂停的那场(结束时间取睡前),再开新的一场。
@@ -923,6 +932,7 @@ public final class RecordingSession: ObservableObject {
     _ = tapPeakProbe.drain()
     issue = nil
     inMeetingFailures.reset()
+    retryIssues.removeAll()
     partialCaptureNotice = nil
     currentRecord = nil
     currentMeetingDirectory = nil
@@ -992,7 +1002,7 @@ public final class RecordingSession: ObservableObject {
       let record = try store.createMeeting(
         title: title,
         language: language,
-        providers: providers
+        providers: providers, project: project
       )
       logStartupStage("createMeeting")
       currentRecord = record
@@ -1498,6 +1508,7 @@ public final class RecordingSession: ObservableObject {
       // 留痕不挡结束流程。
       _ = try? store.recordInMeetingFailures(inMeetingFailures.records, at: record.paths)
       inMeetingFailures.reset()
+      retryIssues.removeAll()
       logger.info(
         "双路录音完成：\(record.paths.directory.path, privacy: .public)"
       )
@@ -3530,7 +3541,10 @@ public final class RecordingSession: ObservableObject {
   ) throws -> (any TranscriberEngine, AsyncStream<LiveDecodeObservation>?) {
     let engine: any TranscriberEngine
     if providerID == DoubaoRealtimeEngine.providerID {
-      engine = try DoubaoRealtimeEngine(apiKey: currentSpeechKey ?? "", archive: replay, options: currentSpeechOptions)
+      engine = try DoubaoRealtimeEngine(
+        apiKey: currentSpeechKey ?? "", archive: replay, options: currentSpeechOptions,
+        keywords: (try? dictionaryStore.hotwords(for: currentRecord?.metadata.project)) ?? [],
+        meetingHash: currentRecord.map { MeetingDiagnosticsPackageExporter.meetingHash(for: $0.metadata.id) })
     } else if case .pro(let modelURL) = liveProPlan, providerID == LocalModelKnownIDs.qwenProvider {
       engine = try proTranscriberFactory(providerID, modelURL)
     } else {
@@ -3738,8 +3752,16 @@ public final class RecordingSession: ObservableObject {
       inMeetingFailures.noteTranscription(detail, source: source)
       guard phase == .recording || phase == .starting else { return }
       let label = source == .me ? "麦克风" : "系统声音"
-      issue = RecordingSessionIssue(
-        title: "豆包速记 · " + label, message: detail.message + "。本地录音继续保存。", settingsDestination: nil)
+      let retrying = detail == .connection || detail == .invalidResponse
+      let message = retrying ? "正在恢复转写并补传未定稿的音频" : detail.message
+      let notice = RecordingSessionIssue(
+        title: "豆包速记 · " + label, message: message + "。本地录音继续保存。", settingsDestination: nil)
+      if retrying { retryIssues[source] = notice.id }
+      issue = notice
+    case .cloudRecovered(let source):
+      if let id = retryIssues.removeValue(forKey: source), id == issue?.id {
+        issue = nil
+      }
     case .fellBackToStandard(let callIndex, _):
       logger.notice("会中速记已改用标准识别(第 \(callIndex, privacy: .public) 次 GPU 调用)")
       guard phase == .recording, liveEngineNotice == nil else { return }
@@ -3760,6 +3782,7 @@ public final class RecordingSession: ObservableObject {
       }
     }
 
+    if segment.isFinal, phase == .recording, sleepPause == nil { finalSpeech.send(segment) }
     liveSegments.append(segment)
     liveSegments.sort {
       if $0.t0 != $1.t0 {

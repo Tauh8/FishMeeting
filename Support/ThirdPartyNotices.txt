@@ -1122,3 +1122,9 @@ https://github.com/lobehub/lobe-icons
 Copyright (c) 2023 LobeHub
 MIT License, see ThirdPartyLicenses/LobeHub-Icons-LICENSE.txt
 Provider marks belong to their respective owners.
+
+--------------------------------------------------------------------------------
+3D-Speaker ERes2NetV2 Chinese speaker verification (iic/speech_eres2netv2_sv_zh-cn_16k-common)
+Apache License 2.0 (see ThirdPartyLicenses/ERes2NetV2-LICENSE.txt)
+https://www.modelscope.cn/models/iic/speech_eres2netv2_sv_zh-cn_16k-common
+ONNX conversion from https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models

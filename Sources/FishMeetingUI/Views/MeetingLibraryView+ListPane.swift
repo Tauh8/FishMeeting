@@ -23,6 +23,15 @@ extension MeetingLibraryView {
         librarySearchRow
           .frame(maxWidth: Tokens.V1.Size.sideWidth)
         Spacer(minLength: Tokens.V1.Space.xs)
+        Button { showsInsights = true } label: {
+          Label("项目知识库", systemImage: "books.vertical")
+        }.buttonStyle(.v1Outline).fixedSize()
+          .sheet(isPresented: $showsInsights) {
+            InsightLibrary(meetings: model.meetings) { item, time in
+              openMeetingPage(item)
+              if let time, item.hasAuthoritativeTranscript { model.jumpToTranscript(time) }
+            }
+          }
         Button {
           projectRequest = LibraryProjectRequest()
         } label: {

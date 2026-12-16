@@ -166,6 +166,13 @@ private struct PendingSlowCommit {
 /// 已有话题与速记都保留。
 @MainActor
 public final class LiveSummaryFeed: SummaryFeed {
+  public weak var reminderTool: MeetingReminderTool?
+
+  public func canCheckReminders(in directory: URL) -> Bool {
+    isActive && !isPaused && meetingPaths?.directory.standardizedFileURL == directory.standardizedFileURL
+      && (try? clientResolver(.fastSummary)) != nil
+  }
+
   public typealias ClientResolver = () throws -> any LLMClient
   /// 三路配置的生产入口:快、慢各自解析;标记提炼明确继承快路。
   public typealias LaneClientResolver = (LLMLane) throws -> any LLMClient
@@ -265,6 +272,13 @@ public final class LiveSummaryFeed: SummaryFeed {
   private let postMeetingTasks: PostMeetingTaskCoordinator
 
   private var meetingPaths: MeetingPaths?
+  package var insightDirectory: URL? { meetingPaths?.directory }
+  private var recentTags: [String]?
+  private var recentProject: String?
+  private var usedSlides = Set<Int>()
+  private let liveImagesEnabled: () -> Bool
+  private let visionResolver: (() throws -> (any LLMClient)?)?
+  @Published package private(set) var slideNotice: String?
   private var meetingStartedAt: Date?
   /// 本场会中总结出过的失败,散会时写进 meeting.json,会后会议页据此留一行。
   private var inMeetingFailures = InMeetingFailureLog()
@@ -332,12 +346,16 @@ public final class LiveSummaryFeed: SummaryFeed {
 
   public init(
     laneClientResolver: @escaping LaneClientResolver,
+    visionResolver: (() throws -> (any LLMClient)?)? = nil,
+    liveImagesEnabled: @escaping () -> Bool = { UserDefaults.standard.bool(forKey: "FishMeeting.liveImages") },
     laneFailureContextResolver: ((LLMLane) -> LLMFailureContext)? = nil,
     cadence: SummaryCadenceConfiguration = SummaryCadenceConfiguration(),
     meetingStore: MeetingStore = MeetingStore(),
     dictionaryStore: DictionaryStore = DictionaryStore(),
     postMeetingTasks: PostMeetingTaskCoordinator
   ) {
+    self.visionResolver = visionResolver
+    self.liveImagesEnabled = liveImagesEnabled
     self.clientResolver = laneClientResolver
     self.failureContextResolver = laneFailureContextResolver
     self.cadence = cadence
@@ -769,6 +787,10 @@ public final class LiveSummaryFeed: SummaryFeed {
       topics.removeAll { fastTopicSeatIDs.contains($0.id) }
       fastTopicSeatIDs.removeAll()
       hasPublishedSlowSummary = false
+      usedSlides.removeAll()
+      recentTags = nil
+      recentProject = nil
+      slideNotice = nil
       topicReferences.removeAll()
       topicTouchedRound.removeAll()
       topicFirstCovered.removeAll()
@@ -989,6 +1011,7 @@ public final class LiveSummaryFeed: SummaryFeed {
     else {
       return .normalCadence
     }
+    let batch = reminderTool?.batch(in: meetingPaths?.directory, segments: selected)
     let previousFailure = self[.fast].failure
     var failureStage = SummaryFailureStage.request
     var failureContext =
@@ -1005,14 +1028,14 @@ public final class LiveSummaryFeed: SummaryFeed {
         client: client,
         purpose: "fastSummary",
         request: LLMRequest(
-          systemPrompt: Self.fastSystemPrompt(dictionaryEntries: entries),
+          systemPrompt: Self.fastSystemPrompt(dictionaryEntries: entries) + (batch?.instructions ?? ""),
           userPrompt: """
             这是最近约 \(Int(cadence.fastWindow)) 秒的会议速记。按上面五条纪律，
             生成最多 3 条动作级概括，只写素材里真实说出口的确认、承诺、追问或反对。
             「我」没有实质发言就不要出现「我」，也不要交代谁没说话。
 
             \(Self.transcriptPrompt(selected))
-            """,
+            """ + (batch?.conditions ?? ""),
           expectsJSON: true
         ),
         progressTimeout: cadence.requestTimeout
@@ -1059,6 +1082,10 @@ public final class LiveSummaryFeed: SummaryFeed {
         )
         return .normalCadence
       }
+      if let batch, !isPaused, let paths = meetingPaths, let metadata = try? meetingStore.read(from: paths) {
+        reminderTool?.apply(batch, data: Self.jsonData(from: response.text), segments: selected,
+                            policy: ExclusionPolicy(metadata: metadata))
+      }
       let covered = min(maximumTime, max(0, parsed.coveredUntil))
       if !hasPublishedSlowSummary, let context = parsed.context {
         topics = upsertingCurrentTopic(
@@ -1094,6 +1121,9 @@ public final class LiveSummaryFeed: SummaryFeed {
       }
       return .normalCadence
     } catch {
+      if let batch, isAttemptCurrent(token), !isPaused {
+        reminderTool?.apply(batch, data: nil, segments: selected, policy: .none)
+      }
       return settleAttemptFailure(
         error,
         lane: .fast,
@@ -1182,14 +1212,27 @@ public final class LiveSummaryFeed: SummaryFeed {
       let closedTopics = promptTopics.filter { !openIDs.contains($0.id) }
       lastSlowPromptGroups = (openIDs.count, closedTopics.count)
       let openTopics = promptTopics.filter { openIDs.contains($0.id) }
-      let response = try await completeWithTimeout(
-        client: client,
-        purpose: "slowSummary",
-        request: LLMRequest(
-          systemPrompt: Self.slowSystemPrompt(dictionaryEntries: entries),
+      let seen = usedSlides
+      let project = usagePaths.flatMap { try? meetingStore.read(from: $0).project }
+      let previous = project == recentProject ? recentTags : nil
+      let include = liveImagesEnabled()
+      if !include { slideNotice = nil }
+      let (context, pages) = await Task.detached(priority: .utility) {
+        let context = InsightContext.forModel(usagePaths, topics: promptTopics, previous: previous)
+        let pages = usagePaths.map { paths in
+          include && !context.failed ? Array(MeetingSlides.pages(paths.directory, excluded: context.excluded)
+            .lazy.filter { !seen.contains($0.ms) && Double($0.ms) <= maximumTime * 1000 }.prefix(9)) : []
+        } ?? []
+        return (context, pages)
+      }.value
+      guard isAttemptCurrent(token) else { return .normalCadence }
+      recentTags = context.historical
+      recentProject = project
+      let request = LLMRequest(
+          systemPrompt: Self.slowSystemPrompt(dictionaryEntries: entries) + "\n" + context.prompt(live: true),
           userPrompt: """
             上一版话题块（进行中话题，含全文）：
-            \(Self.previousTopicsJSON(openTopics, references: topicReferences, hints: broadTopicHints(for: openTopics)))
+            \(Self.previousTopicsJSON(openTopics, references: topicReferences, hints: broadTopicHints(for: openTopics), context: context))
 
             已收尾话题（只有编号、标题、时间段，没有要点；新讨论接回其中某个话题时写它的 ref，bullets 只写新增要点）：
             \(Self.closedTopicsPrompt(closedTopics, references: topicReferences))
@@ -1203,9 +1246,35 @@ public final class LiveSummaryFeed: SummaryFeed {
             \(Self.transcriptPrompt(selected))
             """,
           expectsJSON: true
-        ),
-        progressTimeout: cadence.requestTimeout
-      )
+        )
+      let response: LLMResponse
+      var slideTimes = Set<String>()
+      if pages.isEmpty || !liveImagesEnabled() {
+        response = try await completeWithTimeout(client: client, purpose: "slowSummary", request: request,
+                                                progressTimeout: cadence.requestTimeout)
+      } else {
+        do {
+          let vision = try visionResolver?()
+          let job = SlideMinutes(request: request, language: .chinese, progress: { _ in },
+                                 separateVision: vision != nil) { [weak self] input, final in
+            guard let self else { throw CancellationError() }
+            return try await self.sendSlideRequest(input, final: final, client: final ? client : vision ?? client,
+                                                   paths: usagePaths)
+          }
+          response = try await job.generate(pages: pages)
+          guard isAttemptCurrent(token) else { return .normalCadence }
+          slideNotice = nil
+          slideTimes = Set(pages.map(\.time))
+        } catch {
+          try Task.checkCancellation()
+          guard isAttemptCurrent(token) else { return .normalCadence }
+          guard SlideRequestError.classify(error) != nil || error is VisionUnavailable ||
+                error is ProviderRuntimeConfigurationError || error is ProviderChannelError else { throw error }
+          slideNotice = "本轮仅整理文字，请检查看图模型"
+          response = try await completeWithTimeout(client: client, purpose: "slowSummary", request: request,
+                                                  progressTimeout: cadence.requestTimeout)
+        }
+      }
       guard isAttemptCurrent(token) else {
         logRecovery(
           lane: .slow,
@@ -1225,7 +1294,7 @@ public final class LiveSummaryFeed: SummaryFeed {
           segments: selected,
           existing: topics.filter { !fastTopicSeatIDs.contains($0.id) },
           existingActions: actionItems,
-          referenceIDs: referenceIDs
+          referenceIDs: referenceIDs, context: context, slideTimes: slideTimes
         )
       } catch {
         guard !Self.looksLikeJSON(response.text) else {
@@ -1281,6 +1350,7 @@ public final class LiveSummaryFeed: SummaryFeed {
         return .normalCadence
       }
       let covered = min(maximumTime, max(0, parsed.coveredUntil))
+      usedSlides.formUnion(pages.map(\.ms))
       pendingSlowCommit = PendingSlowCommit(
         topics: parsed.topics,
         actionItems: parsed.actionItems,
@@ -1312,6 +1382,28 @@ public final class LiveSummaryFeed: SummaryFeed {
 
   /// fast/slow 的流式 client 按解码进展续期；未显式选择者保留单轮总时限。
   /// 旧调用仍受调用方 cancellation 与完整 attempt token 约束。
+  private struct VisionUnavailable: Error {}
+
+  private func sendSlideRequest(_ request: LLMRequest, final: Bool, client: any LLMClient,
+                                paths: MeetingPaths?) async throws -> LLMResponse {
+    try Task.checkCancellation()
+    guard meetingPaths?.directory == paths?.directory else { throw CancellationError() }
+    guard liveImagesEnabled() else { throw VisionUnavailable() }
+    do {
+      let response = try await completeWithTimeout(client: client,
+        purpose: final ? "slowSummary" : "liveVision", request: request, progressTimeout: cadence.requestTimeout)
+      if !final { recordUsage(response, client: client, paths: paths) }
+      return response
+    } catch {
+      if SlideRequestError.classify(error) == nil {
+        if !final { throw VisionUnavailable() }
+        if !request.jpegImages.isEmpty, case HTTPTransportError.unsuccessfulStatus(let status, _) = error,
+           status == 400 || status == 422 { throw VisionUnavailable() }
+      }
+      throw error
+    }
+  }
+
   private func completeWithTimeout(
     client: any LLMClient,
     purpose: String,
@@ -1753,7 +1845,8 @@ public final class LiveSummaryFeed: SummaryFeed {
   /// 词典与会后纪要同一来源(`~/FishMeeting/词典.txt`)。每轮现读:会议中途新加的专名
   /// 下一轮就能生效,文件只有几百字节。(纠错机制已按用户拍板移除,词典即人物名册+术语表。)
   private func dictionaryEntries() -> [DictionaryEntry] {
-    (try? dictionaryStore.loadEntries()) ?? []
+    let project = meetingPaths.flatMap { try? meetingStore.read(from: $0).project }
+    return (try? dictionaryStore.loadEntries(for: project)) ?? []
   }
 
   /// 用量的 lane 取自调用开始时的配置快照,运行中改设置不会重标本次调用。
@@ -2406,10 +2499,9 @@ extension LiveSummaryFeed {
         "title":"...",
         "timeRange":"HH:MM–HH:MM",
         "isCurrent":false,
-        "annotations":[{"kind":"highlight|convergence|inProgress","label":"...","anchor":"HH:MM:SS"}],
         "bullets":[{
           "text":"...",
-          "annotations":[{"kind":"highlight|revision|disagreement|convergence|toVerify"}],
+          "insight":{"section":"...","tags":[]},
           "revision":{"originalText":"原说法","reason":"修正原因","revisedAt":"HH:MM:SS"},
           "disagreement":{
             "status":"open|resolved",
@@ -2472,7 +2564,7 @@ extension LiveSummaryFeed {
        currentRef 省略时沿用上一轮当前话题；不要为标记当前话题额外复制一个块。
     5. 当前话题只由顶层 currentRef 决定，不要求它排在 blocks 最后；isCurrent 可省略，
        写了就必须与 currentRef 指向同一话题，其他块写 false。当前话题本轮没有变化时不必为它输出块。
-    6. 更新既有要点的状态（annotations、disagreement、revision，例如分歧由 open 变 resolved）：
+    6. 更新既有要点的状态（insight、disagreement、revision，仅明确采纳并有来源时间时才能标记 resolved）：
        在带 ref 的块里原样重发该要点的完整文字并带上新的字段；程序按文字识别同一条要点，
        保留原位置，只更新这些字段。文字不同则视为新要点，追加在后面。
     完整示例（只演示身份、增量与话题粒度；sourceRefs 索引来自该轮新增速记）：
@@ -2620,12 +2712,13 @@ extension LiveSummaryFeed {
   }
 
   fileprivate static func previousTopicsJSON(
-    _ topics: [SummaryTopic], references: [UUID: String], hints: [UUID: String] = [:]
+    _ topics: [SummaryTopic], references: [UUID: String], hints: [UUID: String] = [:], context: InsightContext = InsightContext()
   ) -> String {
     struct PromptTopic: Encodable {
       let title: String
       let timeRange: String
       let bullets: [String]
+      let labels: [[String]]
       /// 没有图时整个键省略,不写 null——`viz: null` 在输出侧是「移除」的意思,
       /// 输入侧也不要让它出现在没有图的话题上。
       let viz: PromptVisualization?
@@ -2645,6 +2738,7 @@ extension LiveSummaryFeed {
             title: topic.title,
             timeRange: topic.timeRangeLabel,
             bullets: topic.bullets.map(\.text.plainText),
+            labels: topic.bullets.map { context.tags(InsightPoint($0)).map(\.name) },
             viz: topic.visualizations.first.map(vizSkeleton),
             hint: hints[topic.id]
           ))
@@ -2866,7 +2960,7 @@ extension LiveSummaryFeed {
     segments: [TranscriptSegment],
     existing: [SummaryTopic],
     existingActions: [SummaryActionItem],
-    referenceIDs: [String: UUID]
+    referenceIDs: [String: UUID], context: InsightContext = InsightContext(), slideTimes: Set<String> = []
   ) throws -> SlowParseResult {
     guard
       let data = jsonData(from: text),
@@ -2994,23 +3088,25 @@ extension LiveSummaryFeed {
             .first { $0.bulletIndex == index }?
             .segmentIndexes ?? []
           let hydratedReference = sourceReference(indexes: indexes, segments: segments)
+          var detail = wire.insight?.validated(evidence: hydratedReference != nil || existingBullet?.sourceRef != nil,
+            slides: slideTimes, rules: context.rules) ?? existingBullet?.insight
+          if let old = existingBullet?.insight, detail?.slide == nil, wire.insight?.slide == nil {
+            detail?.slide = old.slide
+            detail?.caption = old.caption
+          }
           return SummaryBullet(
             id: existingBullet?.id ?? UUID(),
             text: .plain(bulletText),
+            insight: detail,
             sourceRef: hydratedReference ?? existingBullet?.sourceRef,
-            annotations: wire.annotations.map(makeAnnotations)
-              ?? existingBullet?.annotations
-              ?? [],
+            annotations: [],
             revision: wire.revision.flatMap(makeRevision)
               ?? existingBullet?.revision,
             disagreement: wire.disagreement.flatMap(makeDisagreement)
               ?? existingBullet?.disagreement
           )
         }
-        var annotations =
-          block.annotations.map(makeAnnotations)
-          ?? existingTopic?.annotations
-          ?? []
+        var annotations = [SummaryAnnotation]()
         if block.isCurrent == true,
           !annotations.contains(where: { $0.kind == .inProgress })
         {
@@ -3248,6 +3344,7 @@ extension LiveSummaryFeed {
         result[index] = SummaryBullet(
           id: old.id,
           text: old.text,
+          insight: bullet.insight ?? old.insight,
           sourceRef: bullet.sourceRef ?? old.sourceRef,
           annotations: bullet.annotations,
           revision: bullet.revision ?? old.revision,
@@ -3512,7 +3609,8 @@ extension LiveSummaryFeed {
     }
     guard !positions.isEmpty else { return nil }
     let status: SummaryDisagreementStatus =
-      wire.status?.lowercased() == "resolved" ? .resolved : .open
+      wire.status?.lowercased() == "resolved" && sanitizedOptional(wire.resolution) != nil
+      && makeAnchor(wire.resolvedAt)?.seconds != nil ? .resolved : .open
     return SummaryDisagreement(
       status: status,
       positions: positions,
@@ -3933,12 +4031,14 @@ private struct FastWire: Decodable {
 }
 
 private struct BulletWire: Decodable {
+  var insight: MeetingInsight?
   let text: String
   let annotations: [AnnotationWire]?
   let revision: RevisionWire?
   let disagreement: DisagreementWire?
 
   private enum CodingKeys: String, CodingKey {
+    case insight
     case text
     case annotations
     case revision
@@ -3955,6 +4055,7 @@ private struct BulletWire: Decodable {
     }
     let container = try decoder.container(keyedBy: CodingKeys.self)
     text = try container.decode(String.self, forKey: .text)
+    insight = try? container.decode(MeetingInsight.self, forKey: .insight)
     annotations = try? container.decode([AnnotationWire].self, forKey: .annotations)
     revision = try? container.decode(RevisionWire.self, forKey: .revision)
     disagreement = try? container.decode(DisagreementWire.self, forKey: .disagreement)

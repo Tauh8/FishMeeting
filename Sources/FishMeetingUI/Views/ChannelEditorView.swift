@@ -178,7 +178,7 @@ public struct ChannelEditorView: View {
     persistedChannel != nil && !secretDigest.isAccessible && !hostChanged
   }
   private var credentialPlaceholder: String {
-    if needsKeyAccess { return "允许访问钥匙串后可使用已存密钥" }
+    if needsKeyAccess { return "本机密钥暂不可用" }
     return storedKey ? "留空保留当前密钥" : "粘贴 API Key"
   }
 
@@ -261,7 +261,7 @@ public struct ChannelEditorView: View {
           .buttonStyle(.v1Outline)
           .disabled(fetchTask != nil || !canProbe)
           .help(canProbe ? "只请求模型目录，不发送对话" :
-                  (needsKeyAccess ? "请先允许访问钥匙串" : "请先填写服务地址和 API Key"))
+                  (needsKeyAccess ? "请先检查本机密钥文件" : "请先填写服务地址和 API Key"))
           .runtimeAccessibilityIdentifier("settings.channel.editor.fetch-models")
         }
       }
@@ -308,7 +308,7 @@ public struct ChannelEditorView: View {
         if let channel = persistedChannel, let service = settingsStore.chatGPTPlan, secretDigest.isAccessible {
           ChatGPTAccountSection(channel: channel, settingsStore: settingsStore, service: service)
         } else {
-          Text(persistedChannel == nil ? "添加并继续后，登录 ChatGPT 账户即可获取模型列表。" : "允许访问钥匙串后管理账户。")
+          Text(persistedChannel == nil ? "添加并继续后，登录 ChatGPT 账户即可获取模型列表。" : "读取本机凭证后可管理账户。")
             .foregroundStyle(Tokens.V1.Color.ink3)
         }
       } else {
@@ -338,7 +338,7 @@ public struct ChannelEditorView: View {
             .disabled(needsKeyAccess)
         } accessory: {
           if needsKeyAccess {
-            Label("钥匙串未授权", systemImage: "lock.fill")
+            Label("本机密钥暂不可用", systemImage: "lock.fill")
               .font(.caption).foregroundStyle(Tokens.V1.Color.ink3)
           } else if storedKey, let channel = persistedChannel,
              let suffix = secretDigest.suffix(slot: .apiKey, forChannel: channel) {
@@ -414,16 +414,16 @@ public struct ChannelEditorView: View {
       if let message = saveError ?? keyFailure { notice(message).padding(.horizontal, 24) }
       HStack(spacing: 10) {
         if !secretDigest.isAccessible, let requestAccess {
-          Label("保存前需访问钥匙串", systemImage: "lock").font(.system(size: 12))
+          Label("无法读取本机凭证", systemImage: "lock").font(.system(size: 12))
             .foregroundStyle(Tokens.V1.Color.ink3)
-          Button(requestingAccess ? "等待授权…" : "允许访问", action: requestAccess)
+          Button(requestingAccess ? "正在读取…" : "重试读取", action: requestAccess)
             .buttonStyle(.v1Outline).disabled(requestingAccess)
         } else if tab == .models && !isChatGPTAccount {
           Text(models.isEmpty ? "请至少选择一个模型" : "已选 \(models.count) 个模型")
             .font(.system(size: 12)).foregroundStyle(Tokens.V1.Color.ink3)
           Button(canProbe ? "返回连接设置" : "填写连接信息") { tab = .connection }.buttonStyle(.textAction)
         } else {
-          Label(isChatGPTAccount ? "通过 ChatGPT 账户授权" : "密钥仅保存在此 Mac 的钥匙串中", systemImage: "lock")
+          Label(isChatGPTAccount ? "ChatGPT 登录凭证以明文保存在此 Mac 上" : "密钥以明文保存在此 Mac 上", systemImage: "lock")
             .font(.system(size: 12)).foregroundStyle(Tokens.V1.Color.ink3)
         }
         Spacer(minLength: 6)

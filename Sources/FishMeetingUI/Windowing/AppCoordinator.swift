@@ -162,6 +162,12 @@ public final class AppCoordinator: ObservableObject {
   private var libraryRescanHandler: (() -> Void)?
   public var hasPendingLibraryCommand: Bool { pendingLibraryCommand != nil }
   private var pendingStartMeetingRequest = false
+  // nil is a normal shortcut. An empty value explicitly means no project on the prompt.
+  private var pendingPromptProject: String?
+  func consumePromptProject() -> String? {
+    defer { pendingPromptProject = nil }
+    return pendingPromptProject
+  }
   private var pendingEndMeetingRequest = false
   private var pendingEndMeetingChoiceRequest = false
   private var pendingDiscardMeetingRequest = false
@@ -294,11 +300,17 @@ public final class AppCoordinator: ObservableObject {
     registerRecordingSession(recordingSession)
     promptStartServices = (providerSettings, modelAssetManager, defaults)
     let controller = MeetingDetectionController(
-      monitor: monitor ?? MicrophoneUsageMonitor(lookup: WorkspaceRunningAppLookup()),
+      monitor: monitor ?? MicrophoneUsageMonitor(lookup: WorkspaceRunningAppLookup(),
+                                                    windowProvider: WorkspaceMeetingWindows()),
       recordingSession: recordingSession,
       preferences: meetingDetectionPreferences,
       actions: .init(
-        start: { [weak self] info in await self?.startRecordingFromPrompt(info) },
+        startWithProject: { [weak self] info, project in
+          await self?.startRecordingFromPrompt(info, project: project)
+        },
+        projects: { [weak self, dictionary = recordingSession.dictionaryStore] in
+          await self?.detectedMeetingProjects(dictionary: dictionary) ?? []
+        },
         // 胶囊已经给了「结束记录 / 继续记录 / 废弃」三个选择,不再叠一层结束选择。
         end: { [weak self] in self?.requestEndMeetingFromPrompt() },
         discard: { [weak self] in self?.requestDiscardMeeting() },
@@ -316,11 +328,25 @@ public final class AppCoordinator: ObservableObject {
     defaults.set(MeetingLanguage.auto.rawValue, forKey: "fishmeeting.meeting.language")
   }
 
+  /// The main window may never have opened the library. Include saved project
+  /// dictionaries and meetings even in that case, without reading files on the UI thread.
+  private func detectedMeetingProjects(dictionary: DictionaryStore) async -> [String] {
+    let directory = todoPage.tagDirectory
+    directory.refreshCreatedProjects()
+    let known = directory.projects(for: "")
+    return await Task.detached(priority: .userInitiated) { [meetingStore] in
+      let recorded = meetingStore.listMeetings().compactMap { $0.metadata.project }
+      var seen = Set<String>()
+      return (known + recorded + dictionary.savedProjects()).compactMap(DictionaryStore.project)
+        .filter { seen.insert(DictionaryStore.projectKey($0)).inserted }
+    }.value
+  }
+
   /// 由提醒开始记录：**不把主窗弹到前台**（owner 2026-09-30），不读首页草稿，标题用默认「会议」，
   /// 语言取首页同一个偏好键，提供商与本机模型门槛和主窗「开始记录」一致。
   /// 本机模型没就绪时没法在后台静默开始，退回常规入口（唤起主窗显示准备状态）。
   /// 被确认的会议 App 记在录制会话上（`RecordingSession.sourceApp`），系统声只录它的进程家族。
-  func startRecordingFromPrompt(_ info: MeetingCallInfo) async {
+  func startRecordingFromPrompt(_ info: MeetingCallInfo, project: String? = nil) async {
     guard let session = recordingSession, let services = promptStartServices else { return }
     // 整场暂停中(主动暂停时开始提醒照常出):先按「结束记录」收掉暂停那场,再开新的一场。
     let endsPausedMeeting = session.phase == .recording && session.sleepPause != nil
@@ -349,21 +375,27 @@ public final class AppCoordinator: ObservableObject {
       }
       // 由提醒开始的记录只录被确认 App 家族的系统声（浏览器即整个浏览器）；手动开始仍是全局 tap。
       // 本场语言由 start 写入 RecordingSession。成功才把偏好写回 auto；模型未就绪走下面的 case，不写回。
-      await session.start(
-        title: "会议", language: language, providers: bindings, sourceApp: info,
+      let picture = info.windows.first { $0.id == info.pictureID && $0.bundle == info.app.key }
+      let source = MeetingCallInfo(app: info.app, startedAt: info.startedAt)
+      let started = await session.start(
+        title: "", language: language, providers: bindings, sourceApp: source,
         systemAudioFamily: promptFamilySource
           ?? SystemAppFamilyProcessSource(lookup: WorkspaceRunningAppLookup()),
         livePro: services.modelAssets.liveProPlan(
           proModeEnabled: services.providerSettings.liveProModeEnabled,
-          liveProviderID: providerID))
-      if session.phase == .recording {
+          liveProviderID: providerID),
+        project: project)
+      if started {
+        if let picture {
+          MeetingPicture.shared.link(picture, session: session)
+        }
         resetMeetingLanguagePreference(defaults: services.defaults)
       } else if session.phase == .failed {
         // 后台开始失败时没有别的回执：主窗的横幅是用户唯一能看到原因的地方（同 issue #28 的考虑）。
         showMainWindow()
       }
     case .waitForLocalCheck, .showPreparation, .configurationFailed:
-      requestStartMeeting()
+      requestStartMeeting(promptProject: project ?? "")
     }
   }
 
@@ -581,13 +613,16 @@ public final class AppCoordinator: ObservableObject {
   /// 但**必须保留 `activateMainWindow()`**:主窗工具栏两处主按钮早就把 `.stopping` 画成
   /// 禁用的「正在保存…」,把主窗拉到前台正是用户唯一看得见的解释。连窗都不唤起等于
   /// 把仅有的回执也拿掉,那比原来的空转还糟。
-  public func requestStartMeeting() {
+  public func requestStartMeeting() { requestStartMeeting(promptProject: nil) }
+
+  private func requestStartMeeting(promptProject: String?) {
     let phase = recordingSession?.phase
     guard phase != .recording, phase != .starting else { return }
     if phase == .stopping {
       activateMainWindow()
       return
     }
+    pendingPromptProject = promptProject
     if let requestStartMeeting = requestStartMeetingHandler {
       activateMainWindow()
       requestStartMeeting()
@@ -612,6 +647,8 @@ public final class AppCoordinator: ObservableObject {
         let requestStartMeetingHandler
       {
         Task { @MainActor in requestStartMeetingHandler() }
+      } else {
+        pendingPromptProject = nil
       }
     }
     guard recordingSession?.phase == .recording else {

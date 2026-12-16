@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import FishMeetingCore
 import SwiftUI
 
@@ -103,10 +104,35 @@ private struct AppearanceSettingsCard: View {
 
 private struct MeetingDetectionSettingsCard: View {
   @ObservedObject var preferences: MeetingDetectionPreferencesStore
+  @State private var canSeeWindows = CGPreflightScreenCaptureAccess()
+  @State private var canReadDocument = AXIsProcessTrusted()
+
+  private func feature(_ item: MeetingDetectionPreferencesStore.Feature, _ label: String, _ hint: String) -> some View {
+    SettingsFormRow(label) {
+      HStack(spacing: 10) {
+        Toggle(label, isOn: Binding(get: { preferences.features.contains(item) },
+                                    set: { preferences.set(item, enabled: $0) }))
+          .labelsHidden().toggleStyle(.v1Switch)
+          .runtimeAccessibilityIdentifier("settings.meeting-detection." + item.rawValue)
+        Text(hint).font(Tokens.V1.Text.meta.font).foregroundStyle(Tokens.V1.Color.ink3)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private func permission(_ label: String, _ key: String) -> some View {
+    SettingsFormRow(label) {
+      Button("打开系统设置") {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + key) {
+          NSWorkspace.shared.open(url)
+        }
+      }.buttonStyle(.v1Outline)
+    }
+  }
 
   var body: some View {
     SettingsFormGroup(
-      "会议检测提醒", hint: "别的 App 开始通话时提醒你开始记录，通话结束时提醒你结束。检测只在这台 Mac 上进行。"
+      "会议检测提醒", hint: "本机判断通话状态。点击「开始记录」后才录音，提醒中可选择项目、调整截屏。"
     ) {
       SettingsFormRow("检测通话", isFirst: true) {
         Toggle(
@@ -116,6 +142,35 @@ private struct MeetingDetectionSettingsCard: View {
         .toggleStyle(.v1Switch)
         .labelsHidden()
         .runtimeAccessibilityIdentifier("settings.meeting-detection.enabled")
+      }
+      if preferences.isEnabled {
+        if !canSeeWindows {
+          SettingsFormRow("窗口识别") {
+            VStack(alignment: .leading, spacing: 8) {
+              Text("当前仅检测双向通话。允许屏幕录制后，可识别静音入会、网课和可截屏的窗口。")
+                .font(Tokens.V1.Text.meta.font).foregroundStyle(Tokens.V1.Color.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+              Button("允许屏幕录制") {
+                if !CGRequestScreenCaptureAccess(),
+                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                  NSWorkspace.shared.open(url)
+                }
+                canSeeWindows = CGPreflightScreenCaptureAccess()
+              }.buttonStyle(.v1Outline)
+            }
+          }
+        }
+        feature(.muted, "静音入会", "有会议或课堂窗口且持续播放声音时，即使不开麦也提醒。")
+        feature(.webMeetings, "网页会议", "识别 Google Meet、网页版 Teams、Zoom 等会议窗口。")
+        feature(.lessons, "在线课堂", "识别雨课堂、学堂在线、中国大学 MOOC、ClassIn 等课程。")
+        feature(.autoPicture, "自动截取会议画面", "匹配到单个窗口时预选自动截屏，多个窗口时手动选择。录制时在后台捕捉翻页。")
+        feature(.personalCalls, "个人通话", "微信、QQ、FaceTime、Discord 和 Slack 的双向通话。")
+        if preferences.features.contains(.webMeetings) || preferences.features.contains(.lessons) {
+          feature(.browserDocuments, "网址辅助识别", "仅在已授权时匹配浏览器主窗口提供的网址，不保存网址或读取正文。")
+          if preferences.features.contains(.browserDocuments) && !canReadDocument {
+            permission("允许辅助功能", "Accessibility")
+          }
+        }
       }
       SettingsFormRow("不再提醒的 App") {
         if preferences.excludedList.isEmpty {
@@ -144,6 +199,10 @@ private struct MeetingDetectionSettingsCard: View {
       }
     }
     .runtimeAccessibilityIdentifier("settings.meeting-detection")
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      canSeeWindows = CGPreflightScreenCaptureAccess()
+      canReadDocument = AXIsProcessTrusted()
+    }
   }
 }
 

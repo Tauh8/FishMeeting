@@ -19,19 +19,19 @@ extension MeetingLibraryModel {
       speakerNames: artifactCache[item.id]?.transcript.metadata.speakerNames ?? [:],
       dismissedSuggestions: artifactCache[item.id]?.transcript.metadata.dismissedSpeakerSuggestions
         ?? [],
-      rosterForms: rosterForms(neededFor: suggestions)
+      rosterForms: rosterForms(neededFor: suggestions, project: item.project)
     )
   }
 
   /// 名册懒加载:只有存在 addressed 级建议时才需要名册(selfIntro 判定用不到),
   /// 无建议/纯 selfIntro 场景不碰词典文件。读失败按空名册处理(预填退化为不认名册命中)。
-  private func rosterForms(neededFor suggestions: [SpeakerNameSuggestion]) -> [String] {
+  private func rosterForms(neededFor suggestions: [SpeakerNameSuggestion], project: String?) -> [String] {
     guard suggestions.contains(where: { $0.level == .addressed }) else { return [] }
-    if let cachedRosterForms {
-      return cachedRosterForms
+    if let cachedRosterForms, cachedRosterForms.project == project {
+      return cachedRosterForms.forms
     }
-    let forms = ((try? dictionaryStore.loadEntries()) ?? []).flatMap(\.allSpokenForms)
-    cachedRosterForms = forms
+    let forms = ((try? dictionaryStore.loadEntries(for: project)) ?? []).flatMap(\.allSpokenForms)
+    cachedRosterForms = (project, forms)
     return forms
   }
 

@@ -243,3 +243,107 @@ private final class AssistantStream: LiveDecodeObservationProviding {
   #expect(MeetingQALog.read(from: .init(directory: directory)).isEmpty)
   await session.stop()
 }
+
+@Test @MainActor func reminderCommandRunsWithoutAModelAndSurvivesSwitchingPanes() async throws {
+  let root = sandbox()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let settings = ProviderSettingsStore(defaults: defaults, secretStore: MemorySecrets())
+  let stream = AssistantStream()
+  let mic = FakeMic()
+  let session = RecordingSession(store: MeetingStore(rootDirectory: root), systemAudioCapture: FakeSystem(),
+    microphoneCapture: mic, transcriberFactory: { _ in stream }, completenessScan: { _ in },
+    diagnosticsRoot: root, diagnosticLedger: .init(disabled: true))
+  let alerts = NameAlertSession(preferences: NameAlertPreferencesStore(defaults: defaults))
+  let runtime = AssistantRuntime()
+  runtime.reminders.enabled = { true }
+  runtime.privacyEnabled = { false }
+  runtime.observe(session: session, alerts: alerts, settings: settings)
+  #expect(await session.start(language: .auto, providers: [
+    .init(role: .liveTranscriber, providerID: "fixture", baseURL: "", model: "")]))
+  let directory = try #require(session.currentMeetingDirectory)
+  let snapshot = MeetingQASnapshot(segments: [], topics: [], meetingDirectory: directory, meetingElapsed: 1)
+  let chat = MeetingQAController(meetingDirectory: directory)
+  chat.runtime = runtime
+  chat.makeClient = { _ in
+    Issue.record("本地提醒不应访问问答模型")
+    return AssistantFixture { _ in .init(text: "") }
+  }
+  chat.draft = "待会点名了提醒我一下"
+  chat.submitDraft(snapshot: snapshot, settings: settings)
+  #expect(chat.draft.isEmpty && !chat.isAnswering)
+  guard case .turn(let turn) = chat.items.last, case .reminder(let receipt) = turn.state else {
+    Issue.record("应该收到本地登记回执")
+    await session.stop()
+    return
+  }
+  let id = try #require(receipt.id)
+  #expect(runtime.reminders.pending.map(\.id) == [id])
+  chat.ask("开始点名时提醒我", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.count == 1)
+  chat.reset(snapshot: snapshot)
+  stream.send(speech(3, "现在开始点名", final: false))
+  stream.send(speech(3, "今天不点名。"))
+  stream.send(speech(5, "待会我们再点名。"))
+  stream.send(speech(7, "大家注意，现在开始点名。"))
+  stream.send(speech(9, "我来点名，听到名字请答到。"))
+  for _ in 0..<120 where runtime.reminders.hits.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(runtime.reminders.hits.map(\.id) == [id])
+  #expect(runtime.reminders.hits.first?.time == 7)
+  #expect(runtime.reminders.pending.isEmpty)
+  chat.ask("提到预算时提醒我", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.count == 1)
+  chat.ask("取消预算提醒", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.isEmpty)
+  chat.ask("确定排期后提醒我", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.isEmpty)
+  chat.ask("提到预算时提醒我", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.count == 1)
+  #expect(mic.starts.withLock { $0 } == 0)
+  await session.stop()
+  #expect(runtime.reminders.directory == nil && runtime.reminders.pending.isEmpty && runtime.reminders.hits.isEmpty)
+  chat.ask("待会点名了提醒我一下", snapshot: snapshot, settings: settings)
+  #expect(runtime.reminders.pending.isEmpty)
+  #expect(MeetingQALog.read(from: .init(directory: directory)).allSatisfy { $0.question == nil })
+}
+
+@Test @MainActor func reminderToolIsCalledByFastSummaryWithoutAnAdditionalLLMRequest() async throws {
+  let root = sandbox()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = MeetingStore(rootDirectory: root)
+  let directory = try store.createMeeting(title: "评审", language: .auto, providers: []).paths.directory
+  let tool = MeetingReminderTool()
+  tool.enabled = { true }
+  tool.start(directory)
+  let requests = Mutex<[LLMRequest]>([])
+  let client = AssistantFixture { request in
+    requests.withLock { $0.append(request) }
+    return .init(text: """
+    {"lines":[{"text":"周五上线。"}],"coveredUntil":8,"toolCalls":[
+      {"tool":"remind","id":0,"segmentIndex":1,"quote":"一致同意周五上线"},
+      {"tool":"remind","id":0,"segmentIndex":1,"quote":"周五上线"}]}
+    """)
+  }
+  let feed = LiveSummaryFeed(clientResolver: { client },
+    cadence: .init(fastInterval: 0.1, slowInterval: 100), meetingStore: store,
+    postMeetingTasks: PostMeetingTaskCoordinator(meetingStore: store, importAPIKey: { nil }))
+  feed.reminderTool = tool
+  feed.attach(meetingDirectory: directory)
+  feed.start()
+  defer { feed.abandon() }
+  let receipt = tool.handle(.create(.event("确定上线日期")), in: directory,
+    at: 4, aliases: [], modelAvailable: feed.canCheckReminders(in: directory))
+  #expect(receipt.id != nil)
+  feed.ingest([speech(1, "计划周三上线。"), speech(7, "大家一致同意周五上线。")])
+  for _ in 0..<160 where tool.hits.isEmpty { try await Task.sleep(for: .milliseconds(15)) }
+  #expect(tool.hits.count == 1 && tool.hits.first?.id == receipt.id)
+  #expect(tool.hits.first?.quote == "大家一致同意周五上线。")
+  #expect(feed.now.lines.first?.text.plainText == "周五上线。")
+  let recorded = requests.withLock { $0 }
+  #expect(recorded.count == 1)
+  let request = try #require(recorded.first)
+  #expect(request.systemPrompt.contains("toolCalls") && request.userPrompt.contains("确定上线日期"))
+  #expect(request.expectsJSON && !request.allowsWebSearch)
+}

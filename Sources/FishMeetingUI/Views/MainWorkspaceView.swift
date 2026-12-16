@@ -12,7 +12,7 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
   @ObservedObject var summaryFeed: Feed
   @ObservedObject var appCoordinator: AppCoordinator
   @ObservedObject var modelAssetManager: LocalModelAssetManager
-  /// 设置全页交互验证沿用内存凭证摘要；生产默认仍走 Keychain。
+  /// 设置全页交互验证沿用内存凭证摘要；正常运行使用本机凭证文件。
   private let secretDigest: (any StoredSecretDigest)?
 
   @StateObject private var notesController = NotesController()
@@ -34,7 +34,7 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
   @State var isShowingLibraryOverflow = false
   @State var meetingTitleDraft = ""
   /// 开会前在首页入口卡上填的客户 / 项目(owner 2026-09-21 批的首页参考稿:开会前就知道
-  /// 这场是谁的,原来只能进会议库事后补)。开会成功后写进这场的 meeting.json,随即清空。
+  /// 这场是谁的,原来只能进会议库事后补)。创建会议时记录项目，开会成功后清空草稿。
   @State var meetingClientDraft = ""
   @State var meetingProjectDraft = ""
   /// 废弃进行中:先回首页、后台再删,这段时间首页不能再把这一场画成「正在记录」。
@@ -105,7 +105,8 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
         store: dictionaryStore, meetingStore: appCoordinator.meetingStore,
         harvestIgnoreStore: HarvestIgnoreStore(
           fileURL: dictionaryStore.fileURL
-            .deletingLastPathComponent().appendingPathComponent("dictionary-harvest-ignored.json")))
+            .deletingLastPathComponent().appendingPathComponent("dictionary-harvest-ignored.json")),
+        projectDirectory: appCoordinator.todoPage.tagDirectory)
     )
     _transcriptPresentation = State(
       initialValue: LiveTranscriptPresentationState(
@@ -273,7 +274,7 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
       AppRailView(
         coordinator: appCoordinator,
         session: recordingSession,
-        harvestCount: dictionaryPane.actionableHarvestCount,
+        harvestCount: dictionaryPane.totalHarvestCount,
         onDictionary: {
           HangSentinel.shared.note("workspace:dictionary")
           appCoordinator.showDictionary()
@@ -318,9 +319,7 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
               settingsPage
             case .dictionary:
               DictionaryPageView(
-                store: dictionaryPane.store, meetingStore: appCoordinator.meetingStore,
-                harvestIgnoreStore: dictionaryPane.harvestIgnoreStore,
-                onHarvestCountChange: { _ in dictionaryPane.reload() },
+                model: dictionaryPane,
                 onOpenRecent: { directory, seconds in
                   appCoordinator.openRecentHarvestMeeting(directory: directory, seconds: seconds)
                 },
@@ -459,7 +458,13 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
         settings: providerSettings, notes: notesController, feed: summaryFeed as? LiveSummaryFeed)
       // 菜单栏、App 菜单的「结束会议」与顶栏按钮弹同一个结束选择;
       // 胶囊「结束记录」走直接结束(含闲聊未封口兜底),不再叠一层选择。
-      appCoordinator.registerRequestStartMeetingHandler { startMeeting() }
+      appCoordinator.registerRequestStartMeetingHandler {
+        if let project = appCoordinator.consumePromptProject() {
+          meetingProjectDraft = project
+          meetingClientDraft = ""
+        }
+        startMeeting()
+      }
       appCoordinator.registerRequestEndMeetingChoiceHandler { requestEndMeeting() }
       appCoordinator.registerRequestEndMeetingHandler { endMeetingClosingChatIfNeeded() }
       // 会议提醒胶囊「废弃」:弹与工具栏「废弃」同一个确认。
@@ -703,7 +708,7 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
     let providerID =
       bindings.first(where: { $0.role == .liveTranscriber })?.providerID
       ?? LocalModelKnownIDs.qwenProvider
-    let title = meetingTitle
+    let title = trimmedTitle
     let selectedLanguage = language
     let decision = modelAssetManager.startGate(forProviderID: providerID)
     if case .waitForLocalCheck = decision {
@@ -773,14 +778,14 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
         // 只认这次调用自己开成的会议:等收尾期间别的入口(⌘R、通话提醒)可能已经开了一场,
         // 这次 start 被相位门挡回,那场的语言偏好、标签和首页草稿都不归这里管(agent-reliability 票 29)。
         let opened = await recordingSession.start(
-          title: title, language: language, providers: providers, livePro: livePro)
+          title: title, language: language, providers: providers, livePro: livePro, project: project)
         guard opened else { return }
         if canStart {
           appCoordinator.resetMeetingLanguagePreference(defaults: .standard)
           // 参数 language 是本场开录语言。这里写的是偏好绑定,选择器跟着回到 Auto。
           self.language = .auto
         }
-        applyStartTags(client: client, project: project)
+        applyStartClient(client)
         // 草稿只服务「下一场」:开会成功就清空。原来从不清空,于是下一场会默认带着上一场的
         // 名字,废弃一场之后首页输入框里还留着那场的名字(2026-09-21 实机验收 build 860 发现)。
         // 录制中驾驶舱顶栏改名走的是另一个值(meetingTitle),清这里不会动到正在录的这场。
@@ -820,21 +825,12 @@ public struct MainWorkspaceView<Feed: SummaryFeed>: View {
     transcriptPresentation.show(at: elapsed)
   }
 
-  /// 把开会前填的客户 / 项目写进刚建好的这一场。走 `MeetingStore.updateTags`:
-  /// 它在进程级的元数据锁里读改写 meeting.json,录制会话自己写状态与暂停区间也走同一把锁
-  /// (`mutateMetadata`),所以开会后补写不会和它互相覆盖。
-  /// 写失败不拦开会——标签事后能在会议库里补——但要留痕,不能悄悄丢。
-  private func applyStartTags(client: String, project: String) {
-    let trimmedClient = client.trimmingCharacters(in: .whitespacesAndNewlines)
-    let trimmedProject = project.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmedClient.isEmpty || !trimmedProject.isEmpty,
-      let directory = recordingSession.currentMeetingDirectory
-    else { return }
+  /// The project is already persisted before audio starts. Keep legacy client metadata separate.
+  private func applyStartClient(_ client: String) {
+    let name = client.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, let directory = recordingSession.currentMeetingDirectory else { return }
     do {
-      try appCoordinator.meetingStore.updateTags(
-        client: trimmedClient.isEmpty ? nil : trimmedClient,
-        project: trimmedProject.isEmpty ? nil : trimmedProject,
-        at: MeetingPaths(directory: directory))
+      try appCoordinator.meetingStore.updateTags(client: name, at: MeetingPaths(directory: directory))
       HangSentinel.shared.note("meeting-start:tags-saved")
     } catch {
       HangSentinel.shared.note("meeting-start:tags-failed \(error.localizedDescription)")

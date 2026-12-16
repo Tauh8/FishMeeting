@@ -16,14 +16,16 @@ struct DoubaoFileRecognition: RecordingFileRecognizing {
   private let id = UUID().uuidString
   var jobID: String? { id }
   private let key: String
+  private let keywords: [String]
   private let options: DoubaoFileOptions
   private let transport: (any HTTPTransport)?
   private let interval: Duration
 
-  init(apiKey: String, options: DoubaoFileOptions = .init(),
+  init(apiKey: String, options: DoubaoFileOptions = .init(), keywords: [String] = [],
        transport: (any HTTPTransport)? = nil, interval: Duration = .seconds(3)) throws {
     key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !key.isEmpty else { throw DoubaoRealtimeProtocol.Failure.missingKey }
+    self.keywords = keywords
     self.options = options
     self.transport = transport
     self.interval = interval
@@ -59,14 +61,21 @@ struct DoubaoFileRecognition: RecordingFileRecognizing {
 
   // Encoding a five-hour file as one JSON string would hold several large copies simultaneously.
   // Stream whole Base64 triplets to a private, short-lived request file instead.
-  static func encodeBody(_ audio: URL, to url: URL, options: DoubaoFileOptions = .init()) throws {
+  static func encodeBody(_ audio: URL, to url: URL, options: DoubaoFileOptions = .init(),
+                         keywords: [String] = []) throws {
     let source = try FileHandle(forReadingFrom: audio)
     defer { try? source.close() }
     guard FileManager.default.createFile(atPath: url.path, contents: nil,
       attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
     let target = try FileHandle(forWritingTo: url)
     defer { try? target.close() }
-    let parameters = try JSONSerialization.data(withJSONObject: options.request)
+    var request = options.request
+    if !keywords.isEmpty {
+      let terms = keywords.prefix(5000).map { ["word": $0] }
+      let context = try JSONSerialization.data(withJSONObject: ["hotwords": terms])
+      request["corpus"] = ["context": String(decoding: context, as: UTF8.self)]
+    }
+    let parameters = try JSONSerialization.data(withJSONObject: request)
     try target.write(contentsOf: Data(#"{"user":{"uid":"meeting-companion"},"request":"#.utf8))
     try target.write(contentsOf: parameters)
     try target.write(contentsOf: Data(#","audio":{"format":"m4a","data":""#.utf8))
@@ -93,7 +102,7 @@ struct DoubaoFileRecognition: RecordingFileRecognizing {
     request.setValue("-1", forHTTPHeaderField: "X-Api-Sequence")
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }
-    try Self.encodeBody(audio, to: file, options: options)
+    try Self.encodeBody(audio, to: file, options: options, keywords: keywords)
     try Task.checkCancellation()
     let (_, response) = try await transport.upload(for: request, fromFile: file)
     let code = response.value(forHTTPHeaderField: "X-Api-Status-Code")

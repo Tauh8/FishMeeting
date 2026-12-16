@@ -258,6 +258,13 @@ public struct PostMeetingPipeline: Sendable {
   private var batchTranscriber: (any BatchTranscriptionProvider)?
   // Only the explicit minutes-generation flow can attach saved screenshots.
   private var includeSlides = false
+  private var visionResolver: (@MainActor @Sendable () throws -> (any LLMClient)?)?
+
+  func resolvingVisionWith(_ resolver: @escaping @MainActor @Sendable () throws -> (any LLMClient)?) -> Self {
+    var copy = self
+    copy.visionResolver = resolver
+    return copy
+  }
   private var minutesClient: (any LLMClient)?
   private var minutesClientResolver: (@MainActor @Sendable () throws -> any LLMClient)?
   /// 认名提取专用客户端(08-20 naming-first):会中总结同款 flash 档,与纪要大模型分离。
@@ -1260,36 +1267,20 @@ public struct PostMeetingPipeline: Sendable {
         let document = Self.parseMinutes(
           response.text,
           frozenActionItems: input.actionItems,
-          extraction: minutesExtractionContext(
+          extraction: minutesExtractionContext(paths: input.paths,
             transcript: transcript, harvestTranscript: modelTranscript),
           reviewPrefix: reviewPrefix
         )
       else {
         throw MinutesResponseError.malformed
       }
-      let currentMetadata = try meetingStore.read(from: input.paths)
-      let formalMinutes = Self.renderMinutes(
-        title: currentMetadata.title,
-        document: document,
-        topics: input.summaryTopics,
-        exclusionPolicy: ExclusionPolicy(metadata: currentMetadata),
-        outputLanguage: .chinese,
-        sleepPauses: currentMetadata.sleepPauses
-      )
       let structuredSidecar = try StructuredArtifactCodec.encode(document)
-      wroteMinutesFull = try meetingStore.commitFormalMinutes(
-        formalMinutes,
-        expectedQuickDraft: quickDraft,
-        structuredSidecar: structuredSidecar,
-        inputTranscriptFingerprint: fingerprint,
-        at: input.paths,
-        ifCurrentRecovery: recoveryCandidate
-      )
-      try applySuggestedTitleIfNeeded(
-        document.suggestedTitle,
-        at: input.paths,
-        recoveryCandidate: recoveryCandidate
-      )
+      wroteMinutesFull = try publishMinutes(document, at: input.paths, topics: input.summaryTopics,
+        language: .chinese, recoveryCandidate: recoveryCandidate) { content in
+        try meetingStore.commitFormalMinutes(content, expectedQuickDraft: quickDraft,
+          structuredSidecar: structuredSidecar, inputTranscriptFingerprint: fingerprint,
+          at: input.paths, ifCurrentRecovery: recoveryCandidate)
+      }
     } catch let error as PostMeetingRecoveryError {
       throw error
     } catch MeetingStoreError.finalized {
@@ -1320,27 +1311,18 @@ public struct PostMeetingPipeline: Sendable {
           let document = Self.parseMinutes(
             response.text,
             frozenActionItems: input.actionItems,
-            extraction: minutesExtractionContext(
+            extraction: minutesExtractionContext(paths: input.paths,
               transcript: transcript, harvestTranscript: modelTranscript),
             reviewPrefix: reviewPrefix
           )
         else {
           throw MinutesResponseError.malformed
         }
-        let currentMetadata = try meetingStore.read(from: input.paths)
-        let formalMinutes = Self.renderMinutes(
-          title: currentMetadata.title,
-          document: document,
-          topics: [],
-          exclusionPolicy: ExclusionPolicy(metadata: currentMetadata),
-          outputLanguage: .english
-        )
-        try meetingStore.commitEnglishMinutes(
-          formalMinutes,
-          inputTranscriptFingerprint: fingerprint,
-          at: input.paths,
-          ifCurrentRecovery: recoveryCandidate
-        )
+        try publishMinutes(document, at: input.paths, topics: [], language: .english,
+          recoveryCandidate: recoveryCandidate) { content in
+          try meetingStore.commitEnglishMinutes(content, inputTranscriptFingerprint: fingerprint,
+            at: input.paths, ifCurrentRecovery: recoveryCandidate)
+        }
         wroteEnglishMinutes = true
       } catch let error as PostMeetingRecoveryError {
         throw error
@@ -1592,7 +1574,7 @@ public struct PostMeetingPipeline: Sendable {
         )
         return
       }
-      let entries = (try? dictionaryStore.loadEntries()) ?? []
+      let entries = (try? dictionaryStore.loadEntries(for: meetingStore.read(from: paths).project)) ?? []
       let request = Self.speakerNamingRequest(
         transcript: transcript,
         dictionaryEntries: entries
@@ -1644,7 +1626,7 @@ public struct PostMeetingPipeline: Sendable {
       guard
         let suggestions = Self.parseSpeakerNamingResponse(
           response.text,
-          extraction: minutesExtractionContext(transcript: transcript)
+          extraction: minutesExtractionContext(paths: paths, transcript: transcript)
         )
       else {
         // 响应不可用:不写 sidecar(写空数组会伪装成「诚实的没有」,压掉回落源)。
@@ -2004,9 +1986,10 @@ public struct PostMeetingPipeline: Sendable {
     runGeneration: Int?,
     context: RunLogContext
   ) async throws -> TranscribedUpload {
-    guard let storage, let batchTranscriber else {
+    guard let storage, let provider = batchTranscriber else {
       throw PostMeetingPipelineError.transcriptionNotConfigured
     }
+    let batchTranscriber = provider.forProject(try meetingStore.read(from: meetingPaths).project)
     // R2:任务身份先于压缩/上传落盘。立体声路径由调用方在合成前生成并传入;
     // 单声道兜底路径在这里按路生成。提交时复用同一值(注入口),提交后以返回
     // job 的实际身份为准覆盖(provider 可能忽略注入或返回服务端 task_id)。
@@ -2369,32 +2352,19 @@ public struct PostMeetingPipeline: Sendable {
       let document = Self.parseMinutes(
         response.text,
         frozenActionItems: frozenActionItems,
-        extraction: minutesExtractionContext(
+        extraction: minutesExtractionContext(paths: paths,
           transcript: transcript, harvestTranscript: modelTranscript),
         reviewPrefix: reviewPrefix
       )
     else {
       throw MinutesResponseError.malformed
     }
-    let currentMetadata = try meetingStore.read(from: paths)
-    let formalMinutes = Self.renderMinutes(
-      title: currentMetadata.title,
-      document: document,
-      topics: topics,
-      exclusionPolicy: ExclusionPolicy(metadata: currentMetadata),
-      outputLanguage: .chinese,
-      sleepPauses: currentMetadata.sleepPauses
-    )
     let structuredSidecar = try StructuredArtifactCodec.encode(document)
-    try meetingStore.finalizeStreamingChineseMinutes(
-      session: session,
-      content: formalMinutes,
-      structuredSidecar: structuredSidecar,
-      document: document,
-      inputTranscriptFingerprint: fingerprint,
-      at: paths
-    )
-    try applySuggestedTitleIfNeeded(document.suggestedTitle, at: paths)
+    try publishMinutes(document, at: paths, topics: topics, language: .chinese) { content in
+      try meetingStore.finalizeStreamingChineseMinutes(session: session, content: content,
+        structuredSidecar: structuredSidecar, document: document,
+        inputTranscriptFingerprint: fingerprint, at: paths)
+    }
   }
 
   /// 英文:只流式写 `minutes-en.md.partial` → 定稿 `minutes-en.md`;绝不触碰 minutes.md。
@@ -2424,27 +2394,17 @@ public struct PostMeetingPipeline: Sendable {
       let document = Self.parseMinutes(
         response.text,
         frozenActionItems: frozenActionItems,
-        extraction: minutesExtractionContext(
+        extraction: minutesExtractionContext(paths: paths,
           transcript: transcript, harvestTranscript: modelTranscript),
         reviewPrefix: reviewPrefix
       )
     else {
       throw MinutesResponseError.malformed
     }
-    let currentMetadata = try meetingStore.read(from: paths)
-    let formalMinutes = Self.renderMinutes(
-      title: currentMetadata.title,
-      document: document,
-      topics: topics,
-      exclusionPolicy: ExclusionPolicy(metadata: currentMetadata),
-      outputLanguage: .english
-    )
-    try meetingStore.finalizeStreamingEnglishMinutes(
-      formalMinutes,
-      partialURL: partialURL,
-      inputTranscriptFingerprint: fingerprint,
-      at: paths
-    )
+    try publishMinutes(document, at: paths, topics: topics, language: .english) { content in
+      try meetingStore.finalizeStreamingEnglishMinutes(content,
+        partialURL: partialURL, inputTranscriptFingerprint: fingerprint, at: paths)
+    }
   }
 
   /// 替你记复核前缀(M23,post-meeting-transcription-modes 票 06):送给模型的这份正文是已验证会中速记时写
@@ -2472,8 +2432,8 @@ public struct PostMeetingPipeline: Sendable {
     if let recoveryCandidate {
       _ = try meetingStore.requireCurrentPostMeetingRecovery(recoveryCandidate)
     }
-    let entries = try dictionaryStore.loadEntries()
     let metadata = try meetingStore.read(from: paths)
+    let entries = try dictionaryStore.loadEntries(for: metadata.project)
     guard !metadata.finalized else {
       throw MeetingStoreError.finalized
     }
@@ -2497,7 +2457,7 @@ public struct PostMeetingPipeline: Sendable {
     )
     // 睡眠暂停的接缝只插在带给模型的这一份里,模型不会把睡前睡后的话接成一句、一个话题;
     // 认名与收割仍读不带接缝的 `modelTranscript`。
-    let request = Self.minutesRequest(
+    let baseRequest = Self.minutesRequest(
       outputLanguage: outputLanguage,
       transcript: SleepPause.insertingModelSeams(
         into: modelTranscript, pauses: metadata.sleepPauses),
@@ -2508,9 +2468,14 @@ public struct PostMeetingPipeline: Sendable {
       pendingSpeakerSuggestions: pendingSuggestions
     )
     let pages = includeSlides ? MeetingSlides.pages(paths.directory, excluded: metadata.excludedRanges ?? []) : []
-    let job = SlideMinutes(request: request, language: outputLanguage, progress: { report($0) }) { input, final in
+    let context = InsightContext.forModel(paths)
+    let request = LLMRequest(systemPrompt: baseRequest.systemPrompt + "\n" + context.prompt(live: false) + "\n" + MinutesTemplate.readerGuide,
+                             userPrompt: baseRequest.userPrompt, expectsJSON: baseRequest.expectsJSON)
+    let vision = pages.isEmpty ? nil : try await visionResolver?()
+    let job = SlideMinutes(request: request, language: outputLanguage, progress: { report($0) },
+                           separateVision: vision != nil) { input, final in
       try await performMinutesRequest(
-        input, client: minutesClient, outputLanguage: outputLanguage, paths: paths,
+        input, client: final ? minutesClient : vision ?? minutesClient, outputLanguage: outputLanguage, paths: paths,
         recoveryCandidate: recoveryCandidate, final: final, onAccumulatedContent: onAccumulatedContent)
     }
     return (try await job.generate(pages: pages), modelTranscript)
@@ -2729,31 +2694,26 @@ public struct PostMeetingPipeline: Sendable {
     }
   }
 
-  private func applySuggestedTitleIfNeeded(
-    _ suggestedTitle: String?,
-    at paths: MeetingPaths,
-    recoveryCandidate: PostMeetingRecoveryCandidate? = nil
-  ) throws {
-    if let recoveryCandidate {
-      _ = try meetingStore.requireCurrentPostMeetingRecovery(recoveryCandidate)
-    }
-    guard let suggestedTitle else {
-      Self.logger.info("纪要未返回可用的 suggestedTitle，已保留现有会议名")
-      return
-    }
-    do {
-      _ = try meetingStore.renameMeeting(
-        to: suggestedTitle,
-        at: paths,
-        ifCurrentTitleIs: "会议",
-        ifCurrentRecovery: recoveryCandidate
-      )
-    } catch let error as PostMeetingRecoveryError {
-      throw error
-    } catch {
-      Self.logger.warning(
-        "自动会议命名失败，已保留现有会议名：\(error.localizedDescription, privacy: .public)"
-      )
+  /// Only take the store lock after generation. Read the latest user title and render
+  /// the same heading that the library will show. A failed commit must never rename a meeting.
+  private func publishMinutes<Result>(
+    _ document: MeetingMinutesDocument, at paths: MeetingPaths, topics: [SummaryTopic],
+    language: MeetingLanguage, recoveryCandidate: PostMeetingRecoveryCandidate? = nil,
+    commit: (String) throws -> Result
+  ) throws -> Result {
+    try meetingStore.synchronized {
+      let metadata = try meetingStore.read(from: paths)
+      let proposed = metadata.acceptsMinutesTitle ? document.suggestedTitle : nil
+      let content = Self.renderMinutes(
+        title: proposed ?? metadata.title, document: document, topics: topics,
+        exclusionPolicy: ExclusionPolicy(metadata: metadata), outputLanguage: language,
+        sleepPauses: language == .chinese ? metadata.sleepPauses : nil)
+      let result = try commit(content)
+      if let proposed {
+        try meetingStore.renameMeeting(to: proposed, at: paths, ifCurrentTitleIs: metadata.title,
+                                       ifCurrentRecovery: recoveryCandidate)
+      }
+      return result
     }
   }
 
@@ -3481,6 +3441,8 @@ public struct MinutesExtractionContext: Sendable {
   public let speakerLabels: [String]
   /// 送给模型的那一份转写。收割写法必须逐字出现在这里；认名不用这个字段。
   public let harvestTranscript: String
+  var rules = TagRules()
+  var slideTimes = Set<String>()
 
   public init(
     rosterForms: [String] = [],
@@ -3497,15 +3459,20 @@ extension PostMeetingPipeline {
   /// 生产四个纪要落地点共用的提取上下文:词典读失败按空名册处理(提取照跑,
   /// 过滤退化为只做去重与上限),标签永远从**原始**转写抽取(改名后的文本抽不出原标签)。
   fileprivate func minutesExtractionContext(
+    paths: MeetingPaths,
     transcript: String,
     harvestTranscript: String = ""
   ) -> MinutesExtractionContext {
-    MinutesExtractionContext(
-      rosterForms: ((try? dictionaryStore.loadEntries()) ?? [])
+    var result = MinutesExtractionContext(
+      rosterForms: ((try? dictionaryStore.loadEntries(for: meetingStore.read(from: paths).project)) ?? [])
         .flatMap(\.allSpokenForms),
       speakerLabels: TranscriptSpeakerNaming.speakerLabels(in: transcript),
       harvestTranscript: harvestTranscript
     )
+    let context = InsightContext.load(paths.directory, withPages: includeSlides)
+    result.rules = context.rules
+    result.slideTimes = Set(context.pages.keys)
+    return result
   }
 }
 
@@ -3640,22 +3607,23 @@ extension PostMeetingPipeline {
         候选的 owner、text 或 deadline 发生变更时，必须输出 evidence=corrected 并在 updates 说明差异。
         actionItems 必须是复核后的完整最终集合；误报要删除，精转新发现的遗漏要补入。
         \(context)
-        同一次响应还要给出 suggestedTitle：简短（不超过 20 个字），说清这场会谈了什么；中文为主，\
+        同一次响应必须给出 suggestedTitle。根据讨论的具体对象、核心问题或决定拟一个独立短标题（不超过 20 个字），题名要能区分不同场次。课程用知识点或课题名。不要照搬文件名、示例、首句或拟造事实。中文为主，\
         人名与术语保留英文原文；不得包含“会议”“纪要”“记录”等空词，不得包含日期（列表已有时间上下文）。
         核心结论最多 3 条，按对会后行动的影响力排序（决定 > 共识/确认事实 > 方向）。
-        答疑会中客户提出、但本场没有答完且我方承诺会后补材料或答复的问题，必须同时
-        写入 actionItems，ownership=me；不能只留在 openQuestions。
+        对明确承诺的后续工作，按发言标签确认归属。只有该条原话的行首说话人是「我」且明确由本人承担时才写 ownership=me。
+        其他发言中「我」指当时的说话人，原样保留说话人编号及前缀，ownership=other。归属未知则省略 owner，ownership=unknown。
+        名册用于统一用词，不能根据近音猜测未提及的姓名，也不能把名册中的人指派给未认名的编号。
         所有 anchor 都是权威转写里最近的 HH:MM:SS；拿不准就省略，禁止编时间。
         严格输出 JSON：
         {
           "suggestedTitle":"...",
           "topicTrail":["话题一","话题二"],
           "coreConclusions":[{
-            "kind":"decision|consensus|direction","text":"...","anchor":"HH:MM:SS",
+            "kind":"decision|consensus|direction","text":"...","anchor":"HH:MM:SS","insight":{"tags":[]},
             "evidence":"confirmed|toVerify|corrected",
             "revision":{"originalText":"原说法","reason":"修正原因","revisedAt":"HH:MM:SS"}
           }],
-          "keyDiscussions":[{"text":"...","anchor":"HH:MM:SS"}],
+          "keyDiscussions":[{"text":"...","anchor":"HH:MM:SS","insight":{"section":"...","tags":[]}}],
           "decisions":[{
             "issue":"...",
             "options":[{"speaker":"我|发言人 N|真名","proposal":"...","anchor":"HH:MM:SS"}],
@@ -3752,7 +3720,7 @@ extension PostMeetingPipeline {
         difference in updates. actionItems must be the complete reviewed final set: remove
         false positives and add actions newly found in the refined transcript.
         \(context)
-        Also return suggestedTitle: a concise English title that says what the conversation covered.
+        Always return suggestedTitle, a concise English title naming the specific topic, lesson or decision. Avoid generic labels, dates and filenames.
         Omit generic labels such as "meeting", "minutes", or "record", and omit dates because
         the meeting list already provides time context.
         In a Q&A meeting, any customer question left unanswered for which our side promises
@@ -4112,12 +4080,16 @@ extension PostMeetingPipeline {
     let conclusions = document.coreConclusions.prefix(3).map(\.content.text)
     lines.append(contentsOf: bulletLines(Array(conclusions), emptyText: emptyBullet))
     lines += ["", "## \(discussionHeading)", ""]
-    lines.append(
-      contentsOf: bulletLines(
-        document.keyDiscussions.map(\.text),
-        emptyText: emptyBullet
-      )
-    )
+    var section: String?
+    if document.keyDiscussions.isEmpty { lines.append("- \(emptyBullet)") }
+    for point in document.keyDiscussions {
+      if let title = point.insight?.section, title != section {
+        lines += ["", "### " + TextAssetSanitizer.sanitize(title), ""]
+        section = title
+      }
+      let tags = (point.insight?.tags ?? []).map { " · " + $0.name }.joined()
+      lines.append("- " + TextAssetSanitizer.sanitize(point.text + tags))
+    }
     lines += ["", "## \(decisionsHeading)", ""]
     if document.decisions.isEmpty {
       lines.append("- \(noDecisions)")
@@ -4182,17 +4154,34 @@ extension PostMeetingPipeline {
     extraction: MinutesExtractionContext = MinutesExtractionContext(),
     reviewPrefix: String = ActionReviewTrace.refinedTranscript
   ) -> MeetingMinutesDocument {
-    MeetingMinutesDocument(
+    let sourceTimes = Set(extraction.harvestTranscript.split(separator: "\n").compactMap { line -> String? in
+      guard line.first == "[", let end = line.firstIndex(of: "]") else { return nil }
+      return String(line[line.index(after: line.startIndex)..<end])
+    })
+    let attribution = MinutesAttribution(extraction)
+    var unusedSlides = extraction.slideTimes
+    func normalizePoint(_ item: AnchoredTextResponseWire) -> AnchoredText {
+      let point = normalizedText(item)
+      guard let detail = item.insight else { return point }
+      let source = point.anchor.flatMap { sourceTimes.contains($0.timecode) ? $0 : nil }
+      let info = detail.validated(evidence: source != nil, slides: unusedSlides, rules: extraction.rules)
+      if let used = info.slide { unusedSlides.remove(used) }
+      return AnchoredText(text: point.text, insight: info, anchor: source,
+                          evidence: point.evidence, revision: point.revision)
+    }
+    let openTexts = Set(wire.openQuestions.map { sanitize($0.content.text) })
+    let uncertain = wire.coreConclusions.filter {
+      $0.content.evidence == .toVerify && !openTexts.contains(sanitize($0.content.text))
+    }
+    let confirmed = wire.coreConclusions.filter {
+      $0.content.evidence != .toVerify && !openTexts.contains(sanitize($0.content.text))
+    }.map { MeetingConclusion(kind: $0.kind, content: normalizePoint($0.content)) }
+    return MeetingMinutesDocument(
       version: 2,
       suggestedTitle: normalizedSuggestedTitle(wire.suggestedTitle),
       topicTrail: sanitizedNonEmpty(wire.topicTrail),
-      coreConclusions: wire.coreConclusions.map {
-        MeetingConclusion(
-          kind: $0.kind,
-          content: normalizedText($0.content)
-        )
-      },
-      keyDiscussions: wire.keyDiscussions.map(normalizedText),
+      coreConclusions: confirmed,
+      keyDiscussions: wire.keyDiscussions.map(normalizePoint),
       decisions: wire.decisions.map { decision in
         MeetingDecision(
           issue: sanitize(decision.issue),
@@ -4212,7 +4201,7 @@ extension PostMeetingPipeline {
         frozen: frozenActionItems,
         final: wire.actionItems.map {
           NormalizedActionCandidate(
-            action: normalizedAction($0.action),
+            action: attribution.resolve(normalizedAction($0.action)),
             providedID: $0.providedID
           )
         }
@@ -4222,7 +4211,7 @@ extension PostMeetingPipeline {
           kind: $0.kind,
           content: normalizedText($0.content)
         )
-      },
+      } + uncertain.map { MeetingOpenItem(kind: .toVerify, content: normalizedText($0.content)) },
       skeleton: normalizedSkeleton(wire.skeleton),
       unknownProperNouns: normalizedHarvestCandidates(
         wire.unknownProperNouns,
@@ -4809,9 +4798,12 @@ extension PostMeetingPipeline {
       return nil
     }
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, trimmed.count <= 40 else {
-      return nil
-    }
+      .trimmingCharacters(in: CharacterSet(charactersIn: "#*\"“”` "))
+    guard trimmed.count <= 40, trimmed.contains(where: { $0.isLetter }),
+          trimmed.rangeOfCharacter(from: .controlCharacters) == nil,
+          !["会议", "会议纪要", "会议记录", "会议总结", "会议标题", "未命名", "未命名会议", "无", "暂无",
+            "null", "none", "untitled", "meeting", "meeting minutes"].contains(trimmed.lowercased())
+    else { return nil }
     return trimmed
   }
 
@@ -4890,12 +4882,14 @@ private struct RevisionResponseWire: Decodable {
 }
 
 private struct AnchoredTextResponseWire: Decodable {
+  var insight: MeetingInsight?
   let text: String
   let anchor: TranscriptAnchor?
   let evidence: SummaryEvidenceMark?
   let revision: RevisionResponseWire?
 
   private enum CodingKeys: String, CodingKey {
+    case insight
     case text
     case anchor
     case evidence
@@ -4911,6 +4905,7 @@ private struct AnchoredTextResponseWire: Decodable {
       return
     }
     let container = try decoder.container(keyedBy: CodingKeys.self)
+    insight = try? container.decode(MeetingInsight.self, forKey: .insight)
     text = try container.decode(String.self, forKey: .text)
     anchor = try container.decodeIfPresent(TranscriptAnchor.self, forKey: .anchor)
     evidence = try? container.decode(SummaryEvidenceMark.self, forKey: .evidence)
@@ -4945,12 +4940,7 @@ private struct ConclusionResponseWire: Decodable {
     kind =
       (try? container.decode(MeetingConclusionKind.self, forKey: .kind))
       ?? .consensus
-    content = AnchoredTextResponseWire(
-      text: try container.decode(String.self, forKey: .text),
-      anchor: try container.decodeIfPresent(TranscriptAnchor.self, forKey: .anchor),
-      evidence: try? container.decode(SummaryEvidenceMark.self, forKey: .evidence),
-      revision: try? container.decode(RevisionResponseWire.self, forKey: .revision)
-    )
+    content = try AnchoredTextResponseWire(from: decoder)
   }
 }
 

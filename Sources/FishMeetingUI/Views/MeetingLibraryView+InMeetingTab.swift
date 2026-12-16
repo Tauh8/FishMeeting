@@ -16,12 +16,15 @@ extension MeetingLibraryView {
       inMeetingToolRow()
       ScrollView {
         VStack(alignment: .leading, spacing: Tokens.V1.Space.lg) {
-          SummaryTopicCardsDocumentView(
+          InsightScope(directory: item.paths.directory,
+                       points: model.selectedHistoryTopics.flatMap { $0.bullets.map { InsightPoint($0) } }) {
+            SummaryTopicCardsDocumentView(
             topics: model.selectedHistoryTopics,
             emptyHint: model.inMeetingHistoryEmptyHint(),
             onJumpToTranscript: model.jumpToTranscript,
             embedded: true
-          )
+            )
+          }.id(item.id)
         }
         .padding(.vertical, Tokens.V1.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
