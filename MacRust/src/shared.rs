@@ -178,3 +178,11 @@ impl Preferences {
 #[cfg(test)]
 #[path = "shared/tests.rs"]
 mod tests;
+
+pub fn selected_models() -> Result<Config> {
+    let paths = Paths::current();
+    let mut config = Config::default();
+    let d = models::suite(&paths.domain)?;
+    models::Document::read(&d, &paths.keys(), &mut config)?;
+    Ok(config)
+}

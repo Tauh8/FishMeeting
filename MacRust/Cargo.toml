@@ -1,6 +1,6 @@
 [package]
 name = "fishmeeting-rust"
-version = "1.23.0"
+version = "1.24.1"
 edition = "2021"
 publish = false
 
@@ -12,6 +12,9 @@ libc = "0.2"
 anyhow = "1"
 regex = "1"
 aes-gcm = "0.10"
+aes-gcm-siv = { version="0.12.1", default-features=false, features=["aes","alloc","zeroize"] }
+hkdf = "0.12.4"
+zeroize = "1"
 base64 = "0.22"
 cpal = "0.15"
 eframe = "0.31"

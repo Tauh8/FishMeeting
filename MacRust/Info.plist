@@ -7,8 +7,8 @@
 <key>CFBundleExecutable</key><string>fishmeeting-rust</string>
 <key>CFBundleIconFile</key><string>FishMeeting.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.23.0</string>
-<key>CFBundleVersion</key><string>2207</string>
+<key>CFBundleShortVersionString</key><string>1.24.1</string>
+<key>CFBundleVersion</key><string>2209</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>

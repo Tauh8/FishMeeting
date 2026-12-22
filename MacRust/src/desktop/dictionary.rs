@@ -290,7 +290,7 @@ impl Dictionary {
     ) -> Result<()> {
         let mut c = app.config.clone();
         edit(&mut c, &self.scope)?;
-        app.preferences.save(&c)?;
+        app.preferences.save(&app.invitation.personal_config(&c))?;
         app.config = c;
         self.managing = false;
         self.selected.clear();

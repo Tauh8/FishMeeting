@@ -163,6 +163,7 @@ impl App {
             return;
         }
         self.flush();
+        self.invitation.clear();
         self.share = None;
         self.qr = None;
         self.player = None;
@@ -180,13 +181,20 @@ impl App {
     }
     fn dialog(&mut self, d: Dialog, initial: String) {
         if matches!(d, Dialog::Model) {
+            if self.invitation.active() {
+                self.status = "正在使用邀请配置。请在「设置 → 模型与服务」中切换。".into();
+                return;
+            }
             self.mac.model_draft = self.config.for_lane("chat");
         }
         self.mac.input = initial;
         self.mac.dialog = Some(d);
     }
     fn save_config(&mut self, notice: bool) {
-        match self.preferences.save(&self.config) {
+        match self
+            .preferences
+            .save(&self.invitation.personal_config(&self.config))
+        {
             Ok(()) if notice => self.status = "设置已保存".into(),
             Err(e) => self.status = e.to_string(),
             _ => {}

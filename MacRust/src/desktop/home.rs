@@ -210,7 +210,11 @@ impl App {
             "medium" => "均衡",
             _ => "高精度",
         };
-        let message = if self.config.speech.trim().is_empty() {
+        let message = if invite::Invitation::available()
+            && (self.config.speech.trim().is_empty() || self.invitation.has_error())
+        {
+            format!("{}   ·   配置实时转写", self.invitation.shortcut())
+        } else if self.config.speech.trim().is_empty() {
             "仅本机录音   ·   配置实时转写".into()
         } else {
             format!(
@@ -234,6 +238,7 @@ impl App {
         if hover.clicked() {
             self.go(Page::Settings);
             self.mac.settings = 1;
+            self.invitation.focus();
         }
         let start = box_at(x, y + 284., width, 44.);
         let hit = target(ui, start, "record");

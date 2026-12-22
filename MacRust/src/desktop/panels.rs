@@ -80,6 +80,15 @@ impl App {
                 });
             }
             1 => {
+                self.invitation.panel(
+                    ui,
+                    &mut self.config,
+                    self.busy || self.stopping || self.stop.is_some(),
+                );
+                if self.invitation.active() {
+                    self.mac.model_draft = Config::default();
+                    return;
+                }
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     title(ui, "waveform", "实时转写与录音导入");

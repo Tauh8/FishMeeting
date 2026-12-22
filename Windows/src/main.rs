@@ -19,6 +19,7 @@ mod detection;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/echo.rs"]
 mod echo;
+mod invite;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/library.rs"]
 mod library;
@@ -115,6 +116,7 @@ struct App {
     notes: Vec<Note>,
     selected: usize,
     config: Config,
+    invitation: invite::Invitation,
     #[cfg(target_os = "macos")]
     preferences: shared::Preferences,
     page: Page,
@@ -175,6 +177,22 @@ struct App {
     clock: session::Clock,
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Some(op) = std::env::args_os()
+        .nth(1)
+        .filter(|s| s == "--create-invitation" || s == "--verify-invitation")
+    {
+        let Some(dir) = std::env::args_os().nth(2) else {
+            eprintln!("请指定本地邀请目录");
+            std::process::exit(26)
+        };
+        if let Err(e) = invite::prepare(std::path::Path::new(&dir), op == "--verify-invitation") {
+            eprintln!("邀请配置不可用。{e}");
+            std::process::exit(26);
+        }
+        println!("邀请配置验证通过");
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if std::env::args_os()
         .nth(1)
@@ -277,6 +295,8 @@ impl App {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
         let (tx, rx) = channel();
+        let mut config = config;
+        let invitation = invite::Invitation::open(&mut config);
         let (writer, incoming) = channel::<Note>();
         let msg = tx.clone();
         let saver = std::thread::spawn(move || {
@@ -297,6 +317,7 @@ impl App {
         let then = Instant::now() - Duration::from_secs(30);
         Self {
             config,
+            invitation,
             #[cfg(windows)]
             notes: Note::load_all(),
             #[cfg(target_os = "macos")]
@@ -962,10 +983,18 @@ impl App {
                             }
                         });
                 });
-                ui.label(if self.config.speech.trim().is_empty() {
-                    "仅在本机录音 · 在设置中启用转写"
-                } else {
-                    "豆包 2.0 · 电脑声音将用于实时转写"
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(if self.config.speech.trim().is_empty() {
+                        "仅在本机录音 · 在设置中启用转写"
+                    } else {
+                        "豆包 2.0 · 电脑声音将用于实时转写"
+                    });
+                    if invite::Invitation::available()
+                        && ui.link(self.invitation.shortcut()).clicked()
+                    {
+                        self.page = Page::Settings;
+                        self.invitation.focus();
+                    }
                 });
                 ui.horizontal(|ui| {
                     if ui
@@ -1015,21 +1044,29 @@ impl App {
     #[cfg(windows)]
     fn settings(&mut self, ui: &mut egui::Ui) {
         ui.heading("模型与服务");
+        self.invitation.panel(
+            ui,
+            &mut self.config,
+            self.busy || self.stopping || self.stop.is_some(),
+        );
         let c = &mut self.config;
-        for (label, s, secret) in [
-            ("豆包语音 API Key", &mut c.speech, true),
-            ("模型服务地址", &mut c.base, false),
-            ("模型名称", &mut c.model, false),
-            ("模型 API Key", &mut c.key, true),
-            ("点名提醒 · 名字和昵称", &mut c.names, false),
-        ] {
-            ui.label(label);
-            ui.add(
-                egui::TextEdit::singleline(s)
-                    .desired_width(550.)
-                    .password(secret),
-            );
+        if !self.invitation.active() {
+            for (label, s, secret) in [
+                ("豆包语音 API Key", &mut c.speech, true),
+                ("模型服务地址", &mut c.base, false),
+                ("模型名称", &mut c.model, false),
+                ("模型 API Key", &mut c.key, true),
+            ] {
+                ui.label(label);
+                ui.add(
+                    egui::TextEdit::singleline(s)
+                        .desired_width(550.)
+                        .password(secret),
+                );
+            }
         }
+        ui.label("点名提醒 · 名字和昵称");
+        ui.add(egui::TextEdit::singleline(&mut c.names).desired_width(550.));
         ui.checkbox(&mut c.images, "向纪要模型发送会议截图");
         ui.checkbox(&mut c.detect, "检测会议窗口并提醒");
         ui.heading("本机声纹库");
@@ -1053,7 +1090,10 @@ impl App {
                 .hint_text("每行一个词"),
         );
         if ui.button("保存设置").clicked() {
-            self.status = match write(&root().join("settings.json"), c) {
+            self.status = match write(
+                &root().join("settings.json"),
+                self.invitation.personal_config(c).as_ref(),
+            ) {
                 Ok(()) => "设置已保存".into(),
                 Err(e) => e.to_string(),
             }
@@ -1472,6 +1512,7 @@ impl eframe::App for App {
                         self.qr = None;
                         self.player = None;
                         self.page = page;
+                        self.invitation.clear();
                         self.status.clear();
                     }
                 }
