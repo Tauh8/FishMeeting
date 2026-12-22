@@ -1,0 +1,42 @@
+name: Windows x64
+on:
+  push:
+    branches: [codex/windows-release]
+    tags: ['windows-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            Windows/target/release
+          key: win64-v1-${{ hashFiles('Windows/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            win64-v1-${{ hashFiles('Windows/Cargo.lock') }}-
+            win64-v1-
+      - name: Compile and run Windows tests
+        run: |
+          rustc --version
+          cargo test --release --message-format=short 2>&1 | Tee-Object -FilePath cargo.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content cargo.log | Select-Object -Last 25 | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+      - name: Build executable
+        run: cargo build --release
