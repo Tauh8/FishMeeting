@@ -1,6 +1,6 @@
 [package]
 name = "fishmeeting"
-version = "1.20.0"
+version = "1.23.0"
 edition = "2021"
 publish = false
 
