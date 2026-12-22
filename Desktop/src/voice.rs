@@ -289,7 +289,6 @@ pub(crate) struct LiveSpeakers {
     next: usize,
     samples: Profiles,
     session: std::cell::OnceCell<Option<Session>>,
-
     library: std::cell::OnceCell<Voices>,
 }
 #[derive(Default, Copy, Clone, serde::Serialize)]

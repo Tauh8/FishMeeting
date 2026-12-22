@@ -1,7 +1,5 @@
 pub(crate) use realtime::stream_file;
-
 mod playback;
-
 pub(crate) use playback::Playback;
 mod diagnostics;
 mod realtime;
@@ -32,19 +30,18 @@ pub fn record(
     mic: bool,
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
-    paused: Arc<AtomicBool>,
+    clock: crate::session::Clock,
 ) {
     std::thread::spawn(move || {
-        let origin = Instant::now();
         let mut tracks = vec![];
         for me in [false, true] {
             if me && !mic {
                 continue;
             }
             let (n, c, s, sender) = (note.clone(), config.clone(), stop.clone(), tx.clone());
-            let pause_flag = paused.clone();
+            let clock = clock.clone();
             tracks.push(std::thread::spawn(move || {
-                if let Err(e) = track(n, c, me, s.clone(), sender.clone(), origin, pause_flag) {
+                if let Err(e) = track(n, c, me, s.clone(), sender.clone(), clock) {
                     let _ = sender.send(Event::Notice(format!(
                         "{}录音失败：{}",
                         if me { "麦克风" } else { "系统" },
@@ -66,6 +63,12 @@ pub fn record(
     });
 }
 
+// Compare against active recording time, excluding every pause. WASAPI can
+// stop delivering packets entirely when all applications are silent.
+fn loopback_needs_silence(clock: &crate::session::Clock, sent: u64) -> bool {
+    !clock.is_paused() && clock.elapsed() - sent as f64 / 16000. >= 0.20
+}
+
 fn capture_frame(paused: &AtomicBool, frame: Vec<f32>) -> Vec<f32> {
     if paused.load(Ordering::Acquire) {
         Vec::new()
@@ -80,12 +83,12 @@ fn track(
     me: bool,
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
-    origin: Instant,
-    paused: Arc<AtomicBool>,
+    clock: crate::session::Clock,
 ) -> Result<()> {
     let (push, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(200);
     let overrun = stop.clone();
     let full_tx = tx.clone();
+    let paused = clock.paused.clone();
     let post = move |v: Vec<f32>| {
         // Discard paused audio before enqueueing. Even if the disk worker is
         // busy when the user resumes, it cannot write or upload those frames.
@@ -99,7 +102,7 @@ fn track(
         let mut tap = objc2::rc::autoreleasepool(|_| crate::tap::Tap::new(post))?;
         let rate = tap.rate;
         tap.play()?;
-        return consume(n, c, me, stop, tx, origin, 1, rate, rx, move || tap.pause());
+        return consume(n, c, me, stop, tx, clock, 1, rate, rx, move || tap.pause());
     }
     let host = cpal::default_host();
     let device = if me {
@@ -139,7 +142,7 @@ fn track(
         _ => bail!("暂不支持的音频设备格式"),
     };
     stream.play()?;
-    consume(n, c, me, stop, tx, origin, channels, rate, rx, move || {
+    consume(n, c, me, stop, tx, clock, channels, rate, rx, move || {
         Ok(stream.pause()?)
     })
 }
@@ -151,7 +154,7 @@ fn consume(
     me: bool,
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
-    origin: Instant,
+    clock: crate::session::Clock,
     channels: usize,
     rate: u32,
     rx: std::sync::mpsc::Receiver<Vec<f32>>,
@@ -232,14 +235,12 @@ fn consume(
                 Ok(v) => v,
                 Err(_) if ended => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("录音设备已断开"),
-
                 Err(_) if (me || !cfg!(windows)) && last_input.elapsed().as_secs() >= 5 => {
                     bail!("未收到音频，请检查录音权限和当前声音设备")
                 }
                 Err(_) if !me && cfg!(windows) => {
                     // Loopback may deliver no frames while the endpoint is silent. Keep timestamps in sync.
-                    let elapsed = origin.elapsed().as_secs_f64();
-                    if elapsed - (sent as f64 / 16000.) < 0.20 {
+                    if !loopback_needs_silence(&clock, sent) {
                         continue;
                     }
                     vec![0.; channels * (rate / 20) as usize]
@@ -320,113 +321,11 @@ fn consume(
     Ok(finalized?)
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn run_converter(
-    command: &mut std::process::Command,
-    cancel: &AtomicBool,
-) -> Result<bool> {
-    use std::process::Stdio;
-    ensure!(!cancel.load(Ordering::Acquire), "已停止");
-    let mut child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.success()),
-            Ok(None)
-                if !cancel.load(Ordering::Acquire)
-                    && start.elapsed() < Duration::from_secs(600) =>
-            {
-                std::thread::sleep(Duration::from_millis(30))
-            }
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                result?;
-                bail!("音轨转换已取消或超时")
-            }
-        }
-    }
-}
-
-// rodio 0.20 assumes MP4 seeking never fails during initialization. Core Audio
-// handles these containers first; raw files also get a native fallback when
-// Symphonia rejects a codec. Unlink staging files as soon as the file is open.
-
+use crate::platform::codec::decoder_until;
 pub(crate) fn decoder(
     path: &std::path::Path,
 ) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>> {
     decoder_until(path, &AtomicBool::new(false))
-}
-
-#[cfg(target_os = "macos")]
-fn decoder_until(
-    path: &std::path::Path,
-    cancel: &AtomicBool,
-) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>> {
-    use std::{
-        fs,
-        io::BufReader,
-        os::unix::fs::DirBuilderExt,
-        path::{Path, PathBuf},
-        process::Command,
-    };
-    struct Stage(PathBuf);
-    impl Drop for Stage {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let open = |p: &Path| -> Result<_> {
-        let file = fs::File::open(p)?;
-        std::panic::catch_unwind(move || rodio::Decoder::new(BufReader::new(file)))
-            .map_err(|_| anyhow::anyhow!("音轨无法定位"))?
-            .context("无法解码录音")
-    };
-    let source = path.canonicalize()?;
-    ensure!(source.is_file(), "请选择本机音频或视频文件");
-    let ext = source
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    if !matches!(ext.as_str(), "m4a" | "aac" | "mp4" | "mov" | "m4v" | "caf") {
-        if let Ok(d) = open(&source) {
-            return Ok(d);
-        }
-    }
-    let dir = std::env::temp_dir().join(format!("fishmeeting-decode-{}", id()));
-    fs::DirBuilder::new().mode(0o700).create(&dir)?;
-    let stage = Stage(dir);
-    let decoded = stage.0.join("decoded.wav");
-    let convert = |input: &Path| -> Result<bool> {
-        run_converter(
-            Command::new("/usr/bin/afconvert")
-                .args(["-f", "WAVE", "-d", "LEI16@16000"])
-                .arg(input)
-                .arg(&decoded),
-            cancel,
-        )
-    };
-    if !convert(&source)? {
-        let _ = fs::remove_file(&decoded);
-        let audio = stage.0.join("extracted.m4a");
-        let ok = run_converter(
-            Command::new("/usr/bin/avconvert")
-                .args(["--preset", "PresetAppleM4A", "--source"])
-                .arg(&source)
-                .arg("--output")
-                .arg(&audio),
-            cancel,
-        )?;
-        ensure!(
-            ok && convert(&audio)?,
-            "无法提取音轨，请选择可播放的本机录音或视频"
-        );
-    }
-    open(&decoded)
 }
 
 // A mono rodio output can omit the right channel. Mix all channels before
@@ -470,6 +369,18 @@ mod tests {
     use super::*;
     use rodio::Source;
     #[test]
+    fn paused_loopback_never_inserts_wall_clock_silence() {
+        let clock = crate::session::Clock::default();
+        clock.set(true);
+        std::thread::sleep(Duration::from_millis(240));
+        assert!(!loopback_needs_silence(&clock, 0));
+        clock.set(false);
+        assert!(!loopback_needs_silence(&clock, 0));
+        std::thread::sleep(Duration::from_millis(225));
+        assert!(loopback_needs_silence(&clock, 0));
+        assert!(!loopback_needs_silence(&clock, 16000));
+    }
+    #[test]
     fn paused_callbacks_never_reach_audio_or_advance_its_clock() {
         let note = Note::new("pause", "test");
         let dir = folder(&note.id);
@@ -487,7 +398,7 @@ mod tests {
             false,
             Arc::new(AtomicBool::new(true)),
             std::sync::mpsc::channel().0,
-            Instant::now(),
+            crate::session::Clock::default(),
             1,
             16000,
             frames,
@@ -529,7 +440,7 @@ mod tests {
                 false,
                 Arc::new(AtomicBool::new(true)),
                 tx,
-                Instant::now(),
+                crate::session::Clock::default(),
                 channels,
                 rate,
                 frames,
@@ -567,15 +478,3 @@ mod tests {
 #[cfg(test)]
 #[path = "contract.rs"]
 mod contract;
-
-#[cfg(windows)]
-fn decoder_until(
-    path: &std::path::Path,
-    cancel: &AtomicBool,
-) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>> {
-    ensure!(!cancel.load(Ordering::Acquire), "已取消播放");
-    let file = std::fs::File::open(path)?;
-    std::panic::catch_unwind(move || rodio::Decoder::new(std::io::BufReader::new(file)))
-        .map_err(|_| anyhow::anyhow!("音轨无法定位"))?
-        .context("无法解码录音")
-}

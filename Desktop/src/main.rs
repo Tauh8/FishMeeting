@@ -1,41 +1,29 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod desktop;
-
-mod providers;
-
 mod platform;
-use platform::{screen, updates};
+mod providers;
+use platform::screen;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/tap.rs"]
 mod tap;
+mod updates;
 const NAME: &str = "FishMeeting";
 mod audio;
-
 mod detection;
-
 mod echo;
 mod invite;
-
 mod library;
 mod link;
-
 mod minutes;
 mod model;
-
 mod recording;
-
 mod reminders;
-
 mod retrieval;
 mod service;
-
 mod session;
-
 mod shared;
-
 mod speech;
-
 mod vocabulary;
 mod voice;
 mod window;
@@ -54,9 +42,7 @@ use std::{
 
 enum Event {
     Level(f32),
-
     LiveVoice(String, String),
-
     Enrolled(String, Result<(String, String), String>),
     Voices(
         String,
@@ -67,11 +53,9 @@ enum Event {
     Line(bool, Line),
     Photo(String, Photo),
     Stopped,
-
     Minutes(Box<minutes::Response>),
-
     Transcribed(String, Result<Vec<Line>, String>),
-    Imported(Result<(Box<Note>, bool), String>),
+    Imported(Result<Box<Note>, String>),
     Windows(Vec<window::Window>, detection::Snapshot),
     SavedError(String),
 }
@@ -81,20 +65,16 @@ enum Page {
     Meeting,
     Settings,
     Tasks,
-
     Library,
-
     Dictionary,
 }
 struct App {
     library_loading: Option<Receiver<library::Loaded>>,
-
-    updater: updates::Updater,
+    updater: platform::updates::Updater,
     notes: Vec<Note>,
     selected: usize,
     config: Config,
     invitation: invite::Invitation,
-
     preferences: shared::Preferences,
     page: Page,
     title: String,
@@ -111,7 +91,6 @@ struct App {
     saver: Option<std::thread::JoinHandle<()>>,
     dirty: bool,
     last_save: Instant,
-
     minutes: minutes::State,
     busy: bool,
     question: String,
@@ -119,9 +98,7 @@ struct App {
     windows: Vec<window::Window>,
     window: Option<window::Window>,
     last_scan: Instant,
-
     detector: detection::Detector,
-
     scanning: bool,
     meeting_prompt: Option<window::Window>,
     alert: String,
@@ -130,19 +107,13 @@ struct App {
     with_audio: bool,
     qr: Option<TextureHandle>,
     images: HashMap<String, TextureHandle>,
-
     reader: speech::Reader,
-
     player: Option<audio::Playback>,
     rename: Option<(String, String, Line)>,
     voices: voice::Voices,
-
     level: f32,
-
     ui_state: desktop::State,
-
     watches: reminders::Reminders,
-
     clock: session::Clock,
 }
 fn main() -> eframe::Result<()> {
@@ -172,12 +143,23 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--verify-desktop-release")
+    {
+        let result = updates::latest();
+        if let Ok(tag) = result {
+            println!("Verified desktop release {tag}");
+            return Ok(());
+        }
+        std::process::exit(25)
+    }
     #[cfg(target_os = "macos")]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|v| v == "--check-update")
     {
-        if let Err(e) = updates::verify_feed() {
+        if let Err(e) = platform::updates::verify_feed() {
             eprintln!("{e}");
             std::process::exit(24)
         }
@@ -186,7 +168,7 @@ fn main() -> eframe::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
         #[cfg(target_os = "macos")]
         if std::env::current_exe().is_ok_and(|p| p.ends_with("Contents/MacOS/fishmeeting-rust"))
-            && updates::framework().is_err()
+            && platform::updates::framework().is_err()
         {
             std::process::exit(23)
         }
@@ -196,11 +178,8 @@ fn main() -> eframe::Result<()> {
         }
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx);
-        let output = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.home(ui));
-        });
-        if app.mic || output.shapes.is_empty() {
-            std::process::exit(22);
+        if !app.smoke_layout(&ctx) {
+            std::process::exit(22)
         }
         return Ok(());
     }
@@ -269,11 +248,8 @@ impl App {
         Self {
             config,
             invitation,
-
             notes: vec![],
-
             library_loading: library::begin(ctx.clone()),
-
             updater: Default::default(),
             selected: 0,
             page: Page::Home,
@@ -283,9 +259,7 @@ impl App {
             mic: false,
             stop: None,
             stopping: false,
-
             preferences,
-
             status: initial_status,
             drafts: Default::default(),
             tx,
@@ -294,7 +268,6 @@ impl App {
             saver: Some(saver),
             dirty: false,
             last_save: then,
-
             minutes: Default::default(),
             busy: false,
             question: String::new(),
@@ -302,9 +275,7 @@ impl App {
             windows: vec![],
             window: None,
             last_scan: then,
-
             detector: Default::default(),
-
             scanning: false,
             meeting_prompt: None,
             alert: String::new(),
@@ -313,20 +284,53 @@ impl App {
             with_audio: false,
             qr: None,
             images: HashMap::new(),
-
             reader: Default::default(),
             player: None,
             rename: None,
-            voices: voice::load().unwrap_or_default(),
-
+            voices: if std::env::args_os()
+                .nth(1)
+                .is_some_and(|a| a == "--self-test")
+            {
+                Default::default()
+            } else {
+                voice::load().unwrap_or_default()
+            },
             level: 0.,
-
             ui_state: desktop::State::default(),
-
             watches: Default::default(),
-
             clock: Default::default(),
         }
+    }
+    fn smoke_layout(&mut self, ctx: &egui::Context) -> bool {
+        if self.mic || !self.notes.is_empty() {
+            return false;
+        }
+        self.notes.push(Note::new("课程记录", "课程"));
+        let mut valid = true;
+        for page in [
+            Page::Home,
+            Page::Library,
+            Page::Tasks,
+            Page::Dictionary,
+            Page::Settings,
+            Page::Meeting,
+        ] {
+            self.page = page;
+            for (w, h) in [(820., 600.), (1240., 800.)] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(w, h),
+                    )),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| self.desktop(ctx));
+                valid &= !output.shapes.is_empty();
+            }
+        }
+        self.dirty = false;
+        self.notes.clear();
+        valid
     }
     fn flush(&mut self) {
         if !self.dirty {
@@ -400,7 +404,7 @@ impl App {
             self.mic,
             flag.clone(),
             self.tx.clone(),
-            self.clock.paused.clone(),
+            self.clock.clone(),
         );
         if let Some(w) = self.window.take() {
             window::watch(
@@ -453,7 +457,7 @@ impl App {
             let result = service::import_note(&path, &config, &project)
                 .map(|mut n| {
                     n.placeholder = Some(true);
-                    (Box::new(n), true)
+                    Box::new(n)
                 })
                 .map_err(|e| e.to_string());
             let _ = tx.send(Event::Imported(result));
@@ -526,7 +530,6 @@ impl App {
                 }
 
                 Event::Level(v) => self.level = v,
-
                 Event::LiveVoice(label, name) => {
                     if let Some(n) = self.notes.first_mut().filter(|n| n.active) {
                         n.names.entry(label).or_insert(name);
@@ -605,18 +608,15 @@ impl App {
                 }
 
                 Event::Minutes(reply) => self.receive_minutes(*reply),
-
                 Event::Transcribed(id, result) => self.transcribed(&id, result),
                 Event::Imported(r) => {
                     self.busy = false;
                     match r {
                         Err(e) => self.status = e,
-                        Ok((n, copied)) => {
+                        Ok(n) => {
                             self.flush();
                             self.status.clear();
-                            if !copied {
-                                self.status = "未能复制原录音".into()
-                            }
+
                             self.notes.insert(0, *n);
                             self.open(0);
                             self.dirty = true;
@@ -844,3 +844,6 @@ impl Drop for App {
         }
     }
 }
+
+#[cfg(test)]
+mod e2e;

@@ -5,15 +5,11 @@ mod cache;
 mod envelope;
 use anyhow::{anyhow, ensure, Result};
 use envelope::Envelope;
-
 use serde::{Deserialize, Serialize};
-
 use std::fs;
 use std::{borrow::Cow, path::Path};
 use zeroize::{Zeroize, Zeroizing};
-
 mod panel;
-
 mod seal;
 #[cfg(test)]
 mod tests;
@@ -29,15 +25,10 @@ struct Profile {
     model: String,
     key: String,
     speech: String,
-
     file_key: String,
-
     tts: crate::speech::VoiceOptions,
-
     live_asr: crate::audio::LiveOptions,
-
     file_asr: crate::audio::FileOptions,
-
     routes: std::collections::BTreeMap<String, crate::providers::Route>,
 }
 impl Profile {
@@ -47,15 +38,10 @@ impl Profile {
             model: c.model.clone(),
             key: c.key.clone(),
             speech: c.speech.clone(),
-
             file_key: c.file_key.clone(),
-
             tts: c.tts.clone(),
-
             live_asr: c.live_asr.clone(),
-
             file_asr: c.file_asr.clone(),
-
             routes: c.routes.clone(),
         }
     }

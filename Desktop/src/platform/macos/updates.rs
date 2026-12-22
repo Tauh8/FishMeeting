@@ -1,10 +1,7 @@
 // Sparkle owns scheduling, EdDSA verification, extraction and installation.
 // SPUUserDriver runs on the main thread, as does the single eframe window.
 // Replies are copied out of Objective-C callbacks and consumed exactly once.
-use crate::{
-    egui,
-    model::{now, root, write},
-};
+use crate::model::root;
 use anyhow::{ensure, Context, Result};
 use block2::{Block, RcBlock};
 use objc2::{
@@ -14,7 +11,7 @@ use objc2::{
     ClassType, MainThreadOnly,
 };
 use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
-use serde::{Deserialize, Serialize};
+
 use std::cell::RefCell;
 
 type Cancel = Block<dyn Fn()>;
@@ -22,33 +19,7 @@ type Choice = Block<dyn Fn(isize)>;
 const SKIP: isize = 0;
 const INSTALL: isize = 1;
 const DISMISS: isize = 2;
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Prefs {
-    background: bool,
-    beta: bool,
-    deferred: String,
-    until: f64,
-}
-impl Prefs {
-    fn persist(&self) -> Result<()> {
-        write(&root().join("updates.json"), self)
-    }
-    fn defer(&mut self, build: String) {
-        self.deferred = build;
-        self.until = now() + 86400.;
-    }
-    fn hidden(&self, build: &str, manual: bool) -> bool {
-        !manual && self.deferred == build && self.until > now()
-    }
-}
-#[derive(Default, PartialEq, Clone, Copy)]
-enum Intent {
-    #[default]
-    Ask,
-    Now,
-    OnQuit,
-}
+use crate::updates::{Intent, Prefs, Stage, Status};
 #[derive(Default)]
 enum Phase {
     #[default]
@@ -237,117 +208,70 @@ impl Updater {
             }
         }
     }
-    pub fn settings(&mut self, ui: &mut egui::Ui) {
-        if let Some(engine) = &self.engine {
-            let e = &**engine;
-            let mut auto: bool = unsafe { msg_send![e, automaticallyChecksForUpdates] };
-            let can_check: bool = unsafe { msg_send![e, canCheckForUpdates] };
-            if ui.checkbox(&mut auto, "启动时及每小时检查更新").changed() {
-                unsafe {
-                    let _: () = msg_send![e,setAutomaticallyChecksForUpdates:auto];
-                }
+    pub fn status(&self) -> Status {
+        let (auto, can_check) = if let Some(engine) = &self.engine {
+            unsafe {
+                (
+                    msg_send![&**engine, automaticallyChecksForUpdates],
+                    msg_send![&**engine, canCheckForUpdates],
+                )
             }
-            edit(|s| {
-                let a = ui
-                    .add_enabled(
-                        auto,
-                        egui::Checkbox::new(&mut s.prefs.background, "后台下载更新"),
-                    )
-                    .changed();
-                let b = ui.checkbox(&mut s.prefs.beta, "接收测试版").changed();
-                if (a || b) && s.prefs.persist().is_err() {
-                    s.message = "更新偏好保存失败".into()
-                }
-            });
-            if ui
-                .add_enabled(can_check, egui::Button::new("检查更新"))
-                .clicked()
-            {
-                unsafe {
-                    let _: () = msg_send![e, checkForUpdates];
-                }
+        } else {
+            (false, false)
+        };
+        edit(|s| {
+            let stage = match &s.phase {
+                Phase::Idle => Stage::Idle,
+                Phase::Download(_) => Stage::Download(s.received, s.total),
+                Phase::Checking(_) => Stage::Checking,
+                Phase::Offer(_, staged) => Stage::Offer {
+                    ready: *staged,
+                    defer: !*staged,
+                },
+                Phase::Ready(_) => Stage::Offer {
+                    ready: true,
+                    defer: true,
+                },
+                Phase::Extract(t) => Stage::Extract(*t),
+                Phase::Installing => Stage::Installing,
+            };
+            Status {
+                auto,
+                can_check,
+                native_install: true,
+                background: s.prefs.background,
+                beta: s.prefs.beta,
+                message: s.message.clone(),
+                version: s.version.clone(),
+                stage,
+            }
+        })
+    }
+    pub fn configure(&mut self, view: &Status) {
+        if let Some(engine) = &self.engine {
+            unsafe {
+                let _: () = msg_send![&**engine,setAutomaticallyChecksForUpdates:view.auto];
             }
         }
-        let message = edit(|s| s.message.clone());
-        if !message.is_empty() {
-            ui.small(message);
+        edit(|s| {
+            s.prefs.background = view.background;
+            s.prefs.beta = view.beta;
+            if s.prefs.persist().is_err() {
+                s.message = "更新偏好保存失败".into()
+            }
+        });
+    }
+    pub fn check(&mut self) {
+        if let Some(engine) = &self.engine {
+            unsafe {
+                let _: () = msg_send![&**engine, checkForUpdates];
+            }
         }
     }
-    pub fn show(&self, ctx: &egui::Context, busy: bool) {
-        if self.engine.is_none() {
-            return;
-        }
-        let mut choice = None;
-        edit(|s| {
-            s.busy = busy;
-            if matches!(s.phase, Phase::Idle) {
-                return;
-            }
-            egui::Window::new("软件更新")
-                .title_bar(false)
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-18., -18.])
-                .show(ctx, |ui| {
-                    ui.set_width(300.);
-                    let v = &s.version;
-                    match &s.phase {
-                        Phase::Checking(_) => {
-                            ui.label("正在检查更新…");
-                            if ui.button("取消").clicked() {
-                                choice = Some(Intent::Ask)
-                            }
-                        }
-                        Phase::Offer(_, _) | Phase::Ready(_) => {
-                            let ready = matches!(s.phase, Phase::Ready(_) | Phase::Offer(_, true));
-                            ui.strong(if ready {
-                                format!("FishMeeting {v} 已准备好")
-                            } else {
-                                format!("发现新版本 {v}")
-                            });
-                            if busy {
-                                ui.small("会议任务进行中，可在退出后安装。");
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                if !matches!(s.phase, Phase::Offer(_, true))
-                                    && ui.link("明天提醒").clicked()
-                                {
-                                    choice = Some(Intent::Ask)
-                                }
-                                if ui.button("退出时安装").clicked() {
-                                    choice = Some(Intent::OnQuit)
-                                }
-                                if !busy && ui.button("立即更新").clicked() {
-                                    choice = Some(Intent::Now)
-                                }
-                            });
-                        }
-                        Phase::Download(_) => {
-                            ui.strong(format!("正在下载 {v}"));
-                            if s.total > 0 {
-                                ui.add(
-                                    egui::ProgressBar::new(s.received as f32 / s.total as f32)
-                                        .show_percentage(),
-                                );
-                            }
-                            if ui.button("取消下载").clicked() {
-                                choice = Some(Intent::Ask)
-                            }
-                        }
-                        Phase::Extract(t) => {
-                            ui.label("正在验证并准备更新");
-                            ui.add(egui::ProgressBar::new(*t));
-                        }
-                        Phase::Installing => {
-                            ui.label("正在安装更新…");
-                        }
-                        Phase::Idle => {}
-                    }
-                });
-        });
+    pub fn respond(&mut self, action: Intent) {
         // Sparkle may synchronously invoke the next callback. Release the
         // RefCell borrow first and never reuse a reply from a previous step.
-        if let Some(action) = choice {
+        {
             let phase = edit(|s| {
                 s.intent = action;
                 if action == Intent::Ask && matches!(s.phase, Phase::Ready(_) | Phase::Offer(..)) {
@@ -418,15 +342,5 @@ mod tests {
         assert_eq!(ready_action(Intent::Now, false), Some(INSTALL));
         assert_eq!(ready_action(Intent::OnQuit, true), Some(DISMISS));
         assert_eq!(ready_action(Intent::Ask, false), None);
-    }
-    #[test]
-    fn deferral_only_suppresses_same_build_until_tomorrow() {
-        let mut p = Prefs::default();
-        p.defer("123".into());
-        assert!(p.hidden("123", false));
-        assert!(!p.hidden("123", true));
-        assert!(!p.hidden("124", false));
-        p.until = now() - 1.;
-        assert!(!p.hidden("123", false));
     }
 }

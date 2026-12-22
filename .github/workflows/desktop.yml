@@ -10,6 +10,7 @@ permissions:
   contents: read
 env:
   CARGO_INCREMENTAL: 0
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
   CARGO_TERM_COLOR: never
 jobs:
   verify:
@@ -41,6 +42,9 @@ jobs:
           restore-keys: |
             desktop-v2-${{ matrix.asset }}-${{ hashFiles('Desktop/Cargo.lock') }}-
             desktop-v2-${{ matrix.asset }}-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Check public build and version
         shell: bash
         run: |
@@ -51,6 +55,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" = tag ]]; then test "$GITHUB_REF_NAME" = "desktop-v$v"; fi
           rustc --version
           cargo fmt --check
+          python check_architecture.py
       - name: Run shared tests and end-to-end scenarios
         shell: bash
         run: |
@@ -61,10 +66,6 @@ jobs:
         shell: pwsh
         run: |
           try { .\prepare.ps1; .\package.ps1 } catch { Write-Host "::error::$_"; throw }
-      - uses: actions/setup-python@v5
-        if: runner.os == 'macOS'
-        with:
-          python-version: '3.12'
       - name: Build and test mounted DMG
         if: runner.os == 'macOS'
         shell: bash
@@ -73,12 +74,53 @@ jobs:
           python -m pip install 'dmgbuild==2.0.0'
           RUSTUP_TOOLCHAIN=stable ./package.sh
           ./dmg.sh
+      - name: Collect verified assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../artifacts
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp target/dist/* ../artifacts/
+          else
+            cp ../build/releases/desktop-v*/*.dmg ../build/releases/desktop-v*/SHA256SUMS ../artifacts/
+          fi
+          cd ../artifacts
+          shasum -a 256 -c SHA256SUMS || sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: |
-            Desktop/target/dist/*
-            build/releases/desktop-v*/*.dmg
-            build/releases/desktop-v*/SHA256SUMS
+          path: artifacts/
           if-no-files-found: error
           retention-days: 7
+  stage:
+    name: Prepare one draft for both systems
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Validate both packages and stage the portable ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v="${GITHUB_REF_NAME#desktop-v}"
+          test -s "artifacts/macos-arm64/FishMeeting-$v-arm64.dmg"
+          (cd artifacts/macos-arm64 && sha256sum -c SHA256SUMS)
+          (cd artifacts/windows-x64 && sha256sum -c SHA256SUMS)
+          zip="artifacts/windows-x64/FishMeeting-$v-windows-x64.zip"
+          unzip -tq "$zip"
+          cp artifacts/windows-x64/SHA256SUMS SHA256SUMS-windows
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "FishMeeting $v · macOS & Windows" --notes-file Desktop/RELEASE.md
+          fi
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release upload "$GITHUB_REF_NAME" "$zip" SHA256SUMS-windows --clobber
+          # The Mac owner signs the locally tested DMG and appcast before publication.

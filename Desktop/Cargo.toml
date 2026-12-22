@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+ttf-parser = "0.25"
 unicode-normalization = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std","clock"] }
 sha2 = "0.10"
@@ -39,7 +40,6 @@ windows-sys = {version="0.59",features=["Win32_Foundation","Win32_Graphics_Gdi",
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = {version="0.3", default-features=false, features=["NSImage","NSFontDescriptor","NSGraphicsContext","NSImageRep","objc2-core-graphics","objc2-core-foundation"]}
-ttf-parser = "0.25"
 objc2-core-foundation = "0.3"
 objc2-foundation = "0.3"
 objc2-core-audio = "0.3"

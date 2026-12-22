@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(super) struct Timeline {
     pub origin: f64,
-
     retain_words: bool,
     previous_end: f64,
     starts: HashMap<String, f64>,
@@ -52,7 +51,6 @@ impl Timeline {
     pub fn new(origin: f64, _retain_words: bool) -> Self {
         Self {
             origin,
-
             retain_words: _retain_words,
             ..Default::default()
         }

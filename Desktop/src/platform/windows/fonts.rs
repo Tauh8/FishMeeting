@@ -1,22 +1,19 @@
-use eframe::egui;
-pub fn install_fonts(fonts: &mut egui::FontDefinitions) {
-    let folder = std::path::PathBuf::from(
-        std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()),
-    )
-    .join("Fonts");
-    for (key, paths) in [
-        ("SF", ["segoeui.ttf", "arial.ttf"]),
-        ("Avenir", ["seguisb.ttf", "arialbd.ttf"]),
-        ("常规", ["msyh.ttc", "simsun.ttc"]),
-        ("中粗", ["msyhbd.ttc", "msyh.ttc"]),
-    ] {
-        if let Some(data) = paths
-            .iter()
-            .find_map(|f| std::fs::read(folder.join(f)).ok())
-        {
-            fonts
-                .font_data
-                .insert(key.into(), egui::FontData::from_owned(data).into());
-        }
+use std::path::PathBuf;
+fn fonts(names: [&str; 2]) -> Vec<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()))
+        .join("Fonts");
+    names.into_iter().map(|n| dir.join(n)).collect()
+}
+pub fn regular() -> Vec<PathBuf> {
+    fonts(["segoeui.ttf", "arial.ttf"])
+}
+pub fn bold() -> Vec<PathBuf> {
+    fonts(["seguisb.ttf", "arialbd.ttf"])
+}
+pub fn cjk(bold: bool) -> Vec<PathBuf> {
+    if bold {
+        fonts(["msyhbd.ttc", "msyh.ttc"])
+    } else {
+        fonts(["msyh.ttc", "simsun.ttc"])
     }
 }

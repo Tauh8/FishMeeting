@@ -2,7 +2,6 @@ use crate::model::*;
 use anyhow::Result;
 mod recording;
 pub(crate) use recording::import;
-
 pub(crate) use recording::import_note;
 use reqwest::blocking::Client;
 use std::time::Duration;

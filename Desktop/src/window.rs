@@ -16,9 +16,7 @@ pub struct Window {
     pub handle: isize,
     pub title: String,
     pub pid: u32,
-
     pub bundle: String,
-
     pub size: (f64, f64),
 }
 pub fn watch(
@@ -60,9 +58,7 @@ pub fn watch(
                         key.clone(),
                         Photo {
                             id: id(),
-
                             time: clock.elapsed(),
-
                             jpeg: STANDARD.encode(jpg).into(),
                         },
                     ));

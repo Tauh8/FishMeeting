@@ -25,14 +25,7 @@ impl Recording {
         self.0.join("source.wav")
     }
     fn copy(&self) -> PathBuf {
-        #[cfg(windows)]
-        {
-            self.pcm()
-        }
-        #[cfg(target_os = "macos")]
-        {
-            self.0.join("import.m4a")
-        }
+        crate::platform::codec::upload_file(&self.pcm())
     }
     pub(super) fn new(path: &Path, streaming: bool) -> Result<Self> {
         let source = path.canonicalize()?;
@@ -69,20 +62,7 @@ impl Recording {
         if streaming {
             return Ok(work);
         }
-        #[cfg(target_os = "macos")]
-        {
-            let ok = crate::audio::run_converter(
-                std::process::Command::new("/usr/bin/afconvert")
-                    .args(["-f", "m4af", "-d", "aac@16000", "-b", "48000"])
-                    .arg(work.pcm())
-                    .arg(work.copy()),
-                &std::sync::atomic::AtomicBool::new(false),
-            )?;
-            ensure!(
-                ok && work.copy().metadata()?.len() > 0,
-                "无法生成导入录音，请检查磁盘空间"
-            );
-        }
+        crate::platform::codec::prepare_upload(&work.pcm(), &work.copy())?;
         Ok(work)
     }
     pub(super) fn transcribe(&self, c: &Config, project: &str) -> Result<Vec<Line>> {

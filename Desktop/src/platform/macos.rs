@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod codec;
 pub mod fonts;
 pub mod preferences;
 pub mod screen;

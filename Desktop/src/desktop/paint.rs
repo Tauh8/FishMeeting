@@ -6,11 +6,86 @@ use egui::{
     ColorImage, FontFamily, FontId, TextureOptions,
 };
 pub(crate) fn install_fonts(fonts: &mut egui::FontDefinitions) {
-    crate::platform::fonts::install_fonts(fonts);
+    use std::collections::BTreeMap;
+    use std::sync::OnceLock;
+    // Both platforms select the correct face in a TrueType collection,
+    // falling back to the first face if its PostScript name is unavailable.
+    static FILES: OnceLock<BTreeMap<std::path::PathBuf, Vec<u8>>> = OnceLock::new();
+    let choices = [
+        (
+            "latin",
+            crate::platform::fonts::regular(),
+            &["SFPro-Regular", "SegoeUI"][..],
+        ),
+        (
+            "latin-bold",
+            crate::platform::fonts::bold(),
+            &["AvenirNext-DemiBold", "SegoeUI-Semibold"][..],
+        ),
+        (
+            "常规",
+            crate::platform::fonts::cjk(false),
+            &["PingFangSC-Regular", "MicrosoftYaHei"][..],
+        ),
+        (
+            "中粗",
+            crate::platform::fonts::cjk(true),
+            &["PingFangSC-Semibold", "MicrosoftYaHei-Bold"][..],
+        ),
+    ];
+    static CACHE: OnceLock<BTreeMap<&'static str, egui::FontData>> = OnceLock::new();
+    let faces = CACHE.get_or_init(|| {
+        let mut fonts = BTreeMap::new();
+        let files = FILES.get_or_init(|| {
+            let mut result = BTreeMap::new();
+            for (_, paths, _) in &choices {
+                for path in paths {
+                    if result.contains_key(path) {
+                        break;
+                    }
+                    if let Ok(data) = std::fs::read(path) {
+                        result.insert(path.clone(), data);
+                        break;
+                    }
+                }
+            }
+            result
+        });
+        for (key, paths, names) in choices {
+            for path in paths {
+                let Some(data) = files.get(&path) else {
+                    continue;
+                };
+                let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
+                let index = (0..count)
+                    .find(|i| {
+                        ttf_parser::Face::parse(data, *i).ok().is_some_and(|f| {
+                            f.names()
+                                .into_iter()
+                                .filter(|n| n.name_id == 6)
+                                .filter_map(|n| n.to_string())
+                                .any(|n| names.contains(&n.as_str()))
+                        })
+                    })
+                    .unwrap_or(0);
+                if ttf_parser::Face::parse(data, index).is_err() {
+                    continue;
+                }
+                let mut face = egui::FontData::from_static(data);
+                face.index = index;
+                fonts.insert(key, face);
+                break;
+            }
+        }
+        fonts
+    });
+    for (key, face) in faces {
+        fonts.font_data.insert(key.to_string(), face.clone().into());
+    }
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     for (family, keys) in [
-        (FontFamily::Proportional, ["SF", "常规"]),
-        (FontFamily::Name("bold".into()), ["Avenir", "中粗"]),
+        (FontFamily::Proportional, ["latin", "常规"]),
+        (FontFamily::Name("bold".into()), ["latin-bold", "中粗"]),
     ] {
         let mut names = keys
             .into_iter()

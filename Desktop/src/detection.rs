@@ -164,7 +164,47 @@ pub(crate) struct Audio {
     pub output: bool,
     pub pid: u32,
 }
-pub(crate) fn family(bundle: &str, pid: u32, name: &str, windows: &[Window]) -> Option<String> {
+pub(crate) fn application_id(exe: &str) -> &'static str {
+    match exe {
+        "wemeetapp.exe" | "wemeet.exe" | "tencentmeeting.exe" | "voovmeeting.exe" => {
+            "com.tencent.meeting"
+        }
+        "zoom.exe" | "caphost.exe" | "cpthost.exe" => "us.zoom.xos",
+        "feishu.exe" | "lark.exe" | "larkmeetings.exe" => "com.electron.lark",
+        "dingtalk.exe" | "dingtalkmeeting.exe" => "com.alibaba.dingtalk",
+        "wxwork.exe" | "wecom.exe" => "com.tencent.wework",
+        "teams.exe" | "ms-teams.exe" => "com.microsoft.teams2",
+        "webex.exe" | "ciscocollabhost.exe" | "atmgr.exe" => "com.cisco.webex",
+        "huaweicloudmeeting.exe" | "hwmeeting.exe" | "welink.exe" => "com.huawei.meeting",
+        "classin.exe" => "com.eeo.classin",
+        "chrome.exe" => "com.google.chrome",
+        "msedge.exe" => "com.microsoft.edgemac",
+        "firefox.exe" => "org.mozilla.firefox",
+        "brave.exe" => "com.brave.browser",
+        "opera.exe" => "com.operasoftware.opera",
+        "vivaldi.exe" => "com.vivaldi.vivaldi",
+        "ego.exe" => "com.citrolabs.ego",
+        "arc.exe" => "company.thebrowser.browser",
+        _ => "",
+    }
+}
+
+pub(crate) fn activity_for(
+    result: &mut BTreeMap<String, Audio>,
+    windows: &[Window],
+    id: &str,
+    name: &str,
+    session: Audio,
+) {
+    let Some(key) = family(id, session.pid, name, windows) else {
+        return;
+    };
+    let a = result.entry(key).or_default();
+    a.input |= session.input;
+    a.output |= session.output;
+    a.pid = session.pid;
+}
+fn family(bundle: &str, pid: u32, name: &str, windows: &[Window]) -> Option<String> {
     if pid == std::process::id() || pid == 0 {
         return None;
     }
@@ -174,6 +214,11 @@ pub(crate) fn family(bundle: &str, pid: u32, name: &str, windows: &[Window]) -> 
     {
         return Some(w.bundle.clone());
     }
+    let bundle = if bundle.is_empty() {
+        application_id(name)
+    } else {
+        bundle
+    };
     if bundle.starts_with("com.apple.webkit.") {
         // WebKit helpers share a bundle ID across unrelated host applications.
         // Merge only a resolved host, never unrelated duplex activity.
@@ -558,6 +603,13 @@ pub fn snapshot(windows: &[Window]) -> Snapshot {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_helpers_and_meeting_processes_are_distinct() {
+        assert_eq!(application_id("wemeetapp.exe"), "com.tencent.meeting");
+        assert_eq!(application_id("msedge.exe"), "com.microsoft.edgemac");
+        assert_eq!(application_id("notzoom.exe"), "");
+    }
+
     use super::*;
     fn window(key: &str, title: &str) -> Window {
         Window {

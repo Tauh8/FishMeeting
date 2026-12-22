@@ -1,4 +1,4 @@
-use crate::detection::{family, Audio};
+use crate::detection::{activity_for, Audio};
 use crate::window::Window;
 use std::collections::BTreeMap;
 // Only inspect Core Audio's activity flags and owning process identities.
@@ -112,12 +112,13 @@ pub(crate) fn activities(windows: &[Window]) -> BTreeMap<String, Audio> {
         } else {
             String::new()
         };
-        if let Some(key) = family(&bundle, pid, &name, windows) {
-            let a = result.entry(key).or_default();
-            a.input |= input;
-            a.output |= output;
-            a.pid = pid;
-        }
+        activity_for(
+            &mut result,
+            windows,
+            &bundle,
+            &name,
+            Audio { pid, input, output },
+        );
     }
     result
 }

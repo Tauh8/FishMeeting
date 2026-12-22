@@ -19,7 +19,7 @@ pub fn windows() -> Vec<Window> {
                     return 1;
                 }
                 let exe = super::activity::process(pid);
-                let bundle = super::activity::bundle(&exe).to_owned();
+                let bundle = crate::detection::application_id(&exe).to_owned();
                 let name = exe.trim_end_matches(".exe");
                 out.push(Window {
                     handle: w as isize,

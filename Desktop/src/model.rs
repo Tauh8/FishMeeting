@@ -60,7 +60,6 @@ pub struct Line {
 pub struct Photo {
     pub id: String,
     pub time: f64,
-
     pub jpeg: std::sync::Arc<str>,
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -85,9 +84,7 @@ pub struct Todo {
     pub id: String,
     pub text: String,
     pub done: bool,
-
     pub owner: Option<String>,
-
     pub deadline: Option<String>,
 
     #[serde(default)]
@@ -99,7 +96,6 @@ pub struct Note {
     pub version: u32,
     pub id: String,
     pub title: String,
-
     pub placeholder: Option<bool>,
     pub project: String,
     pub started: f64,
@@ -124,7 +120,6 @@ impl Note {
             version: 1,
             id: id(),
             started: now(),
-
             placeholder: Some(title.trim().is_empty()),
             title: if title.trim().is_empty() {
                 "未命名会议".into()
@@ -161,68 +156,46 @@ impl Note {
 #[serde(default)]
 pub struct Config {
     pub speech: String,
-
     pub tts: crate::speech::VoiceOptions,
-
     pub file_key: String,
-
     pub routes: BTreeMap<String, crate::providers::Route>,
-
     pub template: String,
-
     pub live_asr: crate::audio::LiveOptions,
-
     pub file_asr: crate::audio::FileOptions,
     pub model: String,
     pub key: String,
     pub base: String,
     pub names: String,
     pub words: BTreeMap<String, String>,
-
     pub ignored: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub images: bool,
     pub detect: bool,
-
     pub alerts_off: bool,
-
     pub strong_alert: bool,
-
     pub projects: Vec<String>,
-
     pub summary_language: usize,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             speech: String::new(),
-
             tts: Default::default(),
-
             file_key: String::new(),
-
             routes: Default::default(),
-
             template: String::new(),
-
             live_asr: Default::default(),
-
             file_asr: Default::default(),
             model: "deepseek-chat".into(),
             key: String::new(),
             base: "https://api.deepseek.com".into(),
             names: String::new(),
             words: BTreeMap::new(),
-
             ignored: BTreeMap::new(),
             images: false,
             detect: true,
-
             alerts_off: false,
-
             strong_alert: false,
-
             projects: Vec::new(),
-
             summary_language: 0,
         }
     }

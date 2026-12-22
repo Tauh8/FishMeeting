@@ -171,13 +171,21 @@ fn recognize(path: &Path, ext: &str, c: &Config, project: &str) -> Result<Vec<Li
     let (data, len) = body(path, ext, &request_options)?;
     let api = client()?;
     let req = id();
+    #[cfg(not(test))]
+    let endpoint = "https://openspeech.bytedance.com/api/v3/auc/bigmodel";
+    #[cfg(test)]
+    let endpoint = {
+        ensure!(
+            c.base.starts_with("http://127.0.0.1:"),
+            "test requires loopback"
+        );
+        c.base.as_str()
+    };
     let request = |action: &str| {
-        api.post(format!(
-            "https://openspeech.bytedance.com/api/v3/auc/bigmodel/{action}"
-        ))
-        .header("X-Api-Resource-Id", "volc.seedasr.auc")
-        .header("X-Api-Request-Id", &req)
-        .header("X-Api-Key", c.speech.trim())
+        api.post(format!("{endpoint}/{action}"))
+            .header("X-Api-Resource-Id", "volc.seedasr.auc")
+            .header("X-Api-Request-Id", &req)
+            .header("X-Api-Key", c.speech.trim())
     };
     // Submission is potentially billed. Retry queries only, never the submit.
     let response = request("submit")

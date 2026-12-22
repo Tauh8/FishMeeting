@@ -54,15 +54,26 @@ pub fn track(dir: &Path, mic: bool) -> PathBuf {
     let base = dir.join(if mic { "mic" } else { "system" });
     let wav = base.with_extension("wav");
     let m4a = base.with_extension("m4a");
-    if regular(&m4a)
-        && !wav
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 44)
+    if wav
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 44)
     {
-        m4a
-    } else {
-        wav
+        return wav;
     }
+    if regular(&m4a) {
+        return m4a;
+    }
+    // The previous Windows importer kept the original as import.<ext>.
+    if !mic {
+        if let Some(old) = ["wav", "m4a", "mp3", "ogg", "flac", "aac", "mp4"]
+            .iter()
+            .map(|ext| dir.join("import").with_extension(ext))
+            .find(|path| regular(path))
+        {
+            return old;
+        }
+    }
+    wav
 }
 pub struct Loaded {
     pub notes: Vec<Note>,
@@ -443,6 +454,11 @@ pub fn save(n: &Note) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) fn reload_test_note(path: &Path) -> Result<Note> {
+    read(path, &serde_json::from_slice(&fs::read(path.join(META))?)?)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn fixture() -> (PathBuf, PathBuf, PathBuf) {
@@ -494,6 +510,37 @@ mod tests {
         assert_eq!(n.title, "其他客户端修改");
         assert_eq!(n.lines[0].text, "新内容");
         fs::remove_dir_all(all).unwrap()
+    }
+    #[test]
+    fn windows_import_remains_playable_after_migration() {
+        let (base, old, all) = fixture();
+        let n = Note::new("导入录音", "测试");
+        let src = old.join(&n.id);
+        write(&src.join(META), &n).unwrap();
+        let mut wave = hound::WavWriter::create(
+            src.join("import.wav"),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for i in 0..32000 {
+            wave.write_sample((i % 1800) as i16).unwrap()
+        }
+        wave.finalize().unwrap();
+        let l = scan(&base, &old);
+        assert_eq!(l.notes.len(), 1);
+        let dir = folder(&n.id);
+        assert_eq!(track(&dir, false), dir.join("import.wav"));
+        assert_eq!(
+            crate::audio::decoder(&track(&dir, false)).unwrap().count(),
+            32000
+        );
+        assert!(!track(&dir, true).is_file());
+        fs::remove_dir_all(all).unwrap();
     }
     #[test]
     fn previous_rust_moves_once_never_overwrites() {
