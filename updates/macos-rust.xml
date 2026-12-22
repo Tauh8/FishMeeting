@@ -5,6 +5,14 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>FishMeeting</title>
     <link>https://github.com/Tauh8/FishMeeting/releases</link>
     <item>
+      <title>FishMeeting 1.25.0</title>
+      <pubDate>Tue, 22 Dec 2026 18:34:23 GMT</pubDate>
+      <sparkle:version>2210</sparkle:version>
+      <sparkle:shortVersionString>1.25.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/Tauh8/FishMeeting/releases/download/desktop-v1.25.0/FishMeeting-1.25.0-arm64.dmg" length="65442304" type="application/octet-stream" sparkle:edSignature="TLM0pmeG6PoXKETEIJhio9gE3oofheptUjt2rquTcOsy7NgIs93rneTSA9l6DAP1SUp3zJGorAi5Py0krQxkCQ=="></enclosure>
+    </item>
+    <item>
       <title>FishMeeting 1.23.0</title>
       <pubDate>Tue, 22 Dec 2026 12:17:20 GMT</pubDate>
       <sparkle:version>2207</sparkle:version>
@@ -22,6 +30,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: UuAnyvgnPUJiDHehLa/SB0VydDrtxuNhmX/VNa8dCFeo854MiMOSk3YVGsJKQiDM1zPtiC/rFbnyAb5bBb1MDw==
-length: 1708
+edSignature: 8X2BqoarGFH3FSM4jYAZ7QmA5QftRSQw5xl6z+nFysaTf8yFtFOel/MmTJgTSnYrVx+K1tn+kZxr5ejWU+fBCA==
+length: 2311
 -->
