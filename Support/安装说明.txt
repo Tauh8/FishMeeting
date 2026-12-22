@@ -7,8 +7,7 @@ https://github.com/Tauh8/FishMeeting/releases/latest
 一、安装到「应用程序」
 
 如果旧版正在运行，请先结束录制并退出 FishMeeting。
-如需保留旧版供查阅历史会议，请先将原应用改名为 FishMeeting Swift.app。
-Rust 正式版与旧 Swift 版的数据独立存放，不会自动迁移。
+Rust 版直接使用原会议库。旧 Rust 版需手动升级这一次，之后可在「设置 → 通用」检查更新。
 在磁盘映像窗口中，将左侧的 FishMeeting 拖到右侧的「应用程序」文件夹。
 等待拷贝完成，关闭此说明并推出磁盘映像。在访达的「应用程序」中双击 FishMeeting。
 

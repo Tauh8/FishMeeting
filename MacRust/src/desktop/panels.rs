@@ -55,11 +55,14 @@ impl App {
                     title(ui, "rectangle.on.rectangle", "会议检测");
                     switch(ui, "检测会议窗口并提醒", &mut self.config.detect);
                     ui.separator();
+                    title(ui, "arrow.triangle.2.circlepath", "软件更新");
+                    self.updater.settings(ui);
+                    ui.separator();
                     title(ui, "folder", "本机存储");
                     ui.horizontal_wrapped(|ui| {
                         ui.label("录音、截图与会议纪要");
                         if ui.link("打开会议文件夹").clicked() {
-                            let dir = root().join("Meetings");
+                            let dir = crate::library::directory();
                             if let Err(e) = std::fs::create_dir_all(&dir)
                                 .and_then(|_| std::process::Command::new("open").arg(dir).spawn())
                             {

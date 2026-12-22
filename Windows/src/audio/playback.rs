@@ -75,8 +75,8 @@ fn source(
     duration: Option<f64>,
     cancel: &AtomicBool,
 ) -> Result<Sound> {
-    let system = dir.join("system.wav");
-    let mic = dir.join("mic.wav");
+    let system = crate::library::track(dir, false);
+    let mic = crate::library::track(dir, true);
     let offset = if duration.is_some() {
         (t - 0.07).max(0.)
     } else {

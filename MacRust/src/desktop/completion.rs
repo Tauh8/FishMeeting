@@ -656,7 +656,7 @@ mod workflow {
         let key = app.notes[0].id.clone();
         drop(app);
         let saved: Note =
-            serde_json::from_slice(&std::fs::read(folder(&key).join("meeting.json")).unwrap())
+            serde_json::from_slice(&std::fs::read(folder(&key).join("rust-state.json")).unwrap())
                 .unwrap();
         assert_eq!(saved.points[0].text, "周五上线");
         assert_eq!(

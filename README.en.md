@@ -9,7 +9,7 @@
   <a href="README.md">中文说明</a>
 </p>
 
-**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. To keep access to previous meetings, quit and rename the original app to FishMeeting Swift.app before installing. Meetings, dictionaries and voice profiles stay separate.
+**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. The Rust app reads your original meeting library directly. It brings in older Rust recordings on first launch. Settings, dictionaries and voice profiles remain app-specific.
 
 ## Follow the discussion
 
@@ -68,11 +68,11 @@ Open FishMeeting again from Applications. `No such xattr` means the attribute is
 
 In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. You can import compatible provider settings from the Swift edition.
 
-Meetings and voice profiles are kept in `~/Library/Application Support/fishmeeting-rust`. API keys are stored in plaintext in `settings.json` there. Keep it private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
+Meetings are saved in `~/FishMeeting/meetings`. Voice profiles and preferences are kept in `~/Library/Application Support/fishmeeting-rust`. API keys are stored in plaintext in `settings.json` there. Keep it private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
 
 ## Updates and builds
 
-Use [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) for manual updates. The Swift Sparkle feed will not migrate installations. With the Xcode command line tools and Rust 1.97.1 installed, run the following commands from the repository root.
+Install this upgrade manually if using Rust 1.21.0 or earlier. Sparkle 2 checks the signed Rust feed at launch and hourly. Settings → General lets you check manually, download in the background or opt into beta releases. With the Xcode command line tools and Rust 1.97.1 installed, run the following commands from the repository root.
 
 ```sh
 MacRust/package.sh

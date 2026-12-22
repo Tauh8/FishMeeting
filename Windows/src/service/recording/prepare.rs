@@ -1,7 +1,7 @@
 // Keep imported audio in a private staging directory until the entire
 // transcript has been received. Original recordings are read-only.
 use super::recognize;
-use crate::model::{folder, id, root, Config, Line, Note};
+use crate::model::{folder, id, Config, Line, Note};
 use anyhow::{ensure, Context, Result};
 use rodio::Source;
 use std::{
@@ -89,7 +89,7 @@ impl Recording {
         fs::DirBuilder::new()
             .mode(0o700)
             .recursive(true)
-            .create(root().join("Meetings"))?;
+            .create(crate::library::directory())?;
         fs::DirBuilder::new().mode(0o700).create(&dest)?;
         let save = || -> Result<()> {
             let copy = dest.join("system.wav");

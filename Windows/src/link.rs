@@ -96,7 +96,10 @@ fn serve(
         req["version"] == 1 && (req["meeting"].is_null() || req["meeting"] == note.id),
         "连接已过期"
     );
+    #[cfg(windows)]
     let file = folder(&note.id).join("system.wav");
+    #[cfg(target_os = "macos")]
+    let file = crate::library::track(&folder(&note.id), false);
     note.audio_bytes = if audio && !note.active {
         std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0)
     } else {
@@ -105,7 +108,10 @@ fn serve(
     let reply = match req["action"].as_str() {
         Some("note") => {
             let mut response = json!({"note":note});
-            response["note"]["audioFormat"] = json!("wav");
+            response["note"]["audioFormat"] = json!(file
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("wav"));
             response
         }
         Some("audio") if note.audio_bytes > 0 && req["meeting"] == note.id => {

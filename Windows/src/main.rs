@@ -19,6 +19,9 @@ mod detection;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/echo.rs"]
 mod echo;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/library.rs"]
+mod library;
 mod link;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/minutes.rs"]
@@ -40,6 +43,9 @@ mod session;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/speech.rs"]
 mod speech;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/updates.rs"]
+mod updates;
 #[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/vocabulary.rs"]
 mod vocabulary;
@@ -99,6 +105,10 @@ enum Page {
     Dictionary,
 }
 struct App {
+    #[cfg(target_os = "macos")]
+    library_loading: Option<Receiver<library::Loaded>>,
+    #[cfg(target_os = "macos")]
+    updater: updates::Updater,
     notes: Vec<Note>,
     selected: usize,
     config: Config,
@@ -160,7 +170,24 @@ struct App {
     clock: session::Clock,
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--check-update")
+    {
+        if let Err(e) = updates::verify_feed() {
+            eprintln!("{e}");
+            std::process::exit(24)
+        }
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
+        #[cfg(target_os = "macos")]
+        if std::env::current_exe().is_ok_and(|p| p.ends_with("Contents/MacOS/fishmeeting-rust"))
+            && updates::framework().is_err()
+        {
+            std::process::exit(23)
+        }
         // Exercise the packaged EXE, model, and home layout without capturing user audio.
         if voice::self_test().is_err() {
             std::process::exit(21);
@@ -251,7 +278,14 @@ impl App {
         let then = Instant::now() - Duration::from_secs(30);
         Self {
             config,
+            #[cfg(windows)]
             notes: Note::load_all(),
+            #[cfg(target_os = "macos")]
+            notes: vec![],
+            #[cfg(target_os = "macos")]
+            library_loading: library::begin(ctx.clone()),
+            #[cfg(target_os = "macos")]
+            updater: Default::default(),
             selected: 0,
             page: Page::Home,
             title: String::new(),
@@ -669,6 +703,7 @@ impl App {
                             self.share = None;
                             self.qr = None;
                             self.tab = 0;
+                            let _ = std::fs::remove_file(dir.join("rust-state.json"));
                             let _ = std::fs::remove_file(dir.join("meeting.json"));
                             let _ = std::fs::remove_dir(&dir);
                             continue;
@@ -1295,7 +1330,11 @@ impl App {
     }
 }
 fn can_register(n: &Note, l: &Line) -> bool {
-    l.end - l.start >= 2. && l.speaker != "我" && folder(&n.id).join("system.wav").exists()
+    #[cfg(target_os = "macos")]
+    let track = library::track(&folder(&n.id), false);
+    #[cfg(windows)]
+    let track = folder(&n.id).join("system.wav");
+    l.end - l.start >= 2. && l.speaker != "我" && track.is_file()
 }
 fn draw_photo(ui: &mut egui::Ui, p: &Photo, images: &mut HashMap<String, TextureHandle>) {
     let (rect, _) = ui.allocate_exact_size(
@@ -1346,13 +1385,42 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        if let Some(rx) = &self.library_loading {
+            match rx.try_recv() {
+                Ok(loaded) => {
+                    self.notes = loaded.notes;
+                    self.status = loaded.notice;
+                    self.library_loading = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.centered_and_justified(|ui| {
+                            ui.spinner();
+                        });
+                    });
+                    ctx.request_repaint_after(Duration::from_millis(150));
+                    return;
+                }
+                Err(_) => {
+                    self.status = "会议库读取中断，请重新打开应用".into();
+                    self.library_loading = None;
+                }
+            }
+        }
         self.events(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.stop.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.status = "请先结束录音，再退出应用".into()
         }
         #[cfg(target_os = "macos")]
-        self.desktop(ctx);
+        {
+            let busy = self.stop.is_some() || self.stopping || self.busy;
+            self.updater.tick(busy);
+            self.desktop(ctx);
+            self.updater
+                .show(ctx, self.stop.is_some() || self.stopping || self.busy);
+        }
         #[cfg(windows)]
         egui::SidePanel::left("navigation")
             .exact_width(145.)

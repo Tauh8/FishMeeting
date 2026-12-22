@@ -6,7 +6,7 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 从 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 DMG，按图示拖入「应用程序」。适用于 Apple 芯片和 macOS 15 及以上版本。首次打开请参见[安装说明](../Support/安装说明.txt)。
 
-旧 Swift 版已暂停维护，源码和[安装包](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)仍保留。若需要查看原来的会议，先退出并将原应用重命名为 FishMeeting Swift.app，再安装新版。两版独立保存会议、词典和声纹。已使用 fishmeeting-rust 的用户可以沿用测试期间的数据。
+旧 Swift 版已暂停维护，源码和[安装包](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)仍保留。安装前先结束录制并退出旧应用。打开 Rust 版即可查看历史会议。使用 Rust 1.21.0 或开发版的用户需手动安装这次升级。
 
 ## 第一次使用
 
@@ -39,7 +39,11 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 ## 数据与排查
 
-会议、声纹和设置保存在 `~/Library/Application Support/fishmeeting-rust`。模型密钥以本机明文形式写入 settings.json。导入只读取原版配置，会议库互相独立。请在 GitHub Releases 手动下载更新。旧版的 Sparkle 更新通道不会替换此应用。
+两版共用 `~/FishMeeting/meetings`。Rust 会直接读取原有会议，首次启动时将旧 Rust 目录中的会议按编号合并。发生冲突时，原文件保留在原位置。请避免同时用两版编辑同一场会议。每场会议文件夹中的 rust-state.json 保存 Rust 的精细时间、图文排版等信息，备份时请保留整份会议文件夹。
+
+词典、声纹和设置仍保存在 `~/Library/Application Support/fishmeeting-rust`。模型密钥以明文写入 settings.json。
+
+在「设置 → 通用 → 软件更新」中可手动检查更新、选择后台下载或启用测试版。应用启动时及每小时检查更新。右下角可以选择立即更新、明天提醒或退出时安装。下载期间可以取消。Sparkle 2 会校验清单和安装包签名。
 
 每轨 WAV 录音约占 115 MB/小时。转写异常时可用「查看详情」打开诊断日志的位置。`Diagnostics` 下保留两份各不超过 1 MiB 的实时识别日志，记录错误分类、重连和时间统计，省略发言内容、密钥、原始音频和声纹。
 

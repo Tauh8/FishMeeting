@@ -75,16 +75,34 @@ fn vector(session: &mut Session, key: &str, l: &Line) -> Result<Vec<f32>> {
         l.end - l.start >= 2. && l.speaker != "我",
         "选择至少两秒的单人系统录音"
     );
-    let mut file = hound::WavReader::open(folder(key).join("system.wav"))?;
+
     ensure!(l.start >= 0. && l.end < 864000., "声纹片段时间无效");
     let length = (l.end - l.start).min(5.);
     let start = l.start + (l.end - l.start - length) / 2.;
-    file.seek((start * 16000.).round() as u32)?;
-    let samples = file
-        .samples::<i16>()
-        .take(((l.end - l.start).min(5.) * 16000.) as usize)
-        .map(|v| v.map(|s| s as f32 / 32768.))
-        .collect::<Result<Vec<_>, _>>()?;
+    #[cfg(target_os = "macos")]
+    let samples = {
+        use rodio::Source;
+        let path = crate::library::track(&folder(key), false);
+        let mut source = crate::audio::decoder(&path)?;
+        source
+            .try_seek(std::time::Duration::try_from_secs_f64(start)?)
+            .map_err(|_| anyhow::anyhow!("录音无法定位"))?;
+        crate::audio::mono16k(source)?
+            .take((length * 16000.) as usize)
+            .map(|s| s as f32 / 32768.)
+            .collect::<Vec<_>>()
+    };
+    #[cfg(windows)]
+    let samples = {
+        let mut file = hound::WavReader::open(folder(key).join("system.wav"))?;
+        file.seek((start * 16000.).round() as u32)?;
+        let samples = file
+            .samples::<i16>()
+            .take(((l.end - l.start).min(5.) * 16000.) as usize)
+            .map(|v| v.map(|s| s as f32 / 32768.))
+            .collect::<Result<Vec<_>, _>>()?;
+        samples
+    };
     ensure!(
         samples.len() >= 32000
             && samples.iter().map(|v| v * v).sum::<f32>() > samples.len() as f32 * 0.000001,

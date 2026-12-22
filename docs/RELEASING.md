@@ -2,7 +2,11 @@
 
 正式版使用 Rust。更新 `MacRust/Cargo.toml`、`MacRust/Cargo.lock`、`MacRust/Info.plist` 与 `MacRust/RELEASE.md`，在 Apple 芯片 Mac 上运行 `MacRust/verify-parity.sh` 和 `MacRust/package.sh`。安装 dmgbuild 2.0.0 后运行 `MacRust/dmg.sh`，校验磁盘映像并从挂载的应用运行自检。
 
-推送形如 `macos-v1.21.0` 的版本标签后，GitHub Actions 会在 macOS 上构建、测试、校验并发布 DMG 与 SHA256SUMS。手动运行工作流只生成构建产物。Windows 继续使用独立的 `windows-v*` 标签。
+推送形如 `macos-v1.22.0` 的版本标签后，GitHub Actions 会独立构建、测试并保存验证产物。正式更新使用本机已验证的安装包。请勿把签名私钥上传到仓库。
+
+1. 在受信任的发布 Mac 上执行 `python3 MacRust/sign-release.py --publish`，用钥匙串签名后通过 GitHub CLI 发布。如果使用网页，去掉 `--publish`，将输出目录中的 DMG、SHA256SUMS 和 macos-rust.xml 一并上传。测试版使用 `x.y.z-beta.n` 版本号并标记为预发布。
+2. 重新下载公开文件，比对 SHA256SUMS 和本地签名产物。确认一致后，把已签名的 macos-rust.xml 原样复制到 `updates/macos-rust.xml`，单独提交并推到 main。
+3. 用正式包的 `Contents/MacOS/fishmeeting-rust --check-update` 验证线上清单。Windows 继续使用独立的 `windows-v*` 标签。
 
 ## Swift 版历史流程（已暂停）
 

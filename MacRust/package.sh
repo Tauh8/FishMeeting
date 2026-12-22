@@ -32,6 +32,13 @@ if [[ ! -f "$runtime" ]]; then
     runtime=$(find target/assets -type f -path "*/macos-arm64_x86_64/onnxruntime.framework/Versions/A/onnxruntime" -print -quit)
 fi
 echo "9a66b369e4d1ff1a91b5d106b754858077095da4c6a6e8fe0bdfdbf01e454db8  $runtime" | shasum -a 256 -c -
+sparkle=target/assets/Sparkle
+verified_asset "https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-for-Swift-Package-Manager.zip" \
+    target/assets/Sparkle.zip 17e28312b8e18ab7cdbbe09a6fb28cc55a5479ec6c371dbc07cdecd2a14fd959
+mkdir -p "$sparkle"
+ditto -x -k target/assets/Sparkle.zip "$sparkle"
+framework="$sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+codesign --verify --deep --strict "$framework"
 cargo test --locked --release
 cargo build --locked --release
 stage=$(mktemp -d "$PWD/target/pack.XXXXXX")
@@ -40,6 +47,8 @@ app="$stage/FishMeeting.app"
 c="$app/Contents"
 mkdir -p "$c"/{MacOS,Frameworks,Resources}
 cp Info.plist "$c/"
+ditto "$framework" "$c/Frameworks/Sparkle.framework"
+cp "$sparkle/LICENSE" "$c/Resources/Sparkle-LICENSE"
 cp "target/release/$name" "$c/MacOS/"
 cp "$model" ../LICENSE ../Support/ThirdPartyNotices.txt "$c/Resources/"
 cp -R ../Support/ThirdPartyLicenses "$c/Resources/"

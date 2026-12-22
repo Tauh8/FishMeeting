@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 root=$PWD
 app="$root/build/macos-rust/FishMeeting.app"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' MacRust/Info.plist)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
 cmp MacRust/Info.plist "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
 name="FishMeeting-$version-arm64.dmg"

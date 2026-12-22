@@ -33,6 +33,11 @@ pub fn root() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("FishMeeting")
 }
 pub fn folder(id: &str) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        crate::library::folder(id)
+    }
+    #[cfg(windows)]
     root().join("Meetings").join(id)
 }
 pub fn stamp(t: f64) -> String {
@@ -161,8 +166,14 @@ impl Note {
             .collect()
     }
     pub fn save(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::library::save(self)
+        }
+        #[cfg(windows)]
         write(&folder(&self.id).join("meeting.json"), self)
     }
+    #[cfg(windows)]
     pub fn load_all() -> Vec<Self> {
         let mut items: Vec<Self> = fs::read_dir(root().join("Meetings"))
             .into_iter()
@@ -279,6 +290,16 @@ impl Config {
 }
 #[cfg(target_os = "macos")]
 pub fn write(path: &Path, obj: &impl Serialize) -> Result<()> {
+    atomic_file(path, |writer| {
+        serde_json::to_writer(writer, obj)?;
+        Ok(())
+    })
+}
+#[cfg(target_os = "macos")]
+pub fn atomic_file(
+    path: &Path,
+    encode: impl FnOnce(&mut std::io::BufWriter<&mut std::fs::File>) -> Result<()>,
+) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     fs::DirBuilder::new()
@@ -294,7 +315,7 @@ pub fn write(path: &Path, obj: &impl Serialize) -> Result<()> {
     let result = (|| {
         {
             let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
-            serde_json::to_writer(&mut writer, obj)?;
+            encode(&mut writer)?;
             writer.flush()?;
         }
         file.sync_all()?;

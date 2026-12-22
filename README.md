@@ -9,7 +9,7 @@
   <a href="README.en.md">English</a>
 </p>
 
-**Mac 正式版已切换到 Rust。** Swift 版暂停维护，[原版 1.19.0](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)、[源码](Sources)和[使用说明](使用说明.md)继续保留。两版的会议库、词典和声纹独立存放。首次切换请先看[安装与切换](MacRust/README.md#安装与切换)。
+**Mac 正式版已切换到 Rust。** Swift 版暂停维护，[原版 1.19.0](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)、[源码](Sources)和[使用说明](使用说明.md)继续保留。Rust 版直接打开原会议库。首次切换请先看[安装与切换](MacRust/README.md#安装与切换)。
 
 ## 会开到哪，纪要写到哪。
 
@@ -53,7 +53,7 @@
 
 适用于 Apple 芯片的 Mac，需 macOS 15 或更高版本。常规安装无需终端。
 
-1. **下载。** 在 [FishMeeting 官方发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 `.dmg` 文件。安装前请结束录制并退出旧版。需要查看旧会议时，请先把原应用重命名为 FishMeeting Swift.app。
+1. **下载。** 在 [FishMeeting 官方发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 `.dmg` 文件。安装前请结束录制并退出旧版。1.21.0 及更早的 Rust 版需手动安装本次升级。
 2. **拖入。** 打开磁盘映像，将左侧的 FishMeeting 拖到右侧「应用程序」文件夹。
 3. **打开。** 等待拷贝完成，推出磁盘映像，从访达的「应用程序」中双击 FishMeeting。
 
@@ -80,11 +80,11 @@ codesign --verify --deep --strict /Applications/FishMeeting.app && xattr -d com.
 
 在「设置 → 模型与服务」中配置豆包实时转写、录音文件识别及纪要朗读。为会中快总结、慢总结、会议助手和终稿选择 DeepSeek 或其他 OpenAI 兼容服务。可以从 Swift 版导入兼容配置。
 
-会议和声纹保存在 `~/Library/Application Support/fishmeeting-rust`，密钥以明文保存在其中的 `settings.json`，请勿分享。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
+会议保存在 `~/FishMeeting/meetings`。声纹和设置保存在 `~/Library/Application Support/fishmeeting-rust`，密钥以明文保存在其中的 `settings.json`，请勿分享。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
 
 ## 更新与构建
 
-从 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 手动更新。旧版 Sparkle 更新通道不会自动切换到 Rust。
+Rust 版通过 Sparkle 2 检查 GitHub Releases，启动时和使用期间每小时检查更新。在「设置 → 通用」可启用后台下载、接收测试版或手动检查更新。Swift 版保持原更新通道。
 
 安装 Xcode 命令行工具和 Rust 1.97.1 后，在仓库根目录执行以下命令。
 

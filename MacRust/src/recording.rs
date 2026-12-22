@@ -11,11 +11,8 @@ pub struct Track {
 pub fn tracks(key: &str) -> Vec<Track> {
     let dir = folder(key);
     let mut list = vec![];
-    for (file, label, mic) in [
-        ("system.wav", "电脑声音或导入录音", false),
-        ("mic.wav", "麦克风", true),
-    ] {
-        let path = dir.join(file);
+    for (label, mic) in [("电脑声音或导入录音", false), ("麦克风", true)] {
+        let path = crate::library::track(&dir, mic);
         if !path
             .symlink_metadata()
             .is_ok_and(|m| m.is_file() && m.len() > 44)
