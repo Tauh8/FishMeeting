@@ -1,4 +1,6 @@
-use anyhow::{ensure, Result};
+#[cfg(windows)]
+use anyhow::ensure;
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -16,6 +18,17 @@ pub fn now() -> f64 {
         .unwrap_or_default()
         .as_secs_f64()
 }
+#[cfg(target_os = "macos")]
+pub fn root() -> PathBuf {
+    #[cfg(test)]
+    {
+        std::env::temp_dir().join(format!("fm-tests-{}", std::process::id()))
+    }
+    #[cfg(not(test))]
+    PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+        .join("Library/Application Support/fishmeeting-rust")
+}
+#[cfg(windows)]
 pub fn root() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("FishMeeting")
 }
@@ -27,8 +40,23 @@ pub fn stamp(t: f64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Serialize, Deserialize, Clone)]
+pub struct TimedWord {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+}
+#[cfg(target_os = "macos")]
+fn no_words(words: &[TimedWord]) -> bool {
+    words.is_empty()
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Line {
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "no_words")]
+    pub words: std::sync::Arc<[TimedWord]>,
     pub id: String,
     pub start: f64,
     pub end: f64,
@@ -39,7 +67,10 @@ pub struct Line {
 pub struct Photo {
     pub id: String,
     pub time: f64,
+    #[cfg(windows)]
     pub jpeg: String,
+    #[cfg(target_os = "macos")]
+    pub jpeg: std::sync::Arc<str>,
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Point {
@@ -48,12 +79,28 @@ pub struct Point {
     pub photo: Option<String>,
     pub caption: Option<String>,
     pub after: Option<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub section: String,
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub anchor: Option<String>,
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Todo {
     pub id: String,
     pub text: String,
     pub done: bool,
+    #[cfg(target_os = "macos")]
+    pub owner: Option<String>,
+    #[cfg(target_os = "macos")]
+    pub deadline: Option<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub provisional: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -61,6 +108,8 @@ pub struct Note {
     pub version: u32,
     pub id: String,
     pub title: String,
+    #[cfg(target_os = "macos")]
+    pub placeholder: Option<bool>,
     pub project: String,
     pub started: f64,
     pub active: bool,
@@ -71,6 +120,12 @@ pub struct Note {
     pub audio_bytes: u64,
     pub names: BTreeMap<String, String>,
     pub chat: Vec<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<crate::vocabulary::Candidate>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub thread_starts: Vec<usize>,
 }
 impl Note {
     pub fn new(title: &str, project: &str) -> Self {
@@ -78,6 +133,8 @@ impl Note {
             version: 1,
             id: id(),
             started: now(),
+            #[cfg(target_os = "macos")]
+            placeholder: Some(title.trim().is_empty()),
             title: if title.trim().is_empty() {
                 "未命名会议".into()
             } else {
@@ -132,29 +189,82 @@ impl Note {
 #[serde(default)]
 pub struct Config {
     pub speech: String,
+    #[cfg(target_os = "macos")]
+    pub tts: crate::speech::VoiceOptions,
+    #[cfg(target_os = "macos")]
+    pub file_key: String,
+    #[cfg(target_os = "macos")]
+    pub routes: BTreeMap<String, crate::providers::Route>,
+    #[cfg(target_os = "macos")]
+    pub template: String,
+    #[cfg(target_os = "macos")]
+    pub live_asr: crate::audio::LiveOptions,
+    #[cfg(target_os = "macos")]
+    pub file_asr: crate::audio::FileOptions,
     pub model: String,
     pub key: String,
     pub base: String,
     pub names: String,
     pub words: BTreeMap<String, String>,
+    #[cfg(target_os = "macos")]
+    pub ignored: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub images: bool,
     pub detect: bool,
+    #[cfg(target_os = "macos")]
+    pub alerts_off: bool,
+    #[cfg(target_os = "macos")]
+    pub strong_alert: bool,
+    #[cfg(target_os = "macos")]
+    pub projects: Vec<String>,
+    #[cfg(target_os = "macos")]
+    pub summary_language: usize,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             speech: String::new(),
+            #[cfg(target_os = "macos")]
+            tts: Default::default(),
+            #[cfg(target_os = "macos")]
+            file_key: String::new(),
+            #[cfg(target_os = "macos")]
+            routes: Default::default(),
+            #[cfg(target_os = "macos")]
+            template: String::new(),
+            #[cfg(target_os = "macos")]
+            live_asr: Default::default(),
+            #[cfg(target_os = "macos")]
+            file_asr: Default::default(),
             model: "deepseek-chat".into(),
             key: String::new(),
             base: "https://api.deepseek.com".into(),
             names: String::new(),
             words: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            ignored: BTreeMap::new(),
             images: false,
             detect: true,
+            #[cfg(target_os = "macos")]
+            alerts_off: false,
+            #[cfg(target_os = "macos")]
+            strong_alert: false,
+            #[cfg(target_os = "macos")]
+            projects: Vec::new(),
+            #[cfg(target_os = "macos")]
+            summary_language: 0,
         }
     }
 }
 impl Config {
+    #[cfg(target_os = "macos")]
+    pub fn terms(&self, project: &str) -> Vec<String> {
+        crate::vocabulary::Vocabulary::new(self, project)
+            .terms
+            .into_iter()
+            .map(|t| t.word)
+            .collect()
+    }
+    #[cfg(windows)]
     pub fn terms(&self, project: &str) -> Vec<String> {
         self.words
             .iter()
@@ -167,6 +277,36 @@ impl Config {
             .collect()
     }
 }
+#[cfg(target_os = "macos")]
+pub fn write(path: &Path, obj: &impl Serialize) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path.parent().unwrap())?;
+    let tmp = path.with_extension(format!("{}.tmp", id()));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let result = (|| {
+        {
+            let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+            serde_json::to_writer(&mut writer, obj)?;
+            writer.flush()?;
+        }
+        file.sync_all()?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+#[cfg(windows)]
 pub fn write(path: &Path, obj: &impl Serialize) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -200,6 +340,8 @@ mod tests {
         let mut note = Note::new(" 课程 ", " 语文 ");
         note.names.insert("1".into(), "老师".into());
         note.lines.push(Line {
+            #[cfg(target_os = "macos")]
+            words: Default::default(),
             id: id(),
             start: 3661.5,
             end: 3664.,

@@ -1,14 +1,25 @@
+#[cfg(target_os = "macos")]
+pub(crate) use realtime::stream_file;
+#[cfg(target_os = "macos")]
+mod playback;
+#[cfg(target_os = "macos")]
+pub(crate) use playback::Playback;
+mod diagnostics;
+mod realtime;
+mod window;
+use window::Feed;
+pub(crate) use window::Resampler;
+mod timeline;
+pub(crate) use timeline::speaker_id;
+mod options;
 use crate::{model::*, Event};
 use anyhow::{bail, ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     SampleFormat,
 };
-use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+pub use options::{FileOptions, LiveOptions};
 use std::{
-    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
@@ -16,13 +27,17 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{client::IntoClientRequest, Message},
-};
-
-pub fn record(note: Note, config: Config, mic: bool, stop: Arc<AtomicBool>, tx: Sender<Event>) {
+pub fn record(
+    note: Note,
+    config: Config,
+    mic: bool,
+    stop: Arc<AtomicBool>,
+    tx: Sender<Event>,
+    #[cfg(target_os = "macos")] paused: Arc<AtomicBool>,
+) {
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        let paused = Arc::new(AtomicBool::new(false));
         let origin = Instant::now();
         let mut tracks = vec![];
         for me in [false, true] {
@@ -30,8 +45,9 @@ pub fn record(note: Note, config: Config, mic: bool, stop: Arc<AtomicBool>, tx: 
                 continue;
             }
             let (n, c, s, sender) = (note.clone(), config.clone(), stop.clone(), tx.clone());
+            let pause_flag = paused.clone();
             tracks.push(std::thread::spawn(move || {
-                if let Err(e) = track(n, c, me, s.clone(), sender.clone(), origin) {
+                if let Err(e) = track(n, c, me, s.clone(), sender.clone(), origin, pause_flag) {
                     let _ = sender.send(Event::Notice(format!(
                         "{}录音失败：{}",
                         if me { "麦克风" } else { "系统" },
@@ -44,10 +60,21 @@ pub fn record(note: Note, config: Config, mic: bool, stop: Arc<AtomicBool>, tx: 
             }));
         }
         for handle in tracks {
-            let _ = handle.join();
+            if handle.join().is_err() {
+                stop.store(true, Ordering::Release);
+                let _ = tx.send(Event::Notice("录音进程意外结束，请检查本场录音".into()));
+            }
         }
         let _ = tx.send(Event::Stopped);
     });
+}
+
+fn capture_frame(paused: &AtomicBool, frame: Vec<f32>) -> Vec<f32> {
+    if paused.load(Ordering::Acquire) {
+        Vec::new()
+    } else {
+        frame
+    }
 }
 
 fn track(
@@ -57,7 +84,26 @@ fn track(
     stop: Arc<AtomicBool>,
     tx: Sender<Event>,
     origin: Instant,
+    paused: Arc<AtomicBool>,
 ) -> Result<()> {
+    let (push, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(200);
+    let overrun = stop.clone();
+    let full_tx = tx.clone();
+    let post = move |v: Vec<f32>| {
+        // Discard paused audio before enqueueing. Even if the disk worker is
+        // busy when the user resumes, it cannot write or upload those frames.
+        let v = capture_frame(&paused, v);
+        if push.try_send(v).is_err() && !overrun.swap(true, Ordering::AcqRel) {
+            let _ = full_tx.send(Event::Notice("磁盘写入速度不足，已停止记录".into()));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    if !me {
+        let mut tap = objc2::rc::autoreleasepool(|_| crate::tap::Tap::new(post))?;
+        let rate = tap.rate;
+        tap.play()?;
+        return consume(n, c, me, stop, tx, origin, 1, rate, rx, move || tap.pause());
+    }
     let host = cpal::default_host();
     let device = if me {
         host.default_input_device()
@@ -73,30 +119,11 @@ fn track(
     let input: cpal::StreamConfig = format.clone().into();
     let channels = input.channels as usize;
     let rate = input.sample_rate.0;
-    ensure!(channels > 0 && rate >= 16000, "需要 16 kHz 或更高采样率");
-    let path = folder(&n.id).join(if me { "mic.wav" } else { "system.wav" });
-    let mut file = hound::WavWriter::create(
-        path,
-        hound::WavSpec {
-            channels: 1,
-            sample_rate: 16000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )?;
-    let (push, rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(200);
     let error = stop.clone();
-    let overrun = stop.clone();
     let err_tx = tx.clone();
     let fail = move |e: cpal::StreamError| {
         let _ = err_tx.send(Event::Notice(format!("设备断开：{e}")));
         error.store(true, Ordering::Release)
-    };
-    let full_tx = tx.clone();
-    let post = move |v: Vec<f32>| {
-        if push.try_send(v).is_err() && !overrun.swap(true, Ordering::AcqRel) {
-            let _ = full_tx.send(Event::Notice("磁盘写入速度不足，已停止记录".into()));
-        }
     };
     // The WASAPI backend opens the rendering endpoint in loopback mode.
     let stream = match format.sample_format() {
@@ -114,156 +141,434 @@ fn track(
         )?,
         _ => bail!("暂不支持的音频设备格式"),
     };
-    let (network, frames) = tokio::sync::mpsc::channel(128);
-    let mut network = Some(network);
     stream.play()?;
-    let mut clock = 0u32;
-    let mut sum = 0f32;
-    let mut samples = 0;
-    let mut pcm = Vec::with_capacity(6400);
-    let mut sent = 0u64;
-    let worker = if !c.speech.trim().is_empty() {
-        let asr = tx.clone();
-        let words = c.terms(&n.project);
-        Some(std::thread::spawn(move || {
-            let r = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(anyhow::Error::from)
-                .and_then(|rt| rt.block_on(transcribe(frames, c.speech, words, me, asr.clone())));
-            if let Err(e) = r {
-                let _ = asr.send(Event::Notice(format!("转写中断，录音仍保存在本机。{e}")));
-            }
-        }))
-    } else {
-        network = None;
-        None
-    };
-    loop {
-        let ended = stop.load(Ordering::Acquire);
-        if ended {
-            let _ = stream.pause();
-        }
-        let data = match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(v) => v,
-            Err(_) if ended => break,
-            Err(_) if !me => {
-                // Loopback may deliver no frames while the endpoint is silent. Keep timestamps in sync.
-                let elapsed = origin.elapsed().as_secs_f64();
-                if elapsed - (sent as f64 / 16000.) < 0.20 {
-                    continue;
-                }
-                vec![0.; channels * (rate / 20) as usize]
-            }
-            Err(_) => continue,
-        };
-        for row in data.chunks_exact(channels) {
-            sum += row.iter().sum::<f32>() / channels as f32;
-            samples += 1;
-            clock += 16000;
-            if clock >= rate {
-                clock -= rate;
-                let sample = ((sum / samples as f32).clamp(-1., 1.) * 32767.) as i16;
-                sum = 0.;
-                samples = 0;
-                file.write_sample(sample)?;
-                sent += 1;
-                if sent % 32000 == 0 {
-                    file.flush()?;
-                }
-                if let Some(sender) = &network {
-                    pcm.extend(sample.to_le_bytes());
-                    if pcm.len() >= 6400 && sender.try_send(std::mem::take(&mut pcm)).is_err() {
-                        network = None;
-                        let _ = tx.send(Event::Notice("转写连接落后，已保留原始录音".into()));
-                    }
-                }
-            }
-        }
-    }
-    drop(stream);
-    if let Some(s) = network.take() {
-        if !pcm.is_empty() {
-            let _ = s.try_send(pcm);
-        }
-    }
-    file.finalize()?;
-    if let Some(thread) = worker {
-        let _ = thread.join();
-    }
-    Ok(())
+    consume(n, c, me, stop, tx, origin, channels, rate, rx, move || {
+        Ok(stream.pause()?)
+    })
 }
 
-async fn transcribe(
-    mut audio: tokio::sync::mpsc::Receiver<Vec<u8>>,
-    key: String,
-    words: Vec<String>,
+#[allow(clippy::too_many_arguments)]
+fn consume(
+    n: Note,
+    c: Config,
     me: bool,
+    stop: Arc<AtomicBool>,
     tx: Sender<Event>,
+    origin: Instant,
+    channels: usize,
+    rate: u32,
+    rx: std::sync::mpsc::Receiver<Vec<f32>>,
+    pause: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    use tokio::time::{sleep, timeout};
-    let mut request =
-        "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime".into_client_request()?;
-    request
-        .headers_mut()
-        .insert("X-Api-Key", key.trim().parse()?);
-    let (mut socket, _) = timeout(Duration::from_secs(12), connect_async(request)).await??;
-    let mut asr = json!({"model":"seed-asr-realtime-2.0","delay":"high"});
-    if !words.is_empty() {
-        asr["keywords"] = json!(words)
-    }
-    let setup = json!({"type":"session.create","event_id":id(),"session":{"type":"transcription","audio":{"input":{"format":{"type":"pcm","rate":16000},"transcription":asr,"turn_detection":{"type":"server_vad","silence_duration_ms":800}}}},"extension":{"request":{"enable_speaker_info":true,"enable_punc":true,"enable_itn":true,"enable_ddc":true,"show_words_timestamps":true}}});
-    socket.send(Message::Text(setup.to_string())).await?;
-    let first = timeout(Duration::from_secs(12), socket.next())
-        .await?
-        .context("连接终止")??;
+    let mut pause = Some(pause);
     ensure!(
-        serde_json::from_slice::<Value>(&first.into_data())?["type"] == "session.created",
-        "检查豆包权限和密钥"
+        channels > 0 && (8000..=384000).contains(&rate),
+        "录音采样率不受支持"
     );
-    let (mut writer, mut reader) = socket.split();
-    let mut starts = HashMap::new();
-    let mut seen = HashSet::new();
-    let mut drafts = HashMap::new();
-    let mut labels = HashMap::<String, String>::new();
-    let mut closing = false;
-    let timer = sleep(Duration::from_secs(10));
-    tokio::pin!(timer);
-    let mut sent = 0.0_f64;
-    loop {
-        tokio::select! {
-          chunk=audio.recv(),if !closing=>{
-            let cmd=if let Some(data)=chunk{
-              sent+=data.len() as f64 /32000.;
-              json!({"type":"input_audio_buffer.append","event_id":id(),"audio":STANDARD.encode(data)})
-            }else{closing=true;timer.as_mut().reset(tokio::time::Instant::now()+Duration::from_secs(8));json!({"type":"session.close","event_id":id()})};
-            timeout(Duration::from_secs(7),writer.send(Message::Text(cmd.to_string()))).await??;
-          },
-          _=&mut timer,if closing=>bail!("尾句等待超时"),
-          packet=reader.next()=>{
-            let msg=packet.context("转写连接已关闭")??;
-            if !msg.is_text() && !msg.is_binary(){continue}
-            let v:Value=serde_json::from_slice(&msg.into_data())?;
-            let kind=v["type"].as_str().unwrap_or_default();
-            if kind=="session.closed"{break}
-            if kind=="error" || kind.ends_with(".failed"){bail!("服务端拒绝请求")}
-            let Some(item)=v["item_id"].as_str() else{continue};
-            if let Some(t)=v["audio_start_ms"].as_f64(){starts.insert(item.to_owned(),t/1000.);}
-            if let Some(p)=v["partial_transcript"].as_str(){drafts.insert(item.to_owned(),p.to_string());let _=tx.send(Event::Draft(me,p.into()));}
-            if !kind.ends_with(".completed")||!seen.insert(item.to_owned()){continue}
-            let start=starts.remove(item).unwrap_or(sent);
-            let backup=drafts.remove(item).unwrap_or_default();
-            let turns=v["extension"]["segments"].as_array().filter(|rows|!rows.is_empty()&&rows.iter().all(|r|r["text"].as_str().is_some_and(|t|!t.is_empty())));
-            let fallback=[json!({"text":v["transcript"].as_str().filter(|t|!t.is_empty()).unwrap_or(&backup)})];
-            for row in turns.map(Vec::as_slice).unwrap_or(&fallback){
-             let raw=row["speaker"].to_string();
-             let k=labels.len()+1;
-             let speaker=if me{"我".into()}else if raw=="null"||raw=="-1"{"其他人".into()}else{labels.entry(raw).or_insert_with(||format!("说话人 {k}")).clone()};
-             let text=row["text"].as_str().unwrap_or_default().to_string();
-             if !text.is_empty(){let _=tx.send(Event::Line(me,Line{id:id(),start:row["start_ms"].as_f64().map(|v|v/1000.).unwrap_or(start),end:row["end_ms"].as_f64().map(|v|v/1000.).unwrap_or(sent),speaker,text}));}
+    let path = folder(&n.id).join(if me { "mic.wav" } else { "system.wav" });
+    let mut file = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    #[cfg(target_os = "macos")]
+    let options = c.live_asr.clone();
+    #[cfg(windows)]
+    let options = LiveOptions::default();
+    let mut wire = Resampler::new(rate, options.rate());
+    let wire_rate = options.rate();
+    let mut was_paused = false;
+    let mut local = Resampler::new(rate, 16000);
+    let mut local_samples = Vec::new();
+    let mut pcm = Vec::new();
+    let mut sent = 0u64;
+    #[cfg(target_os = "macos")]
+    let mut peak = 0f32;
+    #[cfg(target_os = "macos")]
+    let mut last_input = Instant::now();
+    let worker = if !c.speech.trim().is_empty() {
+        let feed = Arc::new(Feed::new(options.rate()));
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut group = DefaultHasher::new();
+        n.id.hash(&mut group);
+        let asr = realtime::Transcriber {
+            meeting: group.finish(),
+            endpoint: realtime::ENDPOINT,
+            feed: feed.clone(),
+            words: c.terms(&n.project),
+            key: c.speech,
+            options,
+            me,
+            tx: tx.clone(),
+        };
+        let handle =
+            std::thread::spawn(move || {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt.block_on(asr.run()),
+                    Err(_) => {
+                        let _ = asr
+                            .tx
+                            .send(Event::Notice("转写无法启动，本地录音继续保存".into()));
+                    }
+                }
+            });
+        Some((feed, handle))
+    } else {
+        None
+    };
+    // Even on a device or disk error, close the input and join the transcript
+    // worker before announcing Stopped. No late utterances can leak into the next session.
+    let recording = (|| -> Result<()> {
+        loop {
+            let ended = stop.load(Ordering::Acquire);
+            if ended {
+                if let Some(pause) = pause.take() {
+                    pause()?;
+                }
             }
-          }
+            let data = match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(v) => v,
+                Err(_) if ended => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("录音设备已断开"),
+                #[cfg(target_os = "macos")]
+                Err(_) if last_input.elapsed().as_secs() >= 5 => {
+                    bail!("未收到音频，请检查录音权限和当前声音设备")
+                }
+                Err(_) if !me && cfg!(windows) => {
+                    // Loopback may deliver no frames while the endpoint is silent. Keep timestamps in sync.
+                    let elapsed = origin.elapsed().as_secs_f64();
+                    if elapsed - (sent as f64 / 16000.) < 0.20 {
+                        continue;
+                    }
+                    vec![0.; channels * (rate / 20) as usize]
+                }
+                Err(_) => continue,
+            };
+            #[cfg(target_os = "macos")]
+            {
+                last_input = Instant::now();
+            }
+            if data.is_empty() {
+                if !was_paused {
+                    was_paused = true;
+                    file.flush()?;
+                    local = Resampler::new(rate, 16000);
+                    wire = Resampler::new(rate, wire_rate);
+                    if let Some((feed, _)) = &worker {
+                        feed.pause();
+                    }
+                    #[cfg(target_os = "macos")]
+                    if !me {
+                        peak = 0.;
+                        let _ = tx.send(Event::Level(0.));
+                    }
+                }
+                continue;
+            }
+            was_paused = false;
+            let convert = |f: f32| (f.clamp(-1., 1.) * 32767.) as i16;
+            for row in data.chunks_exact(channels) {
+                let value = row.iter().sum::<f32>() / channels as f32;
+                local.push(value, |s| local_samples.push(convert(s)));
+                if worker.is_some() {
+                    wire.push(value, |s| pcm.push(convert(s)));
+                }
+            }
+            for sample in local_samples.drain(..) {
+                file.write_sample(sample)?;
+                sent += 1;
+                #[cfg(target_os = "macos")]
+                if !me {
+                    peak = peak.max(sample.unsigned_abs() as f32 / 32768.);
+                    if sent.is_multiple_of(3200) {
+                        let _ = tx.send(Event::Level(peak.sqrt()));
+                        peak = 0.;
+                    }
+                }
+                if sent.is_multiple_of(32000) {
+                    file.flush()?;
+                }
+            }
+            if let Some((feed, handle)) = &worker {
+                if !handle.is_finished() {
+                    feed.append(&pcm);
+                }
+                pcm.clear();
+            }
+        }
+
+        Ok(())
+    })();
+    if let Some(pause) = pause.take() {
+        let _ = pause();
+    }
+    if recording.is_err() && !me {
+        stop.store(true, Ordering::Release);
+    }
+    if let Some((feed, _)) = &worker {
+        feed.finish();
+    }
+    let finalized = file.finalize();
+    if let Some((_, thread)) = worker {
+        if thread.join().is_err() {
+            let _ = tx.send(Event::Notice("转写服务意外结束".into()));
         }
     }
-    Ok(())
+    recording?;
+    Ok(finalized?)
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) fn run_converter(
+    command: &mut std::process::Command,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    use std::process::Stdio;
+    ensure!(!cancel.load(Ordering::Acquire), "已停止");
+    let mut child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.success()),
+            Ok(None)
+                if !cancel.load(Ordering::Acquire)
+                    && start.elapsed() < Duration::from_secs(600) =>
+            {
+                std::thread::sleep(Duration::from_millis(30))
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                result?;
+                bail!("音轨转换已取消或超时")
+            }
+        }
+    }
+}
+
+// rodio 0.20 assumes MP4 seeking never fails during initialization. Core Audio
+// handles these containers first; raw files also get a native fallback when
+// Symphonia rejects a codec. Unlink staging files as soon as the file is open.
+#[cfg(target_os = "macos")]
+pub(crate) fn decoder(
+    path: &std::path::Path,
+) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>> {
+    decoder_until(path, &AtomicBool::new(false))
+}
+
+#[cfg(target_os = "macos")]
+fn decoder_until(
+    path: &std::path::Path,
+    cancel: &AtomicBool,
+) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>> {
+    use std::{
+        fs,
+        io::BufReader,
+        os::unix::fs::DirBuilderExt,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+    struct Stage(PathBuf);
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let open = |p: &Path| -> Result<_> {
+        let file = fs::File::open(p)?;
+        std::panic::catch_unwind(move || rodio::Decoder::new(BufReader::new(file)))
+            .map_err(|_| anyhow::anyhow!("音轨无法定位"))?
+            .context("无法解码录音")
+    };
+    let source = path.canonicalize()?;
+    ensure!(source.is_file(), "请选择本机音频或视频文件");
+    let ext = source
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if !matches!(ext.as_str(), "m4a" | "aac" | "mp4" | "mov" | "m4v" | "caf") {
+        if let Ok(d) = open(&source) {
+            return Ok(d);
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("fishmeeting-decode-{}", id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    let stage = Stage(dir);
+    let decoded = stage.0.join("decoded.wav");
+    let convert = |input: &Path| -> Result<bool> {
+        run_converter(
+            Command::new("/usr/bin/afconvert")
+                .args(["-f", "WAVE", "-d", "LEI16@16000"])
+                .arg(input)
+                .arg(&decoded),
+            cancel,
+        )
+    };
+    if !convert(&source)? {
+        let _ = fs::remove_file(&decoded);
+        let audio = stage.0.join("extracted.m4a");
+        let ok = run_converter(
+            Command::new("/usr/bin/avconvert")
+                .args(["--preset", "PresetAppleM4A", "--source"])
+                .arg(&source)
+                .arg("--output")
+                .arg(&audio),
+            cancel,
+        )?;
+        ensure!(
+            ok && convert(&audio)?,
+            "无法提取音轨，请选择可播放的本机录音或视频"
+        );
+    }
+    open(&decoded)
+}
+
+// A mono rodio output can omit the right channel. Mix all channels before
+// resampling, for both ASR uploads and voice enrollment.
+#[cfg(target_os = "macos")]
+pub(crate) fn mono16k(
+    decoder: impl rodio::Source<Item = i16>,
+) -> Result<impl Iterator<Item = i16>> {
+    let channels = decoder.channels();
+    ensure!(
+        (1..=8).contains(&channels) && (8000..=384000).contains(&decoder.sample_rate()),
+        "录音采样率或声道数不受支持"
+    );
+    let mut sum = 0i32;
+    let mut count = 0;
+    let mut converter = Resampler::new(decoder.sample_rate(), 16000);
+    Ok(decoder
+        .filter_map(move |sample| {
+            sum += i32::from(sample);
+            count += 1;
+            if count != channels {
+                return None;
+            }
+            let frame = sum as f32 / f32::from(channels);
+            sum = 0;
+            count = 0;
+            // At most two output samples per input frame (8 kHz minimum).
+            let mut output = [0i16; 2];
+            let mut len = 0;
+            converter.push(frame, |sample| {
+                output[len] = sample as i16;
+                len += 1;
+            });
+            Some(output.into_iter().take(len))
+        })
+        .flatten())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use rodio::Source;
+    #[test]
+    fn paused_callbacks_never_reach_audio_or_advance_its_clock() {
+        let note = Note::new("pause", "test");
+        let dir = folder(&note.id);
+        note.save().unwrap();
+        let (pcm, frames) = std::sync::mpsc::channel();
+        let paused = AtomicBool::new(false);
+        for (is_paused, value) in [(false, 0.5), (true, -1.), (true, -1.), (false, 0.25)] {
+            paused.store(is_paused, Ordering::Release);
+            pcm.send(capture_frame(&paused, vec![value; 16000]))
+                .unwrap();
+        }
+        consume(
+            note,
+            Config::default(),
+            false,
+            Arc::new(AtomicBool::new(true)),
+            std::sync::mpsc::channel().0,
+            Instant::now(),
+            1,
+            16000,
+            frames,
+            || {
+                drop(pcm);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut reader = hound::WavReader::open(dir.join("system.wav")).unwrap();
+        assert_eq!(reader.duration(), 32000);
+        assert!(reader.samples::<i16>().all(|s| s.unwrap() > 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn capture_drains_audio_and_supports_seeking() {
+        for (rate, channels) in [(48000u32, 1), (44100, 2)] {
+            let n = Note::new("fixture", "test");
+            let dir = folder(&n.id);
+            n.save().unwrap();
+            let (pcm, frames) = std::sync::mpsc::channel();
+            let (tx, events) = std::sync::mpsc::channel();
+            for i in 0..30 {
+                pcm.send(
+                    (0..rate / 10)
+                        .flat_map(|s| {
+                            let phase = (i * rate / 10 + s) as f32 * 440. * std::f32::consts::TAU
+                                / rate as f32;
+                            std::iter::repeat_n(phase.sin() * 0.4, channels)
+                        })
+                        .collect(),
+                )
+                .unwrap();
+            }
+            // Stop with three seconds queued and verify that all samples make it to disk.
+            consume(
+                n,
+                Config::default(),
+                false,
+                Arc::new(AtomicBool::new(true)),
+                tx,
+                Instant::now(),
+                channels,
+                rate,
+                frames,
+                || {
+                    drop(pcm);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let wav = dir.join("system.wav");
+            let reader = hound::WavReader::open(&wav).unwrap();
+            assert_eq!(reader.len(), 48000);
+            assert_eq!(reader.spec().sample_rate, 16000);
+            assert_eq!(reader.spec().channels, 1);
+            assert!(!dir.join("mic.wav").exists());
+            assert!(events
+                .try_iter()
+                .any(|evt| matches!(evt,Event::Level(v) if v>0.5)));
+            let mut decoder =
+                rodio::Decoder::new(std::io::BufReader::new(std::fs::File::open(&wav).unwrap()))
+                    .unwrap();
+            decoder.try_seek(Duration::from_secs(2)).unwrap();
+            assert!(
+                decoder
+                    .take_duration(Duration::from_millis(350))
+                    .filter(|s| s.unsigned_abs() > 1000)
+                    .count()
+                    > 4800
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../../MacRust/src/parity.rs"]
+mod parity;

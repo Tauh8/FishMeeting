@@ -5,86 +5,31 @@
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Mac</strong></a> ·
   <a href="https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0"><strong>Download for Windows x64</strong></a> ·
-  <a href="使用说明.md">Guide (Chinese)</a> ·
+  <a href="MacRust/README.md">Guide (Chinese)</a> ·
   <a href="README.md">中文说明</a>
 </p>
 
-## Read the minutes while the meeting is still going.
+**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. To keep access to previous meetings, quit and rename the original app to FishMeeting Swift.app before installing. Meetings, dictionaries and voice profiles stay separate.
 
-Glance at the current topic to catch up, then look back at earlier decisions. As people take on work, FishMeeting picks out the tasks, owners and deadlines.
+## Follow the discussion
 
-![The discussion moves from launch metrics to user feedback. Five interviews appear on Lin Xia’s task list.](docs/meeting-highlights.gif)
+Start a recording from a meeting prompt, choose a project dictionary and watch the current topic and action items take shape. The microphone starts off. Give speakers names, replay individual lines and register local voice profiles with consent.
 
-## “Xia, which plan would you go with?”
+![Live summaries and action items](docs/meeting-highlights.gif)
 
-You switched tabs to reply to a message. Now everyone’s waiting for your answer.
+## Catch your name and your next cue
 
-FishMeeting alerts you when your name comes up in the transcript. Once the speaker finishes, **Meeting Assistant** recaps the discussion and suggests a reply. Ask a follow-up and it carries over the original remark and the suggestion.
+Ask the assistant to alert you when class ends, or use your name alert to prepare a reply. A false alarm can be dismissed while keeping the reminder active.
 
-![A teammate calls Xia’s name. The assistant suggests starting with 200 people. Xia follows up to check which metric to review on Monday.](docs/name-alerts.gif)
+![Answer suggestions after a name alert](docs/name-alerts.gif)
 
-Add your name and nicknames in [Name Alerts](使用说明.md#有人叫我时如何快速接上话) and choose **Context and suggestions**. By default you’ll only get a notification. FishMeeting won’t unmute you or speak on your behalf.
+## Go back to the evidence
 
-## “What time is the assignment due on Friday?”
+Ask when an assignment is due and jump to the relevant line. Select a presentation window to capture slide changes. With image sharing enabled, a vision model can place charts alongside the discussion in your minutes.
 
-Press **⌘J** to ask what to hand in. Follow up about the report requirements. Click a timestamp to check your instructor’s exact words, all while class continues.
+![Meeting questions with references](docs/meeting-qa.gif)
 
-![Meeting Assistant finds Friday’s 8 p.m. deadline for a one-page report, then highlights the instructor’s reminder to anonymize the interviewee.](docs/meeting-qa.gif)
-
-In a meeting, right-click a remark to ask how the decision compares with last time. You can include a screenshot or earlier minutes from the same project. Continue in the meeting library afterwards and save an answer as a note or a task. [Explore Meeting Assistant](使用说明.md#会议助手)
-
-## See what “this one” meant.
-
-“Change the numbers in this table.” “Go with the design on the right.” “This problem will be on the exam.”
-
-Choose a meeting, browser-based class or presentation window. FishMeeting captures slide changes in the background. Open Screenshots in the live notes or meeting details to browse them by time. After the meeting, a vision model can [use the images alongside the transcript](使用说明.md#让模型结合演示画面整理纪要) to fill in the details.
-
-![Two captured slides supply the target activation rate and user count in the final minutes.](docs/slide-notes.gif)
-
-## See what was decided.
-
-Start with decisions and next steps. Select a timestamp to read or replay the original exchange, or ask a follow-up in the side panel. When you include screenshots, the assistant can place a relevant chart or slide beside the passage it explains. Click to enlarge it.
-
-Review tasks before adding them, compare revised conclusions with their sources, and save a writing template for each project.
-
-## Put a name to “I’ll do it.”
-
-Three colleagues can share a meeting account and still have separate voices in the transcript.
-
-Doubao distinguishes speakers as they talk. Right-click to replay a line, then give Speaker 1 a name. The label updates across the transcript and carries through to the minutes you generate.
-
-![Replay a sentence and name Speaker 1. Other lines with the same speaker label update too.](docs/speaker-names.gif)
-
-## One click to start taking notes.
-
-FishMeeting uses audio activity and window titles to recognize meetings and online classes, even when you join muted. Pick a project and confirm slide capture in the reminder, then start recording.
-
-Leave the title blank and the minutes model will name the meeting from the discussion. Your own titles are preserved.
-
-Your microphone stays off until you turn it on. No bot needs to join the call. [Set up call reminders](使用说明.md#会议和网课检测)
-
-![A Tencent Meeting call triggers a prompt to record, followed by live transcription and a reminder to stop.](docs/tencent-meeting.gif)
-
-## Your meeting. Your choice of AI.
-
-Use your own API keys and choose separate models for live summaries, Meeting Assistant and final minutes.
-
-Connect **DeepSeek, Gemini, OpenAI, Claude, Doubao, Kimi, Qwen** or a custom OpenAI-compatible endpoint. Transcribe in the cloud with Doubao or locally on your Mac with Qwen3-ASR.
-
-![Switch providers, fetch the model list and select a model in settings.](docs/model-providers.gif)
-
-FishMeeting is free and open source. It doesn’t use Tencent Meeting AI credits. Cloud providers may charge for usage. [Configure models and services](使用说明.md#第一次配置)
-
-## Keep your meetings in order.
-
-- **Projects** keep related discussions together.
-- **Sentence playback** lets you [check the original recording](使用说明.md#逐句回听与补转录音) when a number sounds off.
-- **Recording import** supports [existing audio and video](使用说明.md#导入已有录音). You can also transcribe a saved meeting recording again.
-- **A personal dictionary** keeps names, acronyms and specialist terms handy.
-- **Tasks** give you a place to follow up on commitments.
-- **Read aloud** turns your minutes into a spoken recap with Doubao TTS 3.0.
-
-Need a status report or a study outline? Copy the cleaned transcript into your preferred model with [one of these sample prompts](使用说明.md#按自己的格式整理记录).
+Demos use fictional meetings and an earlier interface. See the [Mac guide](MacRust/README.md) for current controls.
 
 ## Install on Windows
 
@@ -92,7 +37,7 @@ Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMee
 
 This build targets Windows 11 x64. The screenshots above show the Mac app. See the [Windows guide in Chinese](Windows/README.md) for features and setup.
 
-## Install and update on Mac
+## Install on Mac
 
 Requires an Apple silicon Mac running macOS 15 or later. Standard installation requires no Terminal commands.
 
@@ -119,22 +64,21 @@ Open FishMeeting again from Applications. `No such xattr` means the attribute is
 
 </details>
 
-Sparkle 2 verifies both the update feed and the downloaded package with Ed25519. Scheduled checks run on launch and hourly. Background downloads and beta releases are opt-in under General settings.
-
 ## First use
 
-Open Settings → Models & Services to configure live or file recognition, speech synthesis, model providers, and default models. Files are stored under `~/FishMeeting/meetings`. FishMeeting stores API keys and its ChatGPT login credentials in plaintext in `~/Library/Application Support/FishMeeting/Credentials/providers.json`. Keep this file private. On upgrade, the app imports its old Keychain entries once and preserves any newer local values. To resume an interrupted import, go to Settings → Models & Services and select Continue Import.
+In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. You can import compatible provider settings from the Swift edition.
 
-Get consent before recording or sharing meeting content. Cloud providers receive the audio or text required for the features you use. Questions include relevant transcript excerpts and any material you choose to share. Optional name-alert assistance uses up to 90 seconds of recent transcript. Proactive checks also share relevant excerpts with the model. Both are off by default. When screenshots are available, **Include meeting screenshots** is on by default. Confirming sends the images to your selected model with your notes and transcript. Live image analysis is a separate opt-in. Disable both options to keep screenshots local during summarization. You can select a separate vision model, set writing preferences, edit suggested tags, search across meetings by project, and export illustrated minutes as a self-contained HTML file. Name alerts depend on transcription accuracy and may be delayed.
+Meetings and voice profiles are kept in `~/Library/Application Support/fishmeeting-rust`. API keys are stored in plaintext in `settings.json` there. Keep it private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
 
-## Build
+## Updates and builds
 
-Use Xcode with Swift 6.3. The first build downloads the pinned dependencies.
+Use [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) for manual updates. The Swift Sparkle feed will not migrate installations. With the Xcode command line tools and Rust 1.97.1 installed, run the following commands from the repository root.
 
 ```sh
-swift test -j 6
-Scripts/package-companion.sh release
-open build/FishMeeting.app
+MacRust/package.sh
+open build/macos-rust/FishMeeting.app
 ```
 
-See the [Chinese setup guide](使用说明.md). FishMeeting is based on [JustSaid](https://github.com/bigbobro/JustSaid-public). See the [license](LICENSE) and [third-party notices](Support/ThirdPartyNotices.txt).
+[Backend comparison](MacRust/PARITY.md) · [Windows source](Windows) · [License](LICENSE) · [Third-party notices](Support/ThirdPartyNotices.txt)
+
+FishMeeting builds on [JustSaid](https://github.com/bigbobro/JustSaid-public).

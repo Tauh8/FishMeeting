@@ -1,0 +1,765 @@
+use super::*;
+use egui::{pos2, vec2, Align2, Id, Pos2, Rect};
+#[path = "desktop/paint.rs"]
+mod paint;
+pub(crate) use paint::install_fonts;
+use paint::*;
+#[path = "desktop/assistant.rs"]
+mod assistant;
+#[path = "desktop/completion.rs"]
+mod completion;
+#[path = "desktop/dictionary.rs"]
+mod dictionary;
+#[path = "desktop/home.rs"]
+mod home_view;
+#[path = "desktop/meeting.rs"]
+mod meeting_view;
+#[path = "desktop/panels.rs"]
+mod panels;
+const EDGE: Color32 = Color32::from_rgb(201, 211, 232);
+const IRIS: Color32 = Color32::from_rgb(112, 66, 205);
+const CLEAR: Color32 = Color32::TRANSPARENT;
+const RAIL: f32 = 80.;
+const TOP: f32 = 56.;
+
+use egui::{Align, Button, Frame, Layout, Margin, Stroke, TextEdit, TextStyle, Ui};
+
+const BLUE: Color32 = Color32::from_rgb(35, 91, 213);
+const INK: Color32 = Color32::from_rgb(25, 39, 69);
+const MUTED: Color32 = Color32::from_rgb(93, 110, 142);
+const PALE: Color32 = Color32::from_rgb(232, 240, 255);
+const LINE: Color32 = Color32::from_rgb(222, 229, 244);
+const WHITE: Color32 = Color32::WHITE;
+
+pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
+    ctx.set_theme(egui::Theme::Light);
+    style.visuals = egui::Visuals::light();
+    style.visuals.panel_fill = Color32::from_rgb(246, 248, 253);
+    style.visuals.window_fill = WHITE;
+    style.visuals.extreme_bg_color = WHITE;
+    style.visuals.hyperlink_color = BLUE;
+    style.visuals.override_text_color = None;
+    style.visuals.selection.bg_fill = PALE;
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, BLUE);
+    let w = &mut style.visuals.widgets;
+    w.inactive.fg_stroke.color = INK;
+    w.noninteractive.fg_stroke.color = INK;
+    w.hovered.fg_stroke.color = BLUE;
+    w.active.fg_stroke.color = INK;
+    w.noninteractive.bg_fill = WHITE;
+    w.inactive.weak_bg_fill = WHITE;
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    w.hovered.weak_bg_fill = PALE;
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(160, 183, 240));
+    w.active.weak_bg_fill = PALE;
+    w.active.bg_stroke = Stroke::new(1.0_f32, BLUE);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    for state in [
+        &mut w.inactive,
+        &mut w.active,
+        &mut w.hovered,
+        &mut w.open,
+        &mut w.noninteractive,
+    ] {
+        state.corner_radius = 9.into();
+    }
+    for (key, size) in [
+        (TextStyle::Body, 14.),
+        (TextStyle::Button, 14.),
+        (TextStyle::Small, 12.),
+        (TextStyle::Heading, 22.),
+    ] {
+        let heading = key == TextStyle::Heading;
+        style.text_styles.insert(key, font(size, heading));
+    }
+    style.spacing.interact_size = Vec2::new(32., 32.);
+    style.spacing.icon_width = 18.;
+    style.spacing.item_spacing = Vec2::new(12., 12.);
+    style.spacing.text_edit_width = 270.;
+    style.visuals.selection.bg_fill = Color32::from_rgb(188, 211, 253);
+}
+
+fn card() -> Frame {
+    Frame::new()
+        .fill(WHITE)
+        .corner_radius(18)
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .inner_margin(22)
+}
+
+fn primary(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).size(16.).strong().color(WHITE))
+        .fill(BLUE)
+        .stroke(Stroke::NONE)
+        .min_size(Vec2::new(144., 42.))
+        .corner_radius(12)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Dialog {
+    Project(Option<usize>),
+    Window,
+    Names,
+    Model,
+    Phone,
+    Notice,
+    Transcribe,
+    Rename,
+}
+pub(super) struct State {
+    pub previous: Page,
+    pub tracks: Vec<recording::Track>,
+    pub last_hits: usize,
+    pub assistant: bool,
+    pub(super) chat: assistant::Chat,
+    replies: HashMap<String, completion::Reply>,
+    pub(super) dialog: Option<Dialog>,
+    input: String,
+    filter: usize,
+    project_filter: String,
+    settings: usize,
+    model_draft: Config,
+    pub(super) dict: dictionary::Dictionary,
+    task_filter: usize,
+    search_focus: bool,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            previous: Page::Home,
+            tracks: Vec::new(),
+            last_hits: 0,
+            assistant: false,
+            chat: Default::default(),
+            replies: HashMap::new(),
+            dialog: None,
+            input: String::new(),
+            filter: 0,
+            project_filter: String::new(),
+            settings: 1,
+            model_draft: Default::default(),
+            dict: Default::default(),
+            task_filter: 0,
+            search_focus: false,
+        }
+    }
+}
+
+fn date(time: f64, format: &str) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSString};
+    let dates = NSDateFormatter::new();
+    dates.setLocale(Some(
+        &objc2_foundation::NSLocale::localeWithLocaleIdentifier(&NSString::from_str("zh_CN")),
+    ));
+    dates.setDateFormat(Some(&NSString::from_str(format)));
+    dates
+        .stringFromDate(&NSDate::dateWithTimeIntervalSince1970(time))
+        .to_string()
+}
+
+impl App {
+    fn go(&mut self, page: Page) {
+        if self.stop.is_some() {
+            return;
+        }
+        self.flush();
+        self.share = None;
+        self.qr = None;
+        self.player = None;
+        self.rename = None;
+        self.alert.clear();
+        self.status.clear();
+        self.mac.dialog = None;
+        self.reader.stop();
+        self.page = page;
+        self.images.clear();
+        if page != Page::Library {
+            self.mac.project_filter.clear();
+        }
+        self.query.clear();
+    }
+    fn dialog(&mut self, d: Dialog, initial: String) {
+        if matches!(d, Dialog::Model) {
+            self.mac.model_draft = self.config.for_lane("chat");
+        }
+        self.mac.input = initial;
+        self.mac.dialog = Some(d);
+    }
+    fn save_config(&mut self, notice: bool) {
+        match write(&root().join("settings.json"), &self.config) {
+            Ok(()) if notice => self.status = "设置已保存".into(),
+            Err(e) => self.status = e.to_string(),
+            _ => {}
+        }
+    }
+    fn projects(&self) -> Vec<String> {
+        let mut list = self.config.projects.clone();
+        list.extend(self.notes.iter().map(|n| n.project.clone()));
+        list.extend(self.config.words.keys().cloned());
+        list.retain(|s| !s.trim().is_empty());
+        list.sort();
+        list.dedup();
+        list
+    }
+
+    pub fn desktop(&mut self, ctx: &egui::Context) {
+        self.collect_replies(ctx);
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(ctx.style().visuals.panel_fill))
+            .show(ctx, |ui| {
+                let full = ui.max_rect();
+                let area = Rect::from_min_max(pos2(RAIL, 0.), full.max);
+                if self.page != Page::Meeting {
+                    self.mac.dict.refresh(&self.config, &self.notes);
+                }
+                self.rail(ui, full);
+                if !self.config.detect {
+                    self.meeting_prompt = None;
+                }
+                if self.page == Page::Meeting {
+                    self.detail(ui, area);
+                } else {
+                    self.top(ui, area);
+                    let mut top = TOP;
+                    top += self.notice(ui, area, top);
+                    let r = Rect::from_min_max(pos2(RAIL, top), area.max);
+                    if self.page == Page::Dictionary {
+                        let mut dict = std::mem::take(&mut self.mac.dict);
+                        dict.show(self, ui, r);
+                        self.mac.dict = dict;
+                        return;
+                    }
+                    let r = r.shrink2(vec2(((r.width() - 1240.) * 0.5).max(0.), 0.));
+                    let mut content = child(ui, r, "workspace");
+                    let pad = (r.width() * 0.042)
+                        .clamp(18., 60.)
+                        .max((r.width() - 1120.) * 0.5);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("page", self.page as usize))
+                        .auto_shrink([false, false])
+                        .show(&mut content, |ui| {
+                            let h = if r.height() < 625. { 16 } else { 24 };
+                            Frame::new()
+                                .inner_margin(Margin::symmetric(pad.round() as i8, h))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width().min(1120.));
+                                    match self.page {
+                                        Page::Home => self.home(ui),
+                                        Page::Library => self.library(ui, false),
+                                        Page::Settings => self.settings(ui),
+                                        Page::Dictionary => unreachable!(),
+                                        Page::Tasks => self.tasks(ui),
+                                        Page::Meeting => {}
+                                    }
+                                });
+                        });
+                }
+                self.show_dialog(ctx);
+            });
+    }
+    fn notice(&mut self, ui: &mut Ui, area: Rect, y: f32) -> f32 {
+        if let Some(hit) = self.watches.hits.front() {
+            let r = box_at(area.left() + 18., y + 6., area.width() - 36., 38.);
+            tile(ui, r, 12, Color32::from_rgb(255, 241, 213), CLEAR);
+            icon(ui, r.left_center() + vec2(18., 0.), "bell.fill", 15., BLUE);
+            let message = format!("{}  ·  {}", hit.title(), hit.quote);
+            let rect = box_at(r.left() + 35., r.top(), r.width() - 256., 38.);
+            clipped(ui, rect, &message, 13., true, INK);
+            ui.interact(rect, Id::new("event-evidence"), egui::Sense::hover())
+                .on_hover_text(message);
+            for (resume, label, dx, w) in [
+                (true, "误报，继续提醒", 205., 118.),
+                (false, "结束提醒", 86., 84.),
+            ] {
+                let b = box_at(r.right() - dx, r.top(), w, 38.);
+                center(ui, b.center(), label, 13., !resume, BLUE);
+                if target(ui, b, ("ack", resume)).clicked()
+                    && !self.watches.acknowledge(resume, self.clock.elapsed())
+                {
+                    self.status = "已有同名提醒或等待中的事件已满。".into();
+                }
+            }
+            return 50.;
+        }
+        let missing = self.watches.model_notice.filter(|_| {
+            !self.watches.pending.is_empty() && self.status.is_empty() && self.alert.is_empty()
+        });
+        if self.status.is_empty() && self.alert.is_empty() && missing.is_none() {
+            return 0.;
+        }
+        let called = !self.alert.is_empty();
+        let message = if called {
+            format!("有人叫你  ·  {}", self.alert)
+        } else if let Some(note) = missing {
+            note.to_owned()
+        } else {
+            self.status.clone()
+        };
+        let active = called || (self.status.contains("录音") && self.status.contains("权限"));
+        let detail = !active
+            && (message.starts_with("豆包实时转写")
+                || message.contains("失败")
+                || message.contains("异常")
+                || message.contains("权限")
+                || message.contains("不足"));
+        let r = box_at(area.left() + 18., y + 6., area.width() - 36., 38.);
+        tile(
+            ui,
+            r,
+            12,
+            if called {
+                Color32::from_rgb(255, 241, 213)
+            } else {
+                PALE
+            },
+            CLEAR,
+        );
+        icon(
+            ui,
+            r.left_center() + vec2(18., 0.),
+            if called { "bell.fill" } else { "info.circle" },
+            15.,
+            BLUE,
+        );
+        let message_area = box_at(
+            r.left() + 35.,
+            r.top(),
+            r.width() - if active || detail { 176. } else { 78. },
+            38.,
+        );
+        clipped(ui, message_area, &message, 13., false, INK);
+        ui.interact(message_area, Id::new("notice"), egui::Sense::hover())
+            .on_hover_text(&message);
+        if detail {
+            let action = box_at(r.right() - 135., r.top(), 100., 38.);
+            center(ui, action.center(), "查看详情", 13., true, BLUE);
+            if target(ui, action, "notice-detail").clicked() {
+                self.dialog(Dialog::Notice, message);
+            }
+        } else if active {
+            let action = box_at(r.right() - 135., r.top(), 100., 38.);
+            center(
+                ui,
+                action.center(),
+                if called {
+                    "帮我回答"
+                } else {
+                    "打开隐私设置"
+                },
+                13.,
+                true,
+                BLUE,
+            );
+            if target(ui, action, "notice-action").clicked() {
+                if called {
+                    self.mac.assistant = true;
+                    if self.ask_meeting(
+                        format!(
+                            "有人提到我「{}」。请结合前后发言，给我一句可以直接说的回复。",
+                            self.alert
+                        ),
+                        None,
+                    ) {
+                        self.alert.clear();
+                    }
+                } else {
+                    let _ = std::process::Command::new("open")
+                        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy")
+                        .spawn();
+                }
+            }
+        }
+        let close = box_at(r.right() - 34., r.top(), 32., 38.);
+        icon(ui, close.center(), "xmark", 11., MUTED);
+        if target(ui, close, "notice-close").clicked() {
+            if called {
+                self.alert.clear()
+            } else if missing.is_some() {
+                self.watches.model_notice = None;
+            } else {
+                self.status.clear()
+            }
+        }
+        50.
+    }
+    fn rail(&mut self, ui: &mut Ui, r: Rect) {
+        let bg = box_at(0., 0., RAIL, r.height());
+        tile(ui, bg, 0, Color32::from_rgb(237, 242, 254), CLEAR);
+        line(ui, bg.right_top(), bg.right_bottom());
+        fish(ui, pos2(40., 74.), 51.);
+        let live = self.stop.is_some();
+        let selected = if self.page == Page::Meeting {
+            Page::Library
+        } else {
+            self.page
+        };
+        if live {
+            let y = (r.height() * 0.35).max(140.);
+            ui.painter()
+                .circle_filled(pos2(40., y), 4., Color32::from_rgb(226, 53, 69));
+            center(
+                ui,
+                pos2(40., y + 23.),
+                &stamp(self.clock.elapsed()),
+                12.,
+                true,
+                INK,
+            );
+            tile(ui, box_at(14., y + 40., 52., 4.), 2, EDGE, CLEAR);
+            if self.level > 0. {
+                tile(
+                    ui,
+                    box_at(14., y + 40., 52. * self.level, 4.),
+                    2,
+                    BLUE,
+                    CLEAR,
+                );
+            }
+            for (k, name, symbol) in [
+                (1, "转写", "text.alignleft"),
+                (0, "纪要", "doc.text"),
+                (4, "截图", "photo.on.rectangle"),
+            ] {
+                let dy = match k {
+                    1 => 62.,
+                    0 => 125.,
+                    _ => 188.,
+                };
+                if rail_button(ui, y + dy, name, symbol, self.tab == k) {
+                    self.tab = k;
+                }
+            }
+        } else {
+            for (p, y, name, symbol) in [
+                (Page::Home, 111., "首页", "house"),
+                (Page::Library, 179., "会议库", "tray"),
+                (Page::Tasks, 247., "待办", "checkmark.circle"),
+                (Page::Dictionary, r.bottom() - 142., "词典", "book"),
+                (Page::Settings, r.bottom() - 74., "设置", "gearshape"),
+            ] {
+                let clicked = rail_button(ui, y, name, symbol, selected == p);
+                if p == Page::Dictionary && self.mac.dict.pending() > 0 {
+                    let badge = pos2(58., y + 10.);
+                    let count = self.mac.dict.pending();
+                    tile(
+                        ui,
+                        Rect::from_center_size(badge, vec2(if count > 9 { 24. } else { 17. }, 17.)),
+                        9,
+                        BLUE,
+                        CLEAR,
+                    );
+                    center(
+                        ui,
+                        badge,
+                        &if count > 99 {
+                            "99+".into()
+                        } else {
+                            count.to_string()
+                        },
+                        10.,
+                        true,
+                        WHITE,
+                    );
+                }
+                if clicked && !self.busy {
+                    self.go(p);
+                }
+            }
+        }
+    }
+    fn top(&mut self, ui: &mut Ui, area: Rect) {
+        let x = area.left() + 23.;
+        let r = box_at(area.left(), 0., area.width(), TOP);
+        let title = match self.page {
+            Page::Home => "首页",
+            Page::Library => "会议库",
+            Page::Tasks => "待办",
+            Page::Dictionary => "词典",
+            _ => "设置",
+        };
+        let name = left(ui, pos2(x, 29.), title, 18., true, INK);
+        line(ui, r.left_bottom(), r.right_bottom());
+        if self.page == Page::Dictionary {
+            self.mac
+                .dict
+                .tabs(ui, box_at(area.right() - 251., 11., 227., 34.));
+        }
+        if self.page == Page::Home || self.page == Page::Library {
+            if self.page == Page::Home {
+                left(
+                    ui,
+                    pos2(name.right() + 14., 29.),
+                    &date(now(), "M月d日  EEE"),
+                    13.,
+                    false,
+                    MUTED,
+                );
+            }
+            let search = box_at(r.right() - 352., 11., 328., 34.);
+            let old = self.query.clone();
+            let key = Id::new("search");
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+                self.mac.search_focus = true;
+            }
+            tile(
+                ui,
+                search,
+                17,
+                WHITE,
+                if ui.memory(|m| m.has_focus(key)) {
+                    BLUE
+                } else {
+                    LINE
+                },
+            );
+            icon(
+                ui,
+                search.left_center() + vec2(18., 0.),
+                "magnifyingglass",
+                15.,
+                MUTED,
+            );
+            let response = field(
+                ui,
+                box_at(search.left() + 34., search.top(), search.width() - 86., 34.),
+                "search",
+                &mut self.query,
+                "搜索会议或原话",
+            );
+            if self.mac.search_focus {
+                response.request_focus();
+                self.mac.search_focus = false;
+            }
+            if self.query.is_empty() {
+                icon(
+                    ui,
+                    search.right_center() - vec2(30., 0.),
+                    "command",
+                    12.,
+                    MUTED,
+                );
+                center(
+                    ui,
+                    search.right_center() - vec2(16., 0.),
+                    "F",
+                    12.,
+                    true,
+                    MUTED,
+                );
+            } else {
+                let clear =
+                    Rect::from_center_size(search.right_center() - vec2(18., 0.), Vec2::splat(27.));
+                icon(ui, clear.center(), "xmark.circle.fill", 14., MUTED);
+                if target(ui, clear, "clear-search").clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
+                    self.query.clear();
+                }
+            }
+            if self.query != old {
+                self.mac.filter = 0;
+            }
+        }
+    }
+}
+fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> bool {
+    let r = box_at(9., y, 62., 60.);
+    let res = target(ui, r, ("rail", title));
+    let c = if active { BLUE } else { MUTED };
+    if active {
+        shadow(ui, r, 16, 16, 22);
+    }
+    if active || res.hovered() {
+        tile(ui, r, 16, WHITE, CLEAR);
+    }
+    let symbol = if active && title != "转写" {
+        format!("{symbol}.fill")
+    } else {
+        symbol.into()
+    };
+    icon(ui, r.center() - vec2(0., 9.), &symbol, 21., c);
+    center(ui, r.center() + vec2(0., 14.), title, 11.5, true, c);
+    res.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, Event as Input, Key, Modifiers, PointerButton, RawInput};
+    fn frame(ctx: &Context, app: &mut App, events: Vec<Input>) {
+        let mut events = events;
+        if let Some(Input::Key { key, modifiers, .. }) = events.last() {
+            events.push(Input::Key {
+                key: *key,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: *modifiers,
+            });
+        }
+        let input = RawInput {
+            screen_rect: Some(box_at(0., 0., 1240., 800.)),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| app.desktop(ctx));
+    }
+    fn click(ctx: &Context, app: &mut App, x: f32, y: f32) {
+        let pos = pos2(x, y);
+        frame(ctx, app, vec![Input::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                app,
+                vec![Input::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        frame(ctx, app, vec![]);
+    }
+    fn press(key: Key, modifiers: Modifiers) -> Input {
+        Input::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+    #[test]
+    fn dictionary_search_and_actions() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        app.config = Config::default();
+        app.notes.clear();
+        app.page = Page::Dictionary;
+        app.config.projects.push("产品".into());
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 270., 242.);
+        frame(&ctx, &mut app, vec![Input::Text("林夏".into())]);
+        assert!(app.config.terms("").is_empty());
+        frame(&ctx, &mut app, vec![press(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(app.config.terms(""), ["林夏"]);
+        let c: Config =
+            serde_json::from_slice(&std::fs::read(root().join("settings.json")).unwrap()).unwrap();
+        assert_eq!(c.terms(""), ["林夏"]);
+        click(&ctx, &mut app, 302., 90.);
+        assert_eq!(app.mac.dict.scope, "产品");
+        frame(&ctx, &mut app, vec![press(Key::F, Modifiers::COMMAND)]);
+        frame(&ctx, &mut app, vec![Input::Text("产品体验".into())]);
+        click(&ctx, &mut app, 465., 552.);
+        assert_eq!(app.config.terms("产品"), ["产品体验", "林夏"]);
+        click(&ctx, &mut app, 252., 300.);
+        frame(&ctx, &mut app, vec![]);
+        assert!(ctx.memory(|m| m.has_focus(Id::new("word-name"))));
+        frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        click(&ctx, &mut app, 1155., 27.);
+        assert_eq!(app.mac.dict.tab, 1);
+        click(&ctx, &mut app, 1050., 28.);
+        assert_eq!(app.mac.dict.tab, 0);
+    }
+    #[test]
+    fn harvest_jumps_to_source_and_returns_to_scope() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        let mut n = Note::new("测试", "一期");
+        n.lines.push(Line {
+            words: Default::default(),
+            id: id(),
+            speaker: "1".into(),
+            start: 30.,
+            end: 34.,
+            text: "我们在讨论北极星指表".into(),
+        });
+        minutes::apply(&mut n,&serde_json::from_str(r#"{"points":[{"text":"指标"}],"unknownProperNouns":[{"text":"北极星指标","variants":["北极星指表"]}]}"#).unwrap(),&Default::default(),false).unwrap();
+        app.notes = vec![n];
+        app.config = Config::default();
+        app.mac.dict.scope = "一期".into();
+        app.page = Page::Dictionary;
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.mac.dict.pending(), 1);
+        click(&ctx, &mut app, 1000., 389.);
+        assert!(app.page == Page::Meeting);
+        assert_eq!(app.tab, 1);
+        assert_eq!(
+            app.mac.chat.highlight.as_ref().unwrap().0,
+            app.notes[0].lines[0].id
+        );
+        click(&ctx, &mut app, 125., 26.);
+        assert!(app.page == Page::Dictionary);
+        assert_eq!(app.mac.dict.scope, "一期");
+    }
+    #[test]
+    fn desktop_interactions() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        app.notes.clear();
+        app.config = Config::default();
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 270., 268.);
+        assert!(app.mic);
+        click(&ctx, &mut app, 270., 268.);
+        assert!(!app.mic);
+        click(&ctx, &mut app, 300., 224.);
+        assert!(matches!(app.mac.dialog, Some(Dialog::Project(None))));
+        frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        assert!(app.mac.dialog.is_none());
+        for (page, y) in [
+            (Page::Library, 209.),
+            (Page::Tasks, 277.),
+            (Page::Dictionary, 688.),
+            (Page::Settings, 756.),
+            (Page::Home, 141.),
+        ] {
+            click(&ctx, &mut app, 40., y);
+            assert!(app.page == page, "navigation at {y}");
+        }
+        frame(&ctx, &mut app, vec![press(Key::F, Modifiers::COMMAND)]);
+        frame(&ctx, &mut app, vec![Input::Text("原话".into())]);
+        assert_eq!(app.query, "原话");
+        frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        assert!(app.query.is_empty());
+        app.notes.push(Note::new("测试会议", ""));
+        app.open(0);
+        click(&ctx, &mut app, 1065., 28.);
+        assert!(app.mac.assistant);
+        click(&ctx, &mut app, 1179., 186.);
+        assert!(app.mac.chat.expanded);
+        click(&ctx, &mut app, 1179., 186.);
+        assert!(!app.mac.chat.expanded);
+        click(&ctx, &mut app, 920., 705.);
+        frame(&ctx, &mut app, vec![Input::Text("问题".into())]);
+        assert_eq!(app.question, "问题");
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Input::Ime(egui::ImeEvent::Preedit("wen".into())),
+                press(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert!(app.mac.chat.error.is_none());
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Input::Ime(egui::ImeEvent::Commit("问".into())),
+                press(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert!(app.mac.chat.error.is_none());
+        app.question = "问题".into();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![press(Key::Enter, Modifiers::SHIFT)]);
+        assert_eq!(app.question, "问题\n");
+        frame(&ctx, &mut app, vec![press(Key::Enter, Modifiers::NONE)]);
+        assert!(app.mac.chat.error.is_some());
+        assert!(app.mac.replies.is_empty());
+        click(&ctx, &mut app, 1213., 186.);
+        assert!(!app.mac.assistant);
+    }
+}

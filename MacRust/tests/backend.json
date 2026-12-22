@@ -1,0 +1,523 @@
+{
+  "calls" : [
+    {
+      "alert" : true,
+      "text" : "下面我们开始点名。"
+    },
+    {
+      "alert" : false,
+      "text" : "今天不点名。"
+    },
+    {
+      "alert" : false,
+      "text" : "点名了吗？"
+    },
+    {
+      "alert" : true,
+      "text" : "我先点一下名。"
+    },
+    {
+      "alert" : true,
+      "text" : "听到名字的同学请答到。"
+    },
+    {
+      "alert" : false,
+      "text" : "下课后开始点名"
+    },
+    {
+      "alert" : false,
+      "text" : "点名提醒怎么设置？"
+    },
+    {
+      "alert" : false,
+      "text" : "刚才已经点完名了"
+    },
+    {
+      "alert" : true,
+      "text" : "点名了！"
+    },
+    {
+      "alert" : true,
+      "text" : "现在查考勤。"
+    }
+  ],
+  "channels" : [
+    {
+      "speaker" : "系统",
+      "start" : 1,
+      "text" : "请看右边的图表。"
+    },
+    {
+      "speaker" : "系统",
+      "start" : 2,
+      "text" : "销售额上涨百分之十。"
+    },
+    {
+      "speaker" : "我",
+      "start" : 3,
+      "text" : "请看右边的图表，销售额上涨百分之十。"
+    },
+    {
+      "speaker" : "我",
+      "start" : 4,
+      "text" : "请看右边的图表，我来解释。"
+    },
+    {
+      "speaker" : "我",
+      "start" : 5,
+      "text" : "我同意。"
+    },
+    {
+      "speaker" : "我",
+      "start" : 6,
+      "text" : "销售额上涨百分之九。"
+    },
+    {
+      "speaker" : "我",
+      "start" : 12,
+      "text" : "请看右边的图表。"
+    },
+    {
+      "speaker" : "系统",
+      "start" : 20,
+      "text" : "大家可以听到吗"
+    },
+    {
+      "speaker" : "我",
+      "start" : 21,
+      "text" : "大家可以听到吗但是我没有听清"
+    },
+    {
+      "speaker" : "系统",
+      "start" : 30,
+      "text" : "选第一个方案"
+    },
+    {
+      "speaker" : "我",
+      "start" : 31,
+      "text" : "选第一个方案？还是周二再定？"
+    }
+  ],
+  "echo" : [
+    "请看右边的图表。",
+    "销售额上涨百分之十。",
+    "我来解释。",
+    "我同意。",
+    "请看右边的图表。",
+    "大家可以听到吗",
+    "但是我没有听清",
+    "选第一个方案",
+    "选第一个方案？还是周二再定？"
+  ],
+  "events" : [
+    {
+      "audio_start_ms" : 250,
+      "item_id" : "a",
+      "type" : "input_audio_buffer.speech_started"
+    },
+    {
+      "extension" : {
+        "segments" : [
+          {
+            "end_ms" : 1000,
+            "speaker" : 0,
+            "start_ms" : 250,
+            "text" : "周五上线。"
+          }
+        ]
+      },
+      "item_id" : "a",
+      "transcript" : "周五上线。",
+      "type" : "conversation.item.input_audio_transcription.completed",
+      "usage" : {
+        "audio_duration_ms" : 4000
+      },
+      "words" : [
+        {
+          "end_ms" : 500,
+          "start_ms" : 250,
+          "text" : "周五"
+        },
+        {
+          "end_ms" : 1000,
+          "text" : "上线"
+        }
+      ]
+    },
+    {
+      "item_id" : "a",
+      "transcript" : "重复帧",
+      "type" : "conversation.item.input_audio_transcription.completed"
+    },
+    {
+      "item_id" : "b",
+      "partial_transcript" : "项目按期完成",
+      "type" : "conversation.item.input_audio_transcription.partial"
+    },
+    {
+      "audio_end_ms" : 3250,
+      "item_id" : "b",
+      "type" : "input_audio_buffer.speech_stopped"
+    },
+    {
+      "item_id" : "b",
+      "transcript" : "",
+      "type" : "conversation.item.input_audio_transcription.completed"
+    },
+    {
+      "extension" : {
+        "segments" : [
+          {
+            "end_ms" : 4000,
+            "start_ms" : 3500,
+            "text" : "完整"
+          },
+          {
+            "text" : "句子"
+          }
+        ]
+      },
+      "item_id" : "c",
+      "transcript" : "完整句子",
+      "type" : "conversation.item.input_audio_transcription.completed"
+    }
+  ],
+  "lines" : [
+    {
+      "end" : 21,
+      "start" : 20.25,
+      "text" : "周五上线。",
+      "words" : [
+        "周五"
+      ]
+    },
+    {
+      "end" : 23.25,
+      "start" : 21,
+      "text" : "项目按期完成",
+      "words" : [
+
+      ]
+    },
+    {
+      "end" : 24,
+      "start" : 23.25,
+      "text" : "完整句子",
+      "words" : [
+
+      ]
+    }
+  ],
+  "requests" : [
+    {
+      "file" : {
+        "detectLanguage" : false,
+        "silenceMS" : 800,
+        "speakerMode" : "automatic",
+        "splitOnSilence" : false,
+        "text" : {
+          "normalizeNumbers" : true,
+          "punctuation" : true,
+          "removeFillers" : true,
+          "speakers" : true
+        }
+      },
+      "live" : {
+        "delay" : "high",
+        "rate" : 16000,
+        "silenceMS" : 800,
+        "text" : {
+          "normalizeNumbers" : true,
+          "punctuation" : true,
+          "removeFillers" : true,
+          "speakers" : true
+        },
+        "wordTimestamps" : true
+      },
+      "setup" : {
+        "extension" : {
+          "request" : {
+            "enable_ddc" : true,
+            "enable_itn" : true,
+            "enable_punc" : true,
+            "enable_speaker_info" : true,
+            "show_words_timestamps" : true
+          }
+        },
+        "session" : {
+          "audio" : {
+            "input" : {
+              "format" : {
+                "rate" : 16000,
+                "type" : "pcm"
+              },
+              "transcription" : {
+                "delay" : "high",
+                "model" : "seed-asr-realtime-2.0"
+              },
+              "turn_detection" : {
+                "silence_duration_ms" : 800,
+                "type" : "server_vad"
+              }
+            }
+          },
+          "type" : "transcription"
+        },
+        "type" : "session.create"
+      },
+      "terms" : [
+
+      ],
+      "upload" : {
+        "enable_ddc" : true,
+        "enable_itn" : true,
+        "enable_punc" : true,
+        "enable_speaker_info" : true,
+        "model_name" : "bigmodel",
+        "show_utterances" : true
+      }
+    },
+    {
+      "file" : {
+        "detectLanguage" : true,
+        "silenceMS" : 20,
+        "speakerMode" : "200",
+        "splitOnSilence" : true,
+        "text" : {
+          "normalizeNumbers" : false,
+          "punctuation" : false,
+          "removeFillers" : true,
+          "speakers" : true
+        }
+      },
+      "live" : {
+        "delay" : "low",
+        "rate" : 48000,
+        "silenceMS" : 20,
+        "text" : {
+          "normalizeNumbers" : false,
+          "punctuation" : false,
+          "removeFillers" : true,
+          "speakers" : true
+        },
+        "wordTimestamps" : false
+      },
+      "setup" : {
+        "extension" : {
+          "request" : {
+            "enable_ddc" : true,
+            "enable_itn" : false,
+            "enable_punc" : false,
+            "enable_speaker_info" : false,
+            "show_words_timestamps" : false
+          }
+        },
+        "session" : {
+          "audio" : {
+            "input" : {
+              "format" : {
+                "rate" : 48000,
+                "type" : "pcm"
+              },
+              "transcription" : {
+                "delay" : "low",
+                "keywords" : [
+                  "星河",
+                  "星星",
+                  "公共术语"
+                ],
+                "model" : "seed-asr-realtime-2.0"
+              },
+              "turn_detection" : {
+                "silence_duration_ms" : 100,
+                "type" : "server_vad"
+              }
+            }
+          },
+          "type" : "transcription"
+        },
+        "type" : "session.create"
+      },
+      "terms" : [
+        "星河",
+        "星星",
+        "公共术语"
+      ],
+      "upload" : {
+        "corpus" : {
+          "context" : "{\"hotwords\":[{\"word\":\"星河\"},{\"word\":\"星星\"},{\"word\":\"公共术语\"}]}"
+        },
+        "enable_auto_lang" : true,
+        "enable_ddc" : true,
+        "enable_itn" : false,
+        "enable_punc" : false,
+        "enable_speaker_info" : true,
+        "end_window_size" : 300,
+        "model_name" : "bigmodel",
+        "show_utterances" : true,
+        "ssd_version" : "200"
+      }
+    },
+    {
+      "file" : {
+        "detectLanguage" : true,
+        "silenceMS" : 6000,
+        "speakerMode" : "300",
+        "splitOnSilence" : true,
+        "text" : {
+          "normalizeNumbers" : true,
+          "punctuation" : true,
+          "removeFillers" : false,
+          "speakers" : true
+        }
+      },
+      "live" : {
+        "delay" : "medium",
+        "rate" : 8000,
+        "silenceMS" : 6000,
+        "text" : {
+          "normalizeNumbers" : true,
+          "punctuation" : true,
+          "removeFillers" : false,
+          "speakers" : true
+        },
+        "wordTimestamps" : true
+      },
+      "setup" : {
+        "extension" : {
+          "request" : {
+            "enable_ddc" : false,
+            "enable_itn" : true,
+            "enable_punc" : true,
+            "enable_speaker_info" : true,
+            "show_words_timestamps" : true
+          }
+        },
+        "session" : {
+          "audio" : {
+            "input" : {
+              "format" : {
+                "rate" : 8000,
+                "type" : "pcm"
+              },
+              "transcription" : {
+                "delay" : "medium",
+                "keywords" : [
+                  "星河",
+                  "星星",
+                  "公共术语"
+                ],
+                "model" : "seed-asr-realtime-2.0"
+              },
+              "turn_detection" : {
+                "silence_duration_ms" : 5000,
+                "type" : "server_vad"
+              }
+            }
+          },
+          "type" : "transcription"
+        },
+        "type" : "session.create"
+      },
+      "terms" : [
+        "星河",
+        "星星",
+        "公共术语"
+      ],
+      "upload" : {
+        "corpus" : {
+          "context" : "{\"hotwords\":[{\"word\":\"星河\"},{\"word\":\"星星\"},{\"word\":\"公共术语\"}]}"
+        },
+        "enable_auto_lang" : true,
+        "enable_ddc" : false,
+        "enable_itn" : true,
+        "enable_punc" : true,
+        "enable_speaker_info" : true,
+        "end_window_size" : 5000,
+        "model_name" : "bigmodel",
+        "show_utterances" : true,
+        "ssd_version" : "300"
+      }
+    },
+    {
+      "file" : {
+        "detectLanguage" : true,
+        "silenceMS" : 1200,
+        "speakerMode" : "300",
+        "splitOnSilence" : true,
+        "text" : {
+          "normalizeNumbers" : false,
+          "punctuation" : true,
+          "removeFillers" : true,
+          "speakers" : false
+        }
+      },
+      "live" : {
+        "delay" : "high",
+        "rate" : 24000,
+        "silenceMS" : 1200,
+        "text" : {
+          "normalizeNumbers" : false,
+          "punctuation" : true,
+          "removeFillers" : true,
+          "speakers" : false
+        },
+        "wordTimestamps" : true
+      },
+      "setup" : {
+        "extension" : {
+          "request" : {
+            "enable_ddc" : true,
+            "enable_itn" : false,
+            "enable_punc" : true,
+            "enable_speaker_info" : false,
+            "show_words_timestamps" : true
+          }
+        },
+        "session" : {
+          "audio" : {
+            "input" : {
+              "format" : {
+                "rate" : 24000,
+                "type" : "pcm"
+              },
+              "transcription" : {
+                "delay" : "high",
+                "keywords" : [
+                  "星河",
+                  "星星",
+                  "公共术语"
+                ],
+                "model" : "seed-asr-realtime-2.0"
+              },
+              "turn_detection" : {
+                "silence_duration_ms" : 1200,
+                "type" : "server_vad"
+              }
+            }
+          },
+          "type" : "transcription"
+        },
+        "type" : "session.create"
+      },
+      "terms" : [
+        "星河",
+        "星星",
+        "公共术语"
+      ],
+      "upload" : {
+        "corpus" : {
+          "context" : "{\"hotwords\":[{\"word\":\"星河\"},{\"word\":\"星星\"},{\"word\":\"公共术语\"}]}"
+        },
+        "enable_auto_lang" : true,
+        "enable_ddc" : true,
+        "enable_itn" : false,
+        "enable_punc" : true,
+        "enable_speaker_info" : false,
+        "end_window_size" : 1200,
+        "model_name" : "bigmodel",
+        "show_utterances" : true
+      }
+    }
+  ]
+}

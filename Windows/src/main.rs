@@ -1,8 +1,48 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/desktop.rs"]
+mod desktop;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/providers.rs"]
+mod providers;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/screen.rs"]
+mod screen;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/tap.rs"]
+mod tap;
+const NAME: &str = "FishMeeting";
 mod audio;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/detection.rs"]
+mod detection;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/echo.rs"]
+mod echo;
 mod link;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/minutes.rs"]
+mod minutes;
 mod model;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/recording.rs"]
+mod recording;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/reminders.rs"]
+mod reminders;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/retrieval.rs"]
+mod retrieval;
 mod service;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/session.rs"]
+mod session;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/speech.rs"]
+mod speech;
+#[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/vocabulary.rs"]
+mod vocabulary;
 mod voice;
 mod window;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -10,7 +50,6 @@ use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2};
 use model::*;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver, Sender},
@@ -20,6 +59,12 @@ use std::{
 };
 
 enum Event {
+    #[cfg(target_os = "macos")]
+    Level(f32),
+    #[cfg(target_os = "macos")]
+    LiveVoice(String, String),
+    #[cfg(target_os = "macos")]
+    Enrolled(String, Result<(String, String), String>),
     Voices(
         String,
         Result<std::collections::BTreeMap<String, String>, String>,
@@ -27,11 +72,19 @@ enum Event {
     Notice(String),
     Draft(bool, String),
     Line(bool, Line),
-    Photo(Photo),
+    Photo(String, Photo),
     Stopped,
+    #[cfg(windows)]
     Response(String, String, Result<String, String>),
-    Imported(Result<(Note, PathBuf), String>),
-    Windows(Vec<window::Window>),
+    #[cfg(target_os = "macos")]
+    Minutes(Box<minutes::Response>),
+    #[cfg(target_os = "macos")]
+    Transcribed(String, Result<Vec<Line>, String>),
+    Imported(Result<(Box<Note>, bool), String>),
+    Windows(
+        Vec<window::Window>,
+        #[cfg(target_os = "macos")] detection::Snapshot,
+    ),
     SavedError(String),
 }
 #[derive(PartialEq, Copy, Clone)]
@@ -40,6 +93,10 @@ enum Page {
     Meeting,
     Settings,
     Tasks,
+    #[cfg(target_os = "macos")]
+    Library,
+    #[cfg(target_os = "macos")]
+    Dictionary,
 }
 struct App {
     notes: Vec<Note>,
@@ -60,15 +117,24 @@ struct App {
     saver: Option<std::thread::JoinHandle<()>>,
     dirty: bool,
     last_save: Instant,
+    #[cfg(target_os = "macos")]
+    minutes: minutes::State,
+    #[cfg(windows)]
     last_ai: Instant,
     busy: bool,
+    #[cfg(windows)]
     asked: usize,
     question: String,
     tab: usize,
     windows: Vec<window::Window>,
     window: Option<window::Window>,
     last_scan: Instant,
+    #[cfg(windows)]
     last_prompt: Option<isize>,
+    #[cfg(target_os = "macos")]
+    detector: detection::Detector,
+    #[cfg(target_os = "macos")]
+    scanning: bool,
     meeting_prompt: Option<window::Window>,
     alert: String,
     last_alert: Instant,
@@ -76,9 +142,22 @@ struct App {
     with_audio: bool,
     qr: Option<TextureHandle>,
     images: HashMap<String, TextureHandle>,
+    #[cfg(target_os = "macos")]
+    reader: speech::Reader,
+    #[cfg(target_os = "macos")]
+    player: Option<audio::Playback>,
+    #[cfg(windows)]
     player: Option<(rodio::OutputStream, rodio::Sink)>,
     rename: Option<(String, String, Line)>,
     voices: voice::Voices,
+    #[cfg(target_os = "macos")]
+    level: f32,
+    #[cfg(target_os = "macos")]
+    mac: desktop::State,
+    #[cfg(target_os = "macos")]
+    watches: reminders::Reminders,
+    #[cfg(target_os = "macos")]
+    clock: session::Clock,
 }
 fn main() -> eframe::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
@@ -103,11 +182,19 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1120., 780.])
         .with_min_inner_size([820., 600.]);
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_titlebar_shown(false)
+            .with_inner_size([1240., 800.]);
+    }
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon)
     }
     eframe::run_native(
-        "FishMeeting",
+        NAME,
         eframe::NativeOptions {
             viewport,
             ..Default::default()
@@ -118,6 +205,7 @@ fn main() -> eframe::Result<()> {
 impl App {
     fn new(ctx: &egui::Context) -> Self {
         let mut fonts = egui::FontDefinitions::default();
+        #[cfg(windows)]
         if let Ok(data) = std::fs::read(r"C:\Windows\Fonts\msyh.ttc") {
             fonts
                 .font_data
@@ -126,12 +214,17 @@ impl App {
                 f.insert(0, "yahei".into());
             }
         }
+        #[cfg(target_os = "macos")]
+        desktop::install_fonts(&mut fonts);
         ctx.set_fonts(fonts);
+        #[cfg(windows)]
         ctx.set_pixels_per_point(ctx.pixels_per_point().max(1.15));
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(12., 12.);
         style.spacing.button_padding = Vec2::new(14., 8.);
         style.visuals.selection.bg_fill = Color32::from_rgb(60, 91, 225);
+        #[cfg(target_os = "macos")]
+        desktop::setup(ctx, &mut style);
         ctx.set_style(style);
         let config = std::fs::read(root().join("settings.json"))
             .ok()
@@ -141,9 +234,17 @@ impl App {
         let (writer, incoming) = channel::<Note>();
         let msg = tx.clone();
         let saver = std::thread::spawn(move || {
-            for n in incoming {
-                if let Err(e) = n.save() {
-                    let _ = msg.send(Event::SavedError(e.to_string()));
+            while let Ok(first) = incoming.recv() {
+                // A busy disk can leave several snapshots queued for a single recording.
+                // Commit its latest state, still draining every meeting at shutdown.
+                let mut latest = std::collections::BTreeMap::new();
+                for note in std::iter::once(first).chain(incoming.try_iter().take(63)) {
+                    latest.insert(note.id.clone(), note);
+                }
+                for note in latest.into_values() {
+                    if let Err(e) = note.save() {
+                        let _ = msg.send(Event::SavedError(e.to_string()));
+                    }
                 }
             }
         });
@@ -167,15 +268,24 @@ impl App {
             saver: Some(saver),
             dirty: false,
             last_save: then,
+            #[cfg(target_os = "macos")]
+            minutes: Default::default(),
+            #[cfg(windows)]
             last_ai: Instant::now(),
             busy: false,
+            #[cfg(windows)]
             asked: 0,
             question: String::new(),
             tab: 0,
             windows: vec![],
             window: None,
             last_scan: then,
+            #[cfg(windows)]
             last_prompt: None,
+            #[cfg(target_os = "macos")]
+            detector: Default::default(),
+            #[cfg(target_os = "macos")]
+            scanning: false,
             meeting_prompt: None,
             alert: String::new(),
             last_alert: then,
@@ -183,9 +293,19 @@ impl App {
             with_audio: false,
             qr: None,
             images: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            reader: Default::default(),
             player: None,
             rename: None,
             voices: voice::load().unwrap_or_default(),
+            #[cfg(target_os = "macos")]
+            level: 0.,
+            #[cfg(target_os = "macos")]
+            mac: desktop::State::default(),
+            #[cfg(target_os = "macos")]
+            watches: Default::default(),
+            #[cfg(target_os = "macos")]
+            clock: Default::default(),
         }
     }
     fn flush(&mut self) {
@@ -202,6 +322,8 @@ impl App {
         self.dirty = false;
     }
     fn open(&mut self, index: usize) {
+        #[cfg(target_os = "macos")]
+        self.reader.stop();
         self.flush();
         self.share = None;
         self.qr = None;
@@ -209,20 +331,50 @@ impl App {
         self.rename = None;
         self.images.clear();
         self.player = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.mac.assistant = false;
+            self.mac.previous = self.page;
+            self.mac.chat = Default::default();
+        }
         self.selected = index;
         self.page = Page::Meeting;
         self.tab = 0;
-        self.asked = 0;
+        #[cfg(windows)]
+        {
+            self.asked = 0;
+        }
         self.alert.clear();
         self.question.clear();
     }
     fn start(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.reader.stop();
         self.flush();
+        #[cfg(target_os = "macos")]
+        if let Some(w) = &self.window {
+            if !self
+                .windows
+                .iter()
+                .any(|a| a.pid == w.pid && a.handle == w.handle)
+            {
+                self.status = "关联的窗口已关闭，请重新选择或关闭截图".into();
+                self.window = None;
+                return;
+            }
+        }
         let mut n = Note::new(&self.title, &self.project);
         n.active = true;
         if let Err(e) = n.save() {
             self.status = e.to_string();
             return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.clock = Default::default();
+            self.level = -1.;
+            self.watches = Default::default();
+            self.last_alert = Instant::now() - Duration::from_secs(30);
         }
         self.title.clear();
         self.status.clear();
@@ -234,20 +386,41 @@ impl App {
             self.mic,
             flag.clone(),
             self.tx.clone(),
+            #[cfg(target_os = "macos")]
+            self.clock.paused.clone(),
         );
         if let Some(w) = self.window.take() {
-            window::watch(w, flag.clone(), self.tx.clone());
+            window::watch(
+                w,
+                n.id.clone(),
+                flag.clone(),
+                self.tx.clone(),
+                #[cfg(target_os = "macos")]
+                self.clock.clone(),
+            );
         }
         self.notes.insert(0, n);
         self.open(0);
         self.tab = 1;
+        #[cfg(target_os = "macos")]
+        {
+            self.mac.assistant = true;
+        }
         self.stop = Some(flag);
         self.stopping = false;
         self.mic = false;
-        self.last_ai = Instant::now();
-        self.asked = 0;
+        #[cfg(target_os = "macos")]
+        {
+            self.minutes = Default::default();
+        }
+        #[cfg(windows)]
+        {
+            self.last_ai = Instant::now();
+            self.asked = 0;
+        }
         self.meeting_prompt = None;
     }
+    #[cfg(windows)]
     fn ai(&mut self, q: String) {
         if self.busy {
             return;
@@ -271,17 +444,52 @@ impl App {
     }
     fn import(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("录音", &["wav", "mp3", "m4a", "ogg"])
+            .add_filter(
+                "录音",
+                &[
+                    "wav",
+                    "mp3",
+                    "m4a",
+                    "ogg",
+                    #[cfg(target_os = "macos")]
+                    "mp4",
+                    #[cfg(target_os = "macos")]
+                    "mov",
+                    #[cfg(target_os = "macos")]
+                    "m4v",
+                    #[cfg(target_os = "macos")]
+                    "flac",
+                    #[cfg(target_os = "macos")]
+                    "aiff",
+                    #[cfg(target_os = "macos")]
+                    "aac",
+                    #[cfg(target_os = "macos")]
+                    "caf",
+                ],
+            )
             .pick_file()
         else {
             return;
         };
+        self.import_file(path);
+    }
+    fn import_file(&mut self, path: std::path::PathBuf) {
         self.busy = true;
         self.status = "正在转写录音…".into();
         let tx = self.tx.clone();
         let config = self.config.clone();
         let project = self.project.clone();
+        #[cfg(target_os = "macos")]
+        let config = config.file_config();
         std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            let result = service::import_note(&path, &config, &project)
+                .map(|mut n| {
+                    n.placeholder = Some(true);
+                    (Box::new(n), true)
+                })
+                .map_err(|e| e.to_string());
+            #[cfg(windows)]
             let result = service::import(&path, &config, &project)
                 .map(|lines| {
                     let mut n = Note::new(
@@ -292,59 +500,130 @@ impl App {
                         &project,
                     );
                     n.lines = lines;
-                    (n, path)
+                    let dir = folder(&n.id);
+                    let dest = dir
+                        .join("import")
+                        .with_extension(path.extension().unwrap_or_default());
+                    let copied = n.save().is_ok() && std::fs::copy(&path, dest).is_ok();
+                    (Box::new(n), copied)
                 })
                 .map_err(|e| e.to_string());
             let _ = tx.send(Event::Imported(result));
         });
     }
-    fn check_name(&mut self, text: &str) {
+    fn check_name(&mut self, text: &str, finalized: bool) {
+        #[cfg(target_os = "macos")]
+        if self.config.alerts_off || self.clock.is_paused() || self.stopping {
+            return;
+        }
         if self.last_alert.elapsed().as_secs() < 12 {
             return;
         }
-        if self
+        #[cfg(windows)]
+        let matched = self
             .config
             .names
             .split([',', '，', '、'])
             .map(str::trim)
-            .any(|s| !s.is_empty() && text.contains(s))
-        {
+            .any(|s| !s.is_empty() && text.contains(s));
+        #[cfg(windows)]
+        let _ = finalized;
+        #[cfg(target_os = "macos")]
+        let matched = reminders::matches_name(text, &self.config.names, finalized);
+        if matched {
             self.alert = text.into();
             self.last_alert = Instant::now()
+        }
+    }
+    fn finish_document(&mut self) {
+        if !self.voices.is_empty() && !self.busy && !self.notes[0].lines.is_empty() {
+            let snapshot = self.notes[0].clone();
+            let send = self.tx.clone();
+            self.busy = true;
+            std::thread::spawn(move || {
+                let names = voice::identify(&snapshot).map_err(|e| e.to_string());
+                let _ = send.send(Event::Voices(snapshot.id, names));
+            });
+        } else if !self.config.key.is_empty() && !self.notes[0].lines.is_empty() {
+            #[cfg(windows)]
+            self.ai(String::new());
+            #[cfg(target_os = "macos")]
+            self.run_minutes(minutes::Lane::Final, false, 0);
         }
     }
     fn events(&mut self, ctx: &egui::Context) {
         while let Ok(e) = self.rx.try_recv() {
             match e {
+                #[cfg(target_os = "macos")]
+                Event::Enrolled(key, result) => {
+                    self.busy = false;
+                    match result {
+                        Ok((label, name)) => {
+                            if let Some(n) = self.notes.iter_mut().find(|n| n.id == key) {
+                                n.names.insert(label, name);
+                                let _ = self.writer.send(n.clone());
+                            }
+                            self.voices = voice::load().unwrap_or_default();
+                        }
+                        Err(e) => self.status = e,
+                    }
+                }
                 Event::Voices(key, r) => {
                     self.busy = false;
                     if let Some(n) = self.notes.iter_mut().find(|n| n.id == key) {
                         match r {
                             Ok(names) => {
-                                n.names.extend(names);
+                                for (label, name) in names {
+                                    n.names.entry(label).or_insert(name);
+                                }
+                                let _ = self.writer.send(n.clone());
                                 self.dirty = true;
                                 self.voices = voice::load().unwrap_or_default();
                             }
                             Err(e) => self.status = e,
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    if !self.config.key.is_empty() {
+                        if let Some(i) = self.notes.iter().position(|n| n.id == key && !n.active) {
+                            self.run_minutes(minutes::Lane::Final, false, i);
+                        }
+                    }
+                    #[cfg(windows)]
                     if !self.config.key.is_empty()
-                        && self.notes[self.selected].id == key
+                        && self.notes.get(self.selected).is_some_and(|n| n.id == key)
                         && !self.notes[self.selected].lines.is_empty()
                     {
                         self.ai(String::new())
                     }
                 }
+                #[cfg(target_os = "macos")]
+                Event::Level(v) => self.level = v,
+                #[cfg(target_os = "macos")]
+                Event::LiveVoice(label, name) => {
+                    if let Some(n) = self.notes.first_mut().filter(|n| n.active) {
+                        n.names.entry(label).or_insert(name);
+                        self.dirty = true;
+                    }
+                }
                 Event::Notice(s) | Event::SavedError(s) => self.status = s,
                 Event::Draft(me, text) => {
+                    #[cfg(target_os = "macos")]
+                    if self.clock.is_paused() {
+                        continue;
+                    }
                     if !me {
-                        self.check_name(&text)
+                        self.check_name(&text, false)
                     }
                     self.drafts[me as usize] = text;
                 }
                 Event::Line(me, line) => {
                     if !me {
-                        self.check_name(&line.text)
+                        self.check_name(&line.text, true);
+                        #[cfg(target_os = "macos")]
+                        if !self.stopping && !self.clock.is_paused() {
+                            self.watches.receive(&line, &self.config.names);
+                        }
                     }
                     self.drafts[me as usize].clear();
                     let lines = &mut self.notes[0].lines;
@@ -352,31 +631,58 @@ impl App {
                     lines.insert(i, line);
                     self.dirty = true;
                 }
-                Event::Photo(photo) => {
-                    if self.stop.is_some() && !self.stopping {
+                Event::Photo(key, photo) => {
+                    #[cfg(target_os = "macos")]
+                    if self.clock.is_paused() {
+                        continue;
+                    }
+                    if self.stop.is_some() && !self.stopping && self.notes[0].id == key {
                         self.notes[0].photos.push(photo);
                         self.dirty = true
                     }
                 }
                 Event::Stopped => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.watches = Default::default();
+                        self.alert.clear();
+                        self.minutes.invalidate();
+                    }
                     self.stop = None;
                     self.stopping = false;
                     self.drafts = Default::default();
                     self.notes[0].active = false;
+                    #[cfg(target_os = "macos")]
+                    if self.notes[0].lines.is_empty()
+                        && self.notes[0].photos.is_empty()
+                        && !self.status.is_empty()
+                    {
+                        let dir = folder(&self.notes[0].id);
+                        if !["system.wav", "mic.wav"]
+                            .iter()
+                            .any(|file| dir.join(file).metadata().is_ok_and(|m| m.len() > 44))
+                        {
+                            self.dirty = false;
+                            let empty = self.notes.remove(0);
+                            self.title = empty.title;
+                            self.page = Page::Home;
+                            self.share = None;
+                            self.qr = None;
+                            self.tab = 0;
+                            let _ = std::fs::remove_file(dir.join("meeting.json"));
+                            let _ = std::fs::remove_dir(&dir);
+                            continue;
+                        }
+                    }
                     self.dirty = true;
                     self.flush();
-                    if !self.voices.is_empty() && !self.busy && !self.notes[0].lines.is_empty() {
-                        let snapshot = self.notes[0].clone();
-                        let send = self.tx.clone();
-                        self.busy = true;
-                        std::thread::spawn(move || {
-                            let names = voice::identify(&snapshot).map_err(|e| e.to_string());
-                            let _ = send.send(Event::Voices(snapshot.id, names));
-                        });
-                    } else if !self.config.key.is_empty() && !self.notes[0].lines.is_empty() {
-                        self.ai(String::new())
-                    }
+                    self.finish_document();
                 }
+                #[cfg(target_os = "macos")]
+                Event::Minutes(reply) => self.receive_minutes(*reply),
+                #[cfg(target_os = "macos")]
+                Event::Transcribed(id, result) => self.transcribed(&id, result),
+                #[cfg(windows)]
                 Event::Response(note, q, res) => {
                     self.busy = false;
                     if let Some(i) = self.notes.iter().position(|n| n.id == note) {
@@ -411,26 +717,39 @@ impl App {
                     self.busy = false;
                     match r {
                         Err(e) => self.status = e,
-                        Ok((n, path)) => {
+                        Ok((n, copied)) => {
                             self.flush();
                             self.status.clear();
-                            let dir = folder(&n.id);
-                            let _ = std::fs::create_dir_all(&dir);
-                            let dest = dir
-                                .join("import")
-                                .with_extension(path.extension().unwrap_or_default());
-                            if std::fs::copy(&path, dest).is_err() {
+                            if !copied {
                                 self.status = "未能复制原录音".into()
                             }
-                            self.notes.insert(0, n);
+                            self.notes.insert(0, *n);
                             self.open(0);
                             self.dirty = true;
+                            #[cfg(target_os = "macos")]
+                            self.finish_document();
+                            #[cfg(windows)]
                             if !self.config.key.is_empty() {
                                 self.ai(String::new())
                             }
                         }
                     }
                 }
+                #[cfg(target_os = "macos")]
+                Event::Windows(list, sample) => {
+                    self.scanning = false;
+                    if self.detector.update(
+                        sample,
+                        self.config.detect,
+                        self.stop.is_some(),
+                        &mut self.meeting_prompt,
+                    ) && !self.stopping
+                    {
+                        self.status = "检测到会议已结束，是否结束记录？".into();
+                    }
+                    self.windows = list;
+                }
+                #[cfg(windows)]
                 Event::Windows(list) => {
                     if self.stop.is_none() && self.config.detect {
                         let candidate = list.iter().find(|w| {
@@ -457,6 +776,9 @@ impl App {
         if self.dirty && self.last_save.elapsed().as_secs() >= 2 {
             self.flush()
         }
+        #[cfg(target_os = "macos")]
+        self.tick_minutes();
+        #[cfg(windows)]
         if self.stop.is_some()
             && !self.stopping
             && !self.busy
@@ -466,17 +788,52 @@ impl App {
         {
             self.ai(String::new())
         }
-        if self.stop.is_none() && self.last_scan.elapsed().as_secs() >= 4 {
+        #[cfg(target_os = "macos")]
+        if !self.scanning
+            && (self.config.detect
+                || matches!(self.mac.dialog, Some(desktop::Dialog::Window))
+                || self.window.is_some())
+            && self.last_scan.elapsed().as_secs() >= 2
+        {
+            self.last_scan = Instant::now();
+            self.scanning = true;
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let list = window::windows();
+                let sample = detection::snapshot(&list);
+                let _ = tx.send(Event::Windows(list, sample));
+            });
+        }
+        #[cfg(windows)]
+        if self.stop.is_none() && self.page == Page::Home && self.last_scan.elapsed().as_secs() >= 4
+        {
             self.last_scan = Instant::now();
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Event::Windows(window::windows()));
             });
         }
+        #[cfg(target_os = "macos")]
+        if self.watches.hits.len() > self.mac.last_hits {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Critical,
+            ));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.mac.last_hits = self.watches.hits.len();
+        }
         if !self.alert.is_empty() && self.last_alert.elapsed().as_millis() < 160 {
+            #[cfg(target_os = "macos")]
+            if self.config.strong_alert {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Critical,
+                ));
+            }
+            #[cfg(windows)]
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Informational,
-            ))
+            ));
         }
         ctx.request_repaint_after(Duration::from_millis(if self.stop.is_some() {
             160
@@ -484,6 +841,7 @@ impl App {
             700
         }));
     }
+    #[cfg(windows)]
     fn home(&mut self, ui: &mut egui::Ui) {
         ui.heading(
             RichText::new("FishMeeting")
@@ -595,6 +953,7 @@ impl App {
             self.open(i)
         }
     }
+    #[cfg(windows)]
     fn settings(&mut self, ui: &mut egui::Ui) {
         ui.heading("模型与服务");
         let c = &mut self.config;
@@ -641,7 +1000,21 @@ impl App {
             }
         }
     }
-    fn play(&mut self, t: f64, me: bool) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    fn play(&mut self, t: f64, me: bool, duration: Option<f64>) -> anyhow::Result<()> {
+        self.reader.stop();
+        self.player = None;
+        self.player = Some(audio::Playback::start(
+            folder(&self.notes[self.selected].id),
+            t,
+            me,
+            duration,
+            self.tx.clone(),
+        )?);
+        Ok(())
+    }
+    #[cfg(windows)]
+    fn play(&mut self, t: f64, me: bool, duration: Option<f64>) -> anyhow::Result<()> {
         use rodio::Source;
         self.player = None;
         let dir = folder(&self.notes[self.selected].id);
@@ -661,13 +1034,26 @@ impl App {
         };
         let (stream, handle) = rodio::OutputStream::try_default()?;
         let sink = rodio::Sink::try_new(&handle)?;
-        let file = std::io::BufReader::new(std::fs::File::open(path)?);
-        sink.append(rodio::Decoder::new(file)?.skip_duration(Duration::from_secs_f64(t.max(0.))));
+        let mut decoder = rodio::Decoder::new(std::io::BufReader::new(std::fs::File::open(path)?))?;
+        if t > 0. {
+            decoder
+                .try_seek(Duration::try_from_secs_f64(t)?)
+                .map_err(|_| anyhow::anyhow!("无法定位录音时间"))?;
+        }
+        if let Some(length) = duration {
+            sink.append(decoder.take_duration(Duration::try_from_secs_f64(length.max(0.1))?));
+        } else {
+            sink.append(decoder);
+        }
         self.player = Some((stream, sink));
         Ok(())
     }
+    #[cfg(windows)]
     fn meeting(&mut self, ui: &mut egui::Ui) {
         let i = self.selected;
+        if self.player.as_ref().is_some_and(|(_, sink)| sink.empty()) {
+            self.player = None;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.heading(&self.notes[i].title);
             ui.weak(&self.notes[i].project);
@@ -691,7 +1077,7 @@ impl App {
                 }
             } else {
                 if ui.button("播放").clicked() {
-                    if let Err(e) = self.play(0., false) {
+                    if let Err(e) = self.play(0., false, None) {
                         self.status = e.to_string()
                     }
                 }
@@ -750,6 +1136,18 @@ impl App {
             }
             1 => {
                 let n = &mut self.notes[i];
+                #[cfg(target_os = "macos")]
+                if n.lines.is_empty() && self.drafts.iter().all(String::is_empty) {
+                    ui.label(if n.active {
+                        if self.config.speech.trim().is_empty() {
+                            "正在本机录音，未开启实时转写"
+                        } else {
+                            "等待第一段发言…"
+                        }
+                    } else {
+                        "本场没有转写内容"
+                    });
+                }
                 for draft in &self.drafts {
                     if !draft.is_empty() {
                         ui.weak(draft);
@@ -757,7 +1155,7 @@ impl App {
                 }
                 if let Some((k, v, line)) = &mut self.rename {
                     let mut done = false;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(&*k);
                         ui.text_edit_singleline(v);
                         if ui.button("应用到本场会议").clicked() && !v.trim().is_empty() {
@@ -805,9 +1203,9 @@ impl App {
                             .add_enabled(!n.active, egui::Button::new(stamp(l.start)))
                             .clicked()
                         {
-                            play = Some((l.start, l.speaker == "我"))
+                            play = Some((l.start, l.speaker == "我", l.end - l.start))
                         }
-                        ui.label(&l.text);
+                        ui.add(egui::Label::new(&l.text).wrap().selectable(true));
                     });
                 }
             }
@@ -841,43 +1239,7 @@ impl App {
                 }
             }
             3 => {
-                if let Some(share) = &self.share {
-                    ui.label("在同一局域网内，用 FishMeeting 扫码同步当前会议。");
-                    if let Some(tex) = &self.qr {
-                        ui.image((tex.id(), Vec2::splat(260.)));
-                    }
-                    if ui.button("复制连接码").clicked() {
-                        ui.ctx().copy_text(share.code.clone())
-                    }
-                    if ui.button("停止共享").clicked() {
-                        self.share = None;
-                        self.qr = None
-                    }
-                } else {
-                    ui.checkbox(&mut self.with_audio, "会后允许下载系统录音");
-                    if ui.button("开始共享本场会议").clicked() {
-                        match link::Share::start(&self.notes[i], self.with_audio) {
-                            Ok(share) => {
-                                if let Ok(q) = qrcode::QrCode::new(share.code.as_bytes()) {
-                                    let img = q
-                                        .render::<image::Luma<u8>>()
-                                        .min_dimensions(320, 320)
-                                        .build();
-                                    self.qr = Some(ui.ctx().load_texture(
-                                        "pair",
-                                        egui::ColorImage::from_gray(
-                                            [img.width() as usize, img.height() as usize],
-                                            img.as_raw(),
-                                        ),
-                                        egui::TextureOptions::NEAREST,
-                                    ));
-                                }
-                                self.share = Some(share)
-                            }
-                            Err(e) => self.status = e.to_string(),
-                        }
-                    }
-                }
+                self.phone(ui);
             }
             _ => {
                 for p in self.notes[i].photos.iter().rev() {
@@ -885,9 +1247,49 @@ impl App {
                 }
             }
         }
-        if let Some((start, me)) = play {
-            if let Err(e) = self.play(start, me) {
+        if let Some((start, me, length)) = play {
+            if let Err(e) = self.play(start, me, Some(length)) {
                 self.status = e.to_string()
+            }
+        }
+    }
+    fn phone(&mut self, ui: &mut egui::Ui) {
+        let i = self.selected;
+        if let Some(share) = &self.share {
+            ui.label("在同一局域网内，用 FishMeeting 扫码同步当前会议。");
+            if let Some(tex) = &self.qr {
+                ui.image((tex.id(), Vec2::splat(260.)));
+            }
+            if ui.button("复制连接码").clicked() {
+                ui.ctx().copy_text(share.code.clone())
+            }
+            if ui.button("停止共享").clicked() {
+                self.share = None;
+                self.qr = None
+            }
+        } else {
+            ui.checkbox(&mut self.with_audio, "会后允许下载系统录音");
+            if ui.button("开始共享本场会议").clicked() {
+                match link::Share::start(&self.notes[i], self.with_audio) {
+                    Ok(share) => {
+                        if let Ok(q) = qrcode::QrCode::new(share.code.as_bytes()) {
+                            let img = q
+                                .render::<image::Luma<u8>>()
+                                .min_dimensions(320, 320)
+                                .build();
+                            self.qr = Some(ui.ctx().load_texture(
+                                "pair",
+                                egui::ColorImage::from_gray(
+                                    [img.width() as usize, img.height() as usize],
+                                    img.as_raw(),
+                                ),
+                                egui::TextureOptions::NEAREST,
+                            ));
+                        }
+                        self.share = Some(share)
+                    }
+                    Err(e) => self.status = e.to_string(),
+                }
             }
         }
     }
@@ -905,7 +1307,7 @@ fn draw_photo(ui: &mut egui::Ui, p: &Photo, images: &mut HashMap<String, Texture
     }
     if !images.contains_key(&p.id) {
         if let Some(img) = STANDARD
-            .decode(&p.jpeg)
+            .decode(p.jpeg.as_bytes())
             .ok()
             .and_then(|b| image::load_from_memory(&b).ok())
         {
@@ -938,17 +1340,25 @@ fn draw_photo(ui: &mut egui::Ui, p: &Photo, images: &mut HashMap<String, Texture
     }
 }
 impl eframe::App for App {
+    #[cfg(target_os = "macos")]
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.events(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.stop.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.status = "请先结束录音，再退出应用".into()
         }
+        #[cfg(target_os = "macos")]
+        self.desktop(ctx);
+        #[cfg(windows)]
         egui::SidePanel::left("navigation")
             .exact_width(145.)
             .show(ctx, |ui| {
                 ui.add_space(24.);
-                ui.heading("FishMeeting");
+                ui.heading(NAME);
                 ui.small(concat!("Windows · ", env!("CARGO_PKG_VERSION")));
                 ui.add_space(20.);
                 for (page, label) in [
@@ -972,8 +1382,9 @@ impl eframe::App for App {
                     }
                 }
             });
+        #[cfg(windows)]
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(16.);
+            ui.add_space(12.);
             if !self.alert.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
@@ -991,7 +1402,21 @@ impl eframe::App for App {
                 });
             }
             if !self.status.is_empty() {
-                ui.label(&self.status);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(&self.status);
+                    #[cfg(target_os = "macos")]
+                    if self.status.contains("录音")
+                        && self.status.contains("权限")
+                        && ui.link("打开隐私设置").clicked()
+                    {
+                        let _ = std::process::Command::new("open")
+                            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy")
+                            .spawn();
+                    }
+                    if ui.small_button("关闭").clicked() {
+                        self.status.clear();
+                    }
+                });
             }
             egui::ScrollArea::vertical()
                 .id_salt((self.page as usize, self.tab, self.selected))
@@ -1001,6 +1426,9 @@ impl eframe::App for App {
                     Page::Meeting => self.meeting(ui),
                     Page::Tasks => {
                         ui.heading("行动项");
+                        if self.notes.iter().all(|n| n.tasks.is_empty()) {
+                            ui.weak("还没有行动项");
+                        }
                         for n in &mut self.notes {
                             if !n.tasks.is_empty() {
                                 ui.strong(&n.title);

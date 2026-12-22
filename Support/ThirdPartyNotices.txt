@@ -1128,3 +1128,9 @@ Provider marks belong to their respective owners.
 Apache License 2.0 (see ThirdPartyLicenses/ERes2NetV2-LICENSE.txt)
 https://www.modelscope.cn/models/iic/speech_eres2netv2_sv_zh-cn_16k-common
 ONNX conversion from https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
+
+--------------------------------------------------------------------------------
+Lab260 ReDimNet2+ speaker verification
+Apache License 2.0 (see ThirdPartyLicenses/ReDimNet2Plus-LICENSE.txt)
+https://huggingface.co/lab260/redimnet2-plus
+ONNX conversion from https://huggingface.co/suprim/redimnet2-plus-onnx

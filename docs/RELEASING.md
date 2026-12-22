@@ -1,4 +1,13 @@
-# 发布 FishMeeting
+# 发布 FishMeeting for Mac
+
+正式版使用 Rust。更新 `MacRust/Cargo.toml`、`MacRust/Cargo.lock`、`MacRust/Info.plist` 与 `MacRust/RELEASE.md`，在 Apple 芯片 Mac 上运行 `MacRust/verify-parity.sh` 和 `MacRust/package.sh`。安装 dmgbuild 2.0.0 后运行 `MacRust/dmg.sh`，校验磁盘映像并从挂载的应用运行自检。
+
+推送形如 `macos-v1.21.0` 的版本标签后，GitHub Actions 会在 macOS 上构建、测试、校验并发布 DMG 与 SHA256SUMS。手动运行工作流只生成构建产物。Windows 继续使用独立的 `windows-v*` 标签。
+
+## Swift 版历史流程（已暂停）
+
+保留 Swift 源码和更新清单。Rust 发布不写入旧版 Sparkle 通道。
+
 
 正式版和测试版共用一个由 Sparkle 签名的清单。应用从 main 分支的 updates/appcast.xml 读取更新信息，下载对应 GitHub Release 的安装包。请保留旧版本及其附件。
 
