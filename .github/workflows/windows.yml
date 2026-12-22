@@ -13,6 +13,8 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 35
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: pwsh
@@ -30,13 +32,68 @@ jobs:
           restore-keys: |
             win64-v1-${{ hashFiles('Windows/Cargo.lock') }}-
             win64-v1-
+      - name: Validate package version and sources
+        id: version
+        run: |
+          $v = (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "windows-v$v") { throw 'Tag and package version differ' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          cargo fmt --check
       - name: Compile and run Windows tests
         run: |
           rustc --version
-          cargo test --release --message-format=short 2>&1 | Tee-Object -FilePath cargo.log
+          cargo test --locked --release --message-format=short 2>&1 | Tee-Object -FilePath cargo.log
           if ($LASTEXITCODE -ne 0) {
             Get-Content cargo.log | Select-Object -Last 25 | ForEach-Object { Write-Host "::error::$_" }
             exit 1
           }
-      - name: Build executable
-        run: cargo build --release
+      - name: Build app and verify runtime and model
+        run: |
+          try { .\prepare.ps1 } catch { Write-Host "::error::$_"; throw }
+      - name: Verify voice inference and home layout in extracted ZIP
+        run: |
+          try { .\package.ps1 } catch { Write-Host "::error::$_"; throw }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: Windows/target/dist/
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/windows-v')
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish verified Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="FishMeeting-$VERSION-windows-x64.zip"
+          test "$GITHUB_REF_NAME" = "windows-v$VERSION"
+          test -s "$zip"
+          sha256sum -c SHA256SUMS
+          unzip -tq "$zip"
+          cat > notes.md <<'NOTES'
+          ## Windows x64 便携版
+
+          下载下方的 ZIP，完整解压后打开 fishmeeting.exe。请保留同目录中的运行库和声纹模型。
+
+          - 录制系统声音，按需开启麦克风，支持导入录音。
+          - 配置豆包实时转写及自己的大模型，查看纪要、问答和行动项。
+          - 选择演示窗口记录画面，在本地登记说话人声纹。
+
+          适用于 Windows 11 x64。此版本未做 Windows 代码签名。已通过 Windows 自动构建、单元测试、解压后声纹推理与首页布局自检。真实音频设备、屏幕捕获和在线服务尚未在 Windows 真机上验证。
+
+          [Windows 使用指南](https://github.com/Tauh8/FishMeeting/blob/main/Windows/README.md) · [下载 Mac 版](https://github.com/Tauh8/FishMeeting/releases/latest)
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "$zip" SHA256SUMS --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest=false --title "FishMeeting $VERSION · Windows x64" --notes-file notes.md

@@ -81,6 +81,21 @@ struct App {
     voices: voice::Voices,
 }
 fn main() -> eframe::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
+        // Exercise the packaged EXE, model, and home layout without capturing user audio.
+        if voice::self_test().is_err() {
+            std::process::exit(21);
+        }
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx);
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.home(ui));
+        });
+        if app.mic || output.shapes.is_empty() {
+            std::process::exit(22);
+        }
+        return Ok(());
+    }
     let icon = eframe::icon_data::from_png_bytes(include_bytes!(
         "../../Support/Brand/FishMeeting-Icon.png"
     ))
@@ -934,6 +949,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.add_space(24.);
                 ui.heading("FishMeeting");
+                ui.small(concat!("Windows · ", env!("CARGO_PKG_VERSION")));
                 ui.add_space(20.);
                 for (page, label) in [
                     (Page::Home, "会议库"),

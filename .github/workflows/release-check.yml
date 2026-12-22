@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
+    if: startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

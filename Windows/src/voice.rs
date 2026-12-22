@@ -41,6 +41,16 @@ fn vector(session: &mut Session, key: &str, l: &Line) -> Result<Vec<f32>> {
             && samples.iter().map(|v| v * v).sum::<f32>() > samples.len() as f32 * 0.000001,
         "没有足够的语音"
     );
+    embedding(session, samples)
+}
+
+pub fn self_test() -> Result<()> {
+    let samples = (0..48000).map(|i| (i as f32 * 0.09).sin() * 0.2).collect();
+    embedding(&mut model()?, samples)?;
+    Ok(())
+}
+
+fn embedding(session: &mut Session, samples: Vec<f32>) -> Result<Vec<f32>> {
     let tensor = Tensor::from_array(([1usize, samples.len()], samples.into_boxed_slice()))?;
     let out = session.run(ort::inputs![tensor])?;
     let (_, v) = out["embeddings"].try_extract_tensor::<f32>()?;
