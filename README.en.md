@@ -5,11 +5,11 @@
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Mac</strong></a> ·
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Windows x64</strong></a> ·
-  <a href="MacRust/README.md">Guide (Chinese)</a> ·
+  <a href="Desktop/README.md">Guide (Chinese)</a> ·
   <a href="README.md">中文说明</a>
 </p>
 
-**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. The Rust app reads your original meeting library directly. It brings in older Rust recordings on first launch. On the same Mac, both editions share dictionaries, voice profiles and compatible model settings.
+**One meeting assistant for Mac and Windows.** Both platforms share the interface, transcription, minutes, dictionary and voice matching. Meetings and settings stay on each device. [Upgrade guide](Desktop/README.md) · [Retired clients and tests](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)
 
 ## Follow the discussion
 
@@ -29,13 +29,13 @@ Ask when an assignment is due and jump to the relevant line. Select a presentati
 
 ![Meeting questions with references](docs/meeting-qa.gif)
 
-Demos use fictional meetings and an earlier interface. See the [Mac guide](MacRust/README.md) for current controls.
+Demos use fictional meetings and an earlier interface. See the [desktop guide](Desktop/README.md) for current controls.
 
 ## Install on Windows
 
 Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/latest). Extract the entire folder and open fishmeeting.exe. Keep the bundled voice model and DLLs next to the executable.
 
-This build targets Windows 11 x64. The screenshots above show the Mac app. See the [Windows guide in Chinese](Windows/README.md) for features and setup.
+Requires Windows 11 x64. Quit the older version before upgrading. Extract to a fresh directory and open the app to import existing data.
 
 ## Install on Mac
 
@@ -68,17 +68,17 @@ Open FishMeeting again from Applications. `No such xattr` means the attribute is
 
 In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. If you already set these up in the Swift app, the Mac app picks them up automatically.
 
-Meetings and dictionaries live in `~/FishMeeting`. Voice profiles and plaintext API keys are in `~/Library/Application Support/FishMeeting`. Keep this directory and the old Rust settings backup private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
+On Mac, meetings and dictionaries live in `~/FishMeeting`. Voice profiles and credentials live in `~/Library/Application Support/FishMeeting`. Windows stores data in `%LOCALAPPDATA%\FishMeeting`. Keep plaintext API keys and settings backups private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
 
 ## Updates and builds
 
-Install this upgrade manually if using Rust 1.21.0 or earlier. Sparkle 2 checks the signed Rust feed at launch and hourly. Settings → General lets you check manually, download in the background or opt into beta releases. With the Xcode command line tools and Rust 1.97.1 installed, run the following commands from the repository root.
+Both apps check for updates at launch and hourly. Windows links to the new ZIP. Mac supports background downloads, beta versions and signed updates via Sparkle 2. See [build instructions](docs/RELEASING.md) for Windows. On Apple silicon with the Xcode command line tools and Rust 1.97.1 installed, run the following commands from the repository root.
 
 ```sh
-MacRust/package.sh
+Desktop/package.sh
 open build/macos-rust/FishMeeting.app
 ```
 
-[Backend comparison](MacRust/PARITY.md) · [Windows source](Windows) · [License](LICENSE) · [Third-party notices](Support/ThirdPartyNotices.txt)
+[Desktop source](Desktop) · [Architecture and tests](docs/ARCHITECTURE.md) · [License](LICENSE) · [Third-party notices](Support/ThirdPartyNotices.txt)
 
 FishMeeting builds on [JustSaid](https://github.com/bigbobro/JustSaid-public).

@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [codex/unified-desktop, main]
+    branches: [main]
     tags: ['desktop-v*']
     paths: ['Desktop/**', 'Support/**', '.github/workflows/desktop.yml', 'Scripts/dmg-*']
   pull_request:

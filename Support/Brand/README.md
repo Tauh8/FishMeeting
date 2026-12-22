@@ -2,7 +2,7 @@
 
 ![FishMeeting 应用图标](FishMeeting-Icon.png)
 
-[透明标志](FishMeeting.png) 使用内置 imagegen 生成。应用图标由 Scripts/companion-icon.swift 将透明标志绘制在 macOS 圆角底板上。菜单栏另用 AppKit 绘制单色鱼形，保留录制、暂停和标记回执。
+[透明标志](FishMeeting.png) 和[应用图标](FishMeeting-Icon.png) 供两端共用。
 
 ## 视觉规范
 

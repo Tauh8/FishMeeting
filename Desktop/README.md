@@ -1,12 +1,15 @@
-# FishMeeting · macOS 正式版
+# FishMeeting · 桌面版
 
-macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版共享部分录音、转写、声纹和手机连接代码。macOS 通过 Rust 绑定调用 Core Audio 与 ScreenCaptureKit。声纹推理随包提供 ONNX Runtime 原生库和 ReDimNet2+ 模型。无需启动原版应用。
+Mac 和 Windows 共用 Rust 桌面应用与会议助手。两个安装包均附带 ReDimNet2+ 声纹模型和 ONNX Runtime。
 
 ## 安装与切换
 
-从 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 DMG，按图示拖入「应用程序」。适用于 Apple 芯片和 macOS 15 及以上版本。首次打开请参见[安装说明](../Support/安装说明.txt)。
+从 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 下载与你的电脑匹配的安装包。升级前请先结束录制并退出旧程序。
 
-旧 Swift 版已暂停维护，源码和[安装包](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)仍保留。安装前先结束录制并退出旧应用。打开 Rust 版即可查看历史会议。使用 Rust 1.21.0 或开发版的用户需手动安装这次升级。
+- **Windows 11 x64**　完整解压 ZIP 到新文件夹，打开 `fishmeeting.exe`，保留旁边的模型与 DLL。
+- **macOS 15 及以上，Apple 芯片**　打开 DMG，拖入「应用程序」。首次打开请参见[安装说明](../Support/安装说明.txt)。
+
+首次打开将读取本机已有会议、词典、声纹和兼容的服务配置。两台电脑间不会自动同步。旧版 Swift 和两套独立 Rust 客户端已[归档](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)。
 
 ## 第一次使用
 
@@ -17,7 +20,7 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 ## 使用邀请码
 
-在「模型与服务」粘贴与安装包对应的完整 `FM2-` 邀请码，点「启用」。未配置转写时，首页也有「使用邀请码」入口。旧版 `FM1-` 码仅适用于旧安装包。
+公开版不包含私人模型配置。若收到专用邀请版，在「模型与服务」粘贴与安装包对应的完整 `FM2-` 邀请码，点「启用」。
 
 默认只在本次运行期间生效。在个人电脑上可勾选「在这台电脑上记住授权」，应用只缓存这份配置的加密授权。点击「退出邀请」清除授权并恢复自己的模型。[制作邀请版安装包](INVITATIONS.md)
 
@@ -45,18 +48,20 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 ## 数据与排查
 
-两版共用 `~/FishMeeting/meetings`。Rust 会直接读取原有会议，首次启动时将旧 Rust 目录中的会议按编号合并。发生冲突时，原文件保留在原位置。请避免同时用两版编辑同一场会议。每场会议文件夹中的 rust-state.json 保存 Rust 的精细时间、图文排版等信息，备份时请保留整份会议文件夹。
+**Windows**　数据目录为 `%LOCALAPPDATA%\FishMeeting`。旧版 `Meetings` 中的会议按编号迁入 `Library\meetings`，已有同名目录时保留原目录。词典在 `Library`，声纹在 `Voiceprints`。个人 API 密钥以明文保存在 `Credentials\providers.json`。请勿分享此目录或 `settings.before-shared.json` 备份。
+
+**Mac**　沿用 `~/FishMeeting/meetings`，首次启动时将旧 Rust 目录中的会议按编号合并。发生冲突时，原文件保留在原位置。请避免同时用两版编辑同一场会议。备份时请保留整份会议文件夹。
 
 通用词典在 `~/FishMeeting/词典.txt`，项目词典在 `~/FishMeeting/项目词典`。两版直接读写相同的词条、别名和已忽略的建议。声纹保存在 `~/Library/Application Support/FishMeeting/Voiceprints`。旧 Rust 版的新增词条与声纹会在首次启动时合并，同名但无法确认是同一人的声纹单独保留。
 
 模型选择和语音参数共用原版的 macOS 偏好设置。API 密钥以明文存放在 `~/Library/Application Support/FishMeeting/Credentials/providers.json`。首次合并会优先使用已配置的 Swift 服务，用旧 Rust 版的设置补充空缺。Rust 专用偏好仍在 `~/Library/Application Support/fishmeeting-rust`，其中的 `settings.before-shared.json` 是首次合并前的备份，也可能含有密钥，请勿分享。切换应用前请先退出另一版。Windows 的本地数据不会自动同步到 Mac。
 
-在「设置 → 通用 → 软件更新」中可手动检查更新、选择后台下载或启用测试版。应用启动时及每小时检查更新。右下角可以选择立即更新、明天提醒或退出时安装。下载期间可以取消。Sparkle 2 会校验清单和安装包签名。
+**更新**　两端启动时及使用期间每小时检查，可在「设置 → 通用 → 软件更新」手动检查。Windows 在提示后下载 ZIP，退出旧版并完整解压更新。Mac 使用 Sparkle 2 校验清单与安装包签名，支持后台下载、测试版、取消下载和退出时安装。
 
 每轨 WAV 录音约占 115 MB/小时。转写异常时可用「查看详情」打开诊断日志的位置。`Diagnostics` 下保留两份各不超过 1 MiB 的实时识别日志，记录错误分类、重连和时间统计，省略发言内容、密钥、原始音频和声纹。
 
-[查看与 Swift 版的核对范围及已知差异](PARITY.md)。在仓库根目录运行 `MacRust/verify-parity.sh` 可复查。
+[架构与自动化测试](../docs/ARCHITECTURE.md) · [双端构建与发布](../docs/RELEASING.md)
 
 ## 构建
 
-安装 Xcode 命令行工具及 rustup 工具链 1.97.1，在仓库根目录执行 `MacRust/package.sh`。脚本优先使用已有模型和运行库，缺失时下载并验证 SHA-256，运行测试、构建和签名自检，输出 `build/macos-rust/FishMeeting.app`。软件包采用 ad hoc 签名。可设置 RUSTUP_TOOLCHAIN 覆盖工具链版本。
+Windows 在 `Desktop` 下依次执行 `.\prepare.ps1`、`.\package.ps1`。Mac 安装 Xcode 命令行工具及 Rust 1.97.1 后，在仓库根目录执行 `Desktop/package.sh`，得到 `build/macos-rust/FishMeeting.app`。

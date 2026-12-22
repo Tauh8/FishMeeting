@@ -5,11 +5,11 @@
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>免费下载 Mac 版</strong></a>　·
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>下载 Windows x64 版</strong></a> ·
-  <a href="MacRust/README.md">使用指南</a>　·
+  <a href="Desktop/README.md">使用指南</a>　·
   <a href="README.en.md">English</a>
 </p>
 
-**Mac 正式版已切换到 Rust。** Swift 版暂停维护，[原版 1.19.0](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)、[源码](Sources)和[使用说明](使用说明.md)继续保留。Rust 版直接沿用这台 Mac 上的会议库、通用和项目词典、声纹及兼容的模型配置。首次切换请先看[安装与切换](MacRust/README.md#安装与切换)。
+**在 Mac 和 Windows 上用同一套会议助手。** 两端共用界面、实时转写、图文纪要、词典与声纹库。换电脑时，会议和配置仍留在原设备。已有用户可查看[升级说明](Desktop/README.md#安装与切换) · [旧版源码与测试归档](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)。
 
 ## 会开到哪，纪要写到哪。
 
@@ -41,13 +41,13 @@
 
 ![回听并为说话人指定姓名](docs/speaker-names.gif)
 
-演示使用虚构内容和早期版本界面。当前操作请参见 [Mac 使用指南](MacRust/README.md)。
+演示使用虚构内容和早期版本界面。当前操作请参见 [桌面版使用指南](Desktop/README.md)。
 
 ## 在 Windows 上安装
 
 在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 ZIP，完整解压后双击 fishmeeting.exe。声纹模型和运行库随包提供，请保留在程序旁边。
 
-适用于 Windows 11 x64。首次使用请先配置豆包语音与大模型。Windows 版的界面和功能与上方 Mac 演示有差异，详见 [Windows 使用指南](Windows/README.md)。
+适用于 Windows 11 x64。升级前先退出旧程序，解压到新目录，首次启动会自动读取本机旧版数据。详见[桌面版使用指南](Desktop/README.md)。
 
 ## 在 Mac 上安装
 
@@ -80,19 +80,19 @@ codesign --verify --deep --strict /Applications/FishMeeting.app && xattr -d com.
 
 在「设置 → 模型与服务」中配置豆包实时转写、录音文件识别及纪要朗读。为会中快总结、慢总结、会议助手和终稿选择 DeepSeek 或其他 OpenAI 兼容服务。在 Swift 版配过的兼容服务会自动生效，无需再次输入密钥。
 
-会议和词典保存在 `~/FishMeeting`，声纹和明文密钥保存在 `~/Library/Application Support/FishMeeting`。请妥善保管凭据文件和[旧配置备份](MacRust/README.md#数据与排查)。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
+Mac 的会议和词典保存在 `~/FishMeeting`，声纹和密钥在 `~/Library/Application Support/FishMeeting`。Windows 数据保存在 `%LOCALAPPDATA%\FishMeeting`。个人 API 密钥以明文保存，请妥善保管[配置和备份](Desktop/README.md#数据与排查)。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
 
 ## 更新与构建
 
-Rust 版通过 Sparkle 2 检查 GitHub Releases，启动时和使用期间每小时检查更新。在「设置 → 通用」可启用后台下载、接收测试版或手动检查更新。Swift 版保持原更新通道。
+两端启动时及使用期间每小时检查更新。Mac 通过 Sparkle 2 校验并安装更新，可在「设置 → 通用」启用后台下载和测试版。Windows 收到提醒后，前往同一发布页下载并完整解压新版 ZIP。
 
-安装 Xcode 命令行工具和 Rust 1.97.1 后，在仓库根目录执行以下命令。
+在 Windows 上请按[构建指南](docs/RELEASING.md)打包。在 Apple 芯片 Mac 上安装 Xcode 命令行工具和 Rust 1.97.1 后，在仓库根目录执行以下命令。
 
 ```sh
-MacRust/package.sh
+Desktop/package.sh
 open build/macos-rust/FishMeeting.app
 ```
 
-[后端对照记录](MacRust/PARITY.md) · [构建与发布](docs/RELEASING.md) · [Windows 源码](Windows)
+[桌面源码](Desktop) · [架构与测试](docs/ARCHITECTURE.md) · [构建与发布](docs/RELEASING.md)
 
 FishMeeting 基于 [JustSaid](https://github.com/bigbobro/JustSaid-public) 开发。保留[原始许可](LICENSE)和[第三方声明](Support/ThirdPartyNotices.txt)。
