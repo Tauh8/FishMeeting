@@ -1,0 +1,84 @@
+name: Desktop
+on:
+  push:
+    branches: [codex/unified-desktop, main]
+    tags: ['desktop-v*']
+    paths: ['Desktop/**', 'Support/**', '.github/workflows/desktop.yml', 'Scripts/dmg-*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            asset: windows-x64
+          - os: macos-15
+            asset: macos-arm64
+    name: Test and package ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: Desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            Desktop/target/release
+            Desktop/target/assets
+          key: desktop-v2-${{ matrix.asset }}-${{ hashFiles('Desktop/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            desktop-v2-${{ matrix.asset }}-${{ hashFiles('Desktop/Cargo.lock') }}-
+            desktop-v2-${{ matrix.asset }}-
+      - name: Check public build and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -s src/invite/profile.fm
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then test "$GITHUB_REF_NAME" = "desktop-v$v"; fi
+          rustc --version
+          cargo fmt --check
+      - name: Run shared tests and end-to-end scenarios
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --message-format=short 2>&1 | tee cargo.log || { tail -40 cargo.log | while IFS= read -r l; do echo "::error::$l"; done; exit 1; }
+      - name: Build and test extracted Windows ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try { .\prepare.ps1; .\package.ps1 } catch { Write-Host "::error::$_"; throw }
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.12'
+      - name: Build and test mounted DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'dmgbuild==2.0.0'
+          RUSTUP_TOOLCHAIN=stable ./package.sh
+          ./dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            Desktop/target/dist/*
+            build/releases/desktop-v*/*.dmg
+            build/releases/desktop-v*/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
