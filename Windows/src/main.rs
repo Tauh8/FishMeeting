@@ -41,6 +41,9 @@ mod service;
 #[path = "../../MacRust/src/session.rs"]
 mod session;
 #[cfg(target_os = "macos")]
+#[path = "../../MacRust/src/shared.rs"]
+mod shared;
+#[cfg(target_os = "macos")]
 #[path = "../../MacRust/src/speech.rs"]
 mod speech;
 #[cfg(target_os = "macos")]
@@ -112,6 +115,8 @@ struct App {
     notes: Vec<Note>,
     selected: usize,
     config: Config,
+    #[cfg(target_os = "macos")]
+    preferences: shared::Preferences,
     page: Page,
     title: String,
     project: String,
@@ -170,6 +175,17 @@ struct App {
     clock: session::Clock,
 }
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--prepare-shared-settings")
+    {
+        if let Err(e) = shared::Preferences::verify() {
+            eprintln!("无法读取共享设置。{e}");
+            std::process::exit(25)
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if std::env::args_os()
         .nth(1)
@@ -253,6 +269,9 @@ impl App {
         #[cfg(target_os = "macos")]
         desktop::setup(ctx, &mut style);
         ctx.set_style(style);
+        #[cfg(target_os = "macos")]
+        let (preferences, config, initial_status) = shared::Preferences::open();
+        #[cfg(windows)]
         let config = std::fs::read(root().join("settings.json"))
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
@@ -294,7 +313,12 @@ impl App {
             mic: false,
             stop: None,
             stopping: false,
+            #[cfg(windows)]
             status: String::new(),
+            #[cfg(target_os = "macos")]
+            preferences,
+            #[cfg(target_os = "macos")]
+            status: initial_status,
             drafts: Default::default(),
             tx,
             rx,
@@ -1390,7 +1414,9 @@ impl eframe::App for App {
             match rx.try_recv() {
                 Ok(loaded) => {
                     self.notes = loaded.notes;
-                    self.status = loaded.notice;
+                    if !loaded.notice.is_empty() {
+                        self.status = loaded.notice;
+                    }
                     self.library_loading = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {

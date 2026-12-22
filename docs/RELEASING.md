@@ -1,12 +1,12 @@
-# 发布 FishMeeting for Mac
+# 发布 FishMeeting
 
-正式版使用 Rust。更新 `MacRust/Cargo.toml`、`MacRust/Cargo.lock`、`MacRust/Info.plist` 与 `MacRust/RELEASE.md`，在 Apple 芯片 Mac 上运行 `MacRust/verify-parity.sh` 和 `MacRust/package.sh`。安装 dmgbuild 2.0.0 后运行 `MacRust/dmg.sh`，校验磁盘映像并从挂载的应用运行自检。
+## macOS 和 Windows 共用一个 Release
 
-推送形如 `macos-v1.22.0` 的版本标签后，GitHub Actions 会独立构建、测试并保存验证产物。正式更新使用本机已验证的安装包。请勿把签名私钥上传到仓库。
-
-1. 在受信任的发布 Mac 上执行 `python3 MacRust/sign-release.py --publish`，用钥匙串签名后通过 GitHub CLI 发布。如果使用网页，去掉 `--publish`，将输出目录中的 DMG、SHA256SUMS 和 macos-rust.xml 一并上传。测试版使用 `x.y.z-beta.n` 版本号并标记为预发布。
-2. 重新下载公开文件，比对 SHA256SUMS 和本地签名产物。确认一致后，把已签名的 macos-rust.xml 原样复制到 `updates/macos-rust.xml`，单独提交并推到 main。
-3. 用正式包的 `Contents/MacOS/fishmeeting-rust --check-update` 验证线上清单。Windows 继续使用独立的 `windows-v*` 标签。
+1. 同步两端 Cargo.toml、Cargo.lock、MacRust/Info.plist 的版本号，递增 CFBundleVersion。更新 MacRust/RELEASE.md。在 codex/windows-release 分支验证 Windows 构建。
+2. 在 Apple 芯片 Mac 上运行 `MacRust/verify-parity.sh`、`MacRust/package.sh` 和 `MacRust/dmg.sh`。将通过验证的提交推到 main，创建一个 `desktop-vX.Y.Z` 标签并推送。两端的 GitHub Actions 都监听这个标签。
+3. Windows 任务重新编译、测试并解压自检。校验通过后，工作流在 GitHub 上创建草稿并上传 ZIP 和 SHA256SUMS-windows。Mac 云端任务只验证构建，本地保留签名私钥。
+4. 两端通过后，在发布 Mac 上运行 `python3 MacRust/sign-release.py --publish`。脚本检查草稿和 Windows 附件，签名并上传 DMG、SHA256SUMS、macos-rust.xml，最后发布同一份 Release。也可省略 --publish 并将这三个文件上传至已有草稿再发布。测试版使用 X.Y.Z-beta.n 并标记为预发布。
+5. 重新下载两端安装包和清单，核对 SHA-256 及 Sparkle 签名。确认一致后把签名的 macos-rust.xml 原样复制到 `updates/macos-rust.xml`，单独提交并推到 main。用正式包的 `Contents/MacOS/fishmeeting-rust --check-update` 验证线上清单。
 
 ## Swift 版历史流程（已暂停）
 
@@ -53,9 +53,3 @@ git push origin main
 ~~~
 
 请自行准备 release-notes.md，并写明 SHA-256、首次安装步骤与已知限制。不要手工整理已签名 XML、替换已经发布的 DMG、重用已发布的构建号或覆盖现有签名密钥。App 内自动更新验签失败时请发布修复版。
-
-## Windows x64
-
-Windows 使用单独的标签 windows-vX.Y.Z，版本来自 Windows/Cargo.toml。提交前同步更新 Windows/Cargo.lock，执行 cargo fmt --check。先在 codex/windows-release 分支上构建，确认 Windows 测试和解压后自检成功，再将同一提交合并到 main 并推送对应的版本标签。
-
-Windows x64 工作流会在 Windows 上重新构建、测试、打包，在独立的发布任务里校验 SHA-256 和 ZIP 完整性。只有推送标签才会创建 Release。发布后更新中英文 README 的 Windows 链接。Mac 最新版链接和 Sparkle 清单保持独立。

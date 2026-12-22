@@ -10,7 +10,7 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 ## 第一次使用
 
-1. 在「设置 → 模型与服务」中点「从 FishMeeting 导入」，核对豆包实时转写、录音文件识别、朗读及纪要模型后点「保存设置」。也可以手动配置 OpenAI 兼容服务。实时转写密钥留空时仅录音。会中快总结、慢总结和会议助手可以各选一个模型。
+1. 已经用过 Swift 版的用户可直接开始记录。豆包语音和 OpenAI 兼容模型会自动沿用。新用户可在「设置 → 模型与服务」中配置。实时转写密钥留空时仅录音。会中快总结、慢总结和会议助手可以各选一个模型。
 2. 播放一段有讲话的音频，点击「开始记录」，按系统弹窗授权。左栏可查看电脑声音的音量。麦克风默认关闭，按场次启用。
 3. 需要记录幻灯片时，先在首页「会议画面」中选择窗口。开启图文纪要需要支持图片输入的模型和「向纪要模型发送所选窗口的截图」选项。
 4. 结束后在「完整转写」中点击时间戳回听，点说话人进行命名或登记声纹。
@@ -41,7 +41,9 @@ macOS 15 以上。应用界面和业务逻辑由 Rust 编写，与 Windows 版�
 
 两版共用 `~/FishMeeting/meetings`。Rust 会直接读取原有会议，首次启动时将旧 Rust 目录中的会议按编号合并。发生冲突时，原文件保留在原位置。请避免同时用两版编辑同一场会议。每场会议文件夹中的 rust-state.json 保存 Rust 的精细时间、图文排版等信息，备份时请保留整份会议文件夹。
 
-词典、声纹和设置仍保存在 `~/Library/Application Support/fishmeeting-rust`。模型密钥以明文写入 settings.json。
+通用词典在 `~/FishMeeting/词典.txt`，项目词典在 `~/FishMeeting/项目词典`。两版直接读写相同的词条、别名和已忽略的建议。声纹保存在 `~/Library/Application Support/FishMeeting/Voiceprints`。旧 Rust 版的新增词条与声纹会在首次启动时合并，同名但无法确认是同一人的声纹单独保留。
+
+模型选择和语音参数共用原版的 macOS 偏好设置。API 密钥以明文存放在 `~/Library/Application Support/FishMeeting/Credentials/providers.json`。首次合并会优先使用已配置的 Swift 服务，用旧 Rust 版的设置补充空缺。Rust 专用偏好仍在 `~/Library/Application Support/fishmeeting-rust`，其中的 `settings.before-shared.json` 是首次合并前的备份，也可能含有密钥，请勿分享。切换应用前请先退出另一版。Windows 的本地数据不会自动同步到 Mac。
 
 在「设置 → 通用 → 软件更新」中可手动检查更新、选择后台下载或启用测试版。应用启动时及每小时检查更新。右下角可以选择立即更新、明天提醒或退出时安装。下载期间可以取消。Sparkle 2 会校验清单和安装包签名。
 

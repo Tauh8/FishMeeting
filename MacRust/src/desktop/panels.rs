@@ -82,20 +82,7 @@ impl App {
             1 => {
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        title(ui, "waveform", "实时转写与录音导入");
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .button(label("从 FishMeeting 导入", 13., true, BLUE))
-                                .clicked()
-                            {
-                                self.status = match providers::import(&mut self.config) {
-                                    Ok(()) => "已读取配置，点击「保存设置」在此版本保留。".into(),
-                                    Err(e) => e.to_string(),
-                                };
-                            }
-                        });
-                    });
+                    title(ui, "waveform", "实时转写与录音导入");
                     setting(
                         ui,
                         "豆包语音 API Key",
@@ -431,18 +418,6 @@ impl App {
                     }
                     Dialog::Model => {
                         let draft = &mut self.mac.model_draft;
-                        if ui
-                            .button(label("从 FishMeeting 导入", 13., true, BLUE))
-                            .clicked()
-                        {
-                            match providers::import(draft) {
-                                Err(e) => self.mac.input = e.to_string(),
-                                Ok(()) => {
-                                    *draft = draft.for_lane("chat");
-                                    self.mac.input.clear();
-                                }
-                            }
-                        }
                         address(ui, &mut draft.base, &mut draft.key);
                         setting(ui, "模型名称", &mut draft.model, false, "输入模型 ID");
                         setting(ui, "模型 API Key", &mut draft.key, true, "输入模型密钥");

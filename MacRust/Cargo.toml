@@ -1,10 +1,11 @@
 [package]
 name = "fishmeeting-rust"
-version = "1.22.0"
+version = "1.23.0"
 edition = "2021"
 publish = false
 
 [dependencies]
+unicode-normalization = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 sha2 = "0.10"
 libc = "0.2"

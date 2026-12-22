@@ -1,17 +1,16 @@
-## 一个会议库，继续上次的工作
+## 在同一页下载 Mac 和 Windows 版
 
-Rust 版现在直接打开原来的 Mac 会议库。打开会议库就能查找已有项目、转写、纪要和演示画面，点击时间戳回听原录音。Rust 1.21.0 和开发版的会议会在首次启动时自动并入。同名会议按编号区分，编号冲突时保留原文件并提示。
+| 系统 | 下载文件 | 安装 |
+| --- | --- | --- |
+| macOS 15 及以上，Apple 芯片 | [FishMeeting-1.23.0-arm64.dmg](https://github.com/Tauh8/FishMeeting/releases/download/desktop-v1.23.0/FishMeeting-1.23.0-arm64.dmg) | 打开磁盘映像，将 FishMeeting 拖入「应用程序」 |
+| Windows 11 x64 | [FishMeeting-1.23.0-windows-x64.zip](https://github.com/Tauh8/FishMeeting/releases/download/desktop-v1.23.0/FishMeeting-1.23.0-windows-x64.zip) | 完整解压，双击 fishmeeting.exe，保留同目录的模型和 DLL |
 
-## 自动更新
+## 换到 Mac Rust 版，接着上次的工作
 
-启动时及使用期间每小时检查一次更新。发现新版本后，右下角会出现提示。可以立即更新、明天提醒、取消下载，或在退出时安装。录音和纪要任务进行时会暂缓重启。
+- 打开原会议库，直接沿用通用词典、项目词典、别名和已忽略的建议。
+- 已登记的 ReDimNet2+ 声纹继续用于识别。旧 Rust 版新增的词条和声纹会自动合并。
+- 沿用豆包实时转写、录音文件识别和朗读设置，以及 DeepSeek 等 OpenAI 兼容服务的模型与密钥。无需手动导入。
 
-在「设置 → 通用 → 软件更新」中可手动检查，或选择后台下载和接收测试版。更新清单和安装包均通过 Sparkle 2 验证签名。
+切换前请结束录制并退出旧应用。Mac Rust 1.22.0 可通过「设置 → 通用 → 软件更新」升级。首次安装请看 [Mac 安装说明](https://github.com/Tauh8/FishMeeting/blob/desktop-v1.23.0/Support/安装说明.txt)。Mac 和 Windows 分别保留本机数据。
 
-## 安装
-
-适用于 Apple 芯片和 macOS 15 及以上。请先结束录制并退出旧应用，下载 **FishMeeting-1.22.0-arm64.dmg**，将 FishMeeting 拖入「应用程序」。此前的 Rust 版需要手动安装这一次，后续版本可自动更新。Swift 版仍暂停维护，原安装包和源码保留。
-
-会议保存在 `~/FishMeeting/meetings`。词典、声纹和模型偏好沿用 Rust 版配置。应用使用本机签名，未经 Apple 公证。首次打开请参阅[安装说明](https://github.com/Tauh8/FishMeeting/blob/main/Support/安装说明.txt)。
-
-[使用指南](https://github.com/Tauh8/FishMeeting/blob/main/MacRust/README.md) · [Windows x64 下载](https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0)
+[Mac 使用指南](https://github.com/Tauh8/FishMeeting/blob/desktop-v1.23.0/MacRust/README.md) · [Windows 使用指南](https://github.com/Tauh8/FishMeeting/blob/desktop-v1.23.0/Windows/README.md)

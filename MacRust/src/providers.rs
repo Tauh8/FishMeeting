@@ -1,52 +1,82 @@
 use crate::model::*;
 use anyhow::{ensure, Context, Result};
-use objc2::AnyThread;
-use objc2_foundation::{ns_string, NSUserDefaults};
 use serde_json::Value;
 
-// Read the selected channels only on explicit import. Never persist keys in the
-// bundle, log them, or send an existing key to an unrelated custom endpoint.
-pub fn import(config: &mut Config) -> Result<()> {
-    let defaults = NSUserDefaults::initWithSuiteName(
-        NSUserDefaults::alloc(),
-        Some(ns_string!("local.fishmeeting.meeting-companion")),
+pub fn compatible(p: &Value) -> bool {
+    matches!(
+        p.as_str(),
+        Some(
+            "deepseek"
+                | "openai"
+                | "openai-compatible"
+                | "custom-openai-compatible"
+                | "volcengine-ark"
+                | "qwen"
+                | "moonshot"
+                | "kimi"
+                | "glm"
+                | "gemini"
+                | "siliconflow"
+                | "openrouter"
+                | "xai"
+        )
     )
-    .context("无法读取 FishMeeting 设置")?;
-    let data = defaults
-        .dataForKey(ns_string!("provider-configuration"))
-        .context("未找到原版模型配置")?;
-    let keys = std::fs::read(
-        root()
-            .parent()
-            .unwrap()
-            .join("FishMeeting/Credentials/providers.json"),
-    )
-    .context("未找到原版服务密钥")?;
-    let channels: Value = serde_json::from_slice(&data.to_vec())?;
-    let store: Value = serde_json::from_slice(&keys)?;
-    apply(config, &channels, &store)?;
-    if let Some(live) = defaults
-        .dataForKey(ns_string!("fishmeeting.doubao.live.v1"))
-        .and_then(|d| serde_json::from_slice(&d.to_vec()).ok())
-    {
-        config.live_asr = live;
-    }
-    if let Some(file) = defaults
-        .dataForKey(ns_string!("fishmeeting.doubao.file.v1"))
-        .and_then(|d| serde_json::from_slice(&d.to_vec()).ok())
-    {
-        config.file_asr = file;
-    }
-    crate::speech::import_options(&defaults, &store, &mut config.tts);
-    Ok(())
 }
 
-fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
+// Older Swift channels may still reference an account scoped by role, service
+// and endpoint. Don't carry those secrets over to a changed endpoint.
+fn channel_key<'a>(store: &'a Value, channel: &Value, slot: &str, reference: &str) -> &'a str {
+    use sha2::{Digest, Sha256};
+    let value = |k: &str| store["values"][k].as_str();
+    let primary = format!("{reference}.apiKey");
+    if let Some(v) = value(&primary) {
+        return v;
+    }
+    if store["removedAccounts"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|s| s == &primary))
+    {
+        return "";
+    }
+    let role = match slot {
+        "slow" | "chat" => "liveSummaryLLM",
+        s => s,
+    };
+    let provider = channel["providerID"].as_str().unwrap_or_default();
+    let base = channel["baseURL"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches('/')
+        .to_lowercase();
+    let scope = if base.is_empty() {
+        "vendor".into()
+    } else {
+        format!("{:x}", Sha256::digest(base.as_bytes()))[..16].to_owned()
+    };
+    if let Some(legacy) = channel["legacySecretAccountBase"].as_str() {
+        let Some((old_role, _)) = legacy.split_once('.') else {
+            return "";
+        };
+        if (old_role == role
+            || (matches!(role, "minutesLLM" | "liveSummaryLLM")
+                && matches!(old_role, "minutesLLM" | "liveSummaryLLM")))
+            && legacy == format!("{old_role}.{provider}.{scope}")
+        {
+            if let Some(v) = value(&format!("{legacy}.apiKey")) {
+                return v;
+            }
+        }
+    }
+    value(&format!("{role}.{provider}.{scope}.apiKey")).unwrap_or_default()
+}
+
+pub(crate) fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
     let channels = data["channels"].as_array().context("未找到服务商")?;
     let roles = data["roleSelections"]
         .as_array()
         .context("未找到默认模型")?;
-    let mut imported = false;
+
     let mut imported_minutes = false;
     let slots = roles
         .iter()
@@ -69,39 +99,17 @@ fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
         if reference != format!("channel.{channel_id}") {
             continue;
         }
-        let Some(key) = store["values"][format!("{reference}.apiKey")]
-            .as_str()
-            .filter(|k| !k.trim().is_empty())
-        else {
-            continue;
-        };
+        let key = channel_key(store, channel, slot, reference);
         match (Some(slot), channel["providerID"].as_str()) {
             (Some("batchASR"), Some("volcengine-doubao-asr")) => {
                 config.file_key = key.into();
-                imported = true;
             }
             (Some("liveTranscriber"), Some("volcengine-doubao-realtime")) => {
                 config.speech = key.into();
-                imported = true;
             }
-            (
-                Some("minutesLLM" | "liveSummaryLLM" | "chat" | "slow"),
-                Some(
-                    "deepseek"
-                    | "openai"
-                    | "openai-compatible"
-                    | "custom-openai-compatible"
-                    | "volcengine-ark"
-                    | "qwen"
-                    | "moonshot"
-                    | "kimi"
-                    | "glm"
-                    | "gemini"
-                    | "siliconflow"
-                    | "openrouter"
-                    | "xai",
-                ),
-            ) => {
+            (Some("minutesLLM" | "liveSummaryLLM" | "chat" | "slow"), Some(p))
+                if compatible(&Value::from(p)) =>
+            {
                 let Some(base) = channel["baseURL"].as_str().filter(|s| !s.trim().is_empty())
                 else {
                     continue;
@@ -117,7 +125,7 @@ fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
                 let test = Config {
                     base: route.base.clone(),
                     model: route.model.clone(),
-                    key: route.key.clone(),
+                    key: "validate".into(),
                     ..Default::default()
                 };
                 if endpoint(&test).is_err() {
@@ -138,7 +146,6 @@ fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
                         route,
                     );
                 }
-                imported = true;
             }
             _ => {}
         }
@@ -146,7 +153,7 @@ fn apply(config: &mut Config, data: &Value, store: &Value) -> Result<()> {
     if imported_minutes || !routes.is_empty() {
         config.routes = routes;
     }
-    ensure!(imported, "未找到已配置的豆包或兼容模型");
+
     Ok(())
 }
 
@@ -205,6 +212,20 @@ mod tests {
         );
     }
     #[test]
+    fn scoped_credentials_are_bound_to_endpoint_and_respect_removal() {
+        let channel = json!({"providerID":"volcengine-doubao-realtime","baseURL":""});
+        let mut store =
+            json!({"values":{"liveTranscriber.volcengine-doubao-realtime.vendor.apiKey":"speech"}});
+        let read =
+            |c: &Value, k: &Value| channel_key(k, c, "liveTranscriber", "channel.a").to_owned();
+        assert!(read(&channel, &store) == "speech");
+        let mut changed = channel.clone();
+        changed["baseURL"] = json!("https://example.com/");
+        assert!(read(&changed, &store).is_empty());
+        store["removedAccounts"] = json!(["channel.a.apiKey"]);
+        assert!(read(&channel, &store).is_empty());
+    }
+    #[test]
     fn uses_only_selected_channels() {
         let mut config = Config::default();
         let channels = json!({"channels":[{"id":"v","providerID":"volcengine-doubao-realtime","secretReference":"channel.v"},
@@ -222,7 +243,7 @@ mod tests {
     }
 }
 
-#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Route {
     pub model: String,

@@ -48,7 +48,7 @@ impl Default for VoiceOptions {
     }
 }
 
-// Called only by the explicit Swift-settings import. Voice preferences are
+// Voice preferences are
 // separate from the selected ASR channel and never supply credential fields.
 pub fn import_options(
     defaults: &objc2_foundation::NSUserDefaults,

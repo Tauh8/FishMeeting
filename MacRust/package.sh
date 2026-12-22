@@ -9,7 +9,7 @@ bundle="$PWD/../build/macos-rust/FishMeeting.app"
 [[ "$(uname -m)" == arm64 ]] || { echo "Run on Apple silicon"; exit 1; }
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
 [[ "$version" == "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" ]]
-[[ -z "${RELEASE_TAG:-}" || "$RELEASE_TAG" == "macos-v$version" ]]
+[[ -z "${RELEASE_TAG:-}" || "$RELEASE_TAG" == "desktop-v$version" ]]
 model=../.build/speaker-model/redimnet2_plus_fp32.onnx
 runtime=../.build/artifacts/onnxruntime-libs/OnnxruntimeMacOSShared/onnxruntime.xcframework/macos-arm64_x86_64/onnxruntime.framework/onnxruntime
 mkdir -p target/assets
@@ -60,8 +60,7 @@ done
 iconutil -c icns "$stage/FishMeeting.iconset" -o "$c/Resources/FishMeeting.icns"
 lib="$c/Frameworks/libonnxruntime.dylib"
 lipo -thin "$(uname -m)" "$runtime" -output "$lib"
-codesign --remove-signature "$lib"
-install_name_tool -id @rpath/libonnxruntime.dylib "$lib"
+# ORT is loaded by absolute path. Keep the original Mach-O load commands intact.
 codesign --force --sign - "$lib"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

@@ -186,7 +186,7 @@ impl App {
         self.mac.dialog = Some(d);
     }
     fn save_config(&mut self, notice: bool) {
-        match write(&root().join("settings.json"), &self.config) {
+        match self.preferences.save(&self.config) {
             Ok(()) if notice => self.status = "设置已保存".into(),
             Err(e) => self.status = e.to_string(),
             _ => {}
@@ -644,8 +644,7 @@ mod tests {
         assert!(app.config.terms("").is_empty());
         frame(&ctx, &mut app, vec![press(Key::Enter, Modifiers::NONE)]);
         assert_eq!(app.config.terms(""), ["林夏"]);
-        let c: Config =
-            serde_json::from_slice(&std::fs::read(root().join("settings.json")).unwrap()).unwrap();
+        let (_, c, _) = shared::Preferences::open();
         assert_eq!(c.terms(""), ["林夏"]);
         click(&ctx, &mut app, 302., 90.);
         assert_eq!(app.mac.dict.scope, "产品");

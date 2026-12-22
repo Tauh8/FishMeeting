@@ -1,7 +1,9 @@
 use crate::model::*;
 use anyhow::{ensure, Context, Result};
 use ort::{session::Session, value::Tensor};
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
+#[cfg(windows)]
+use std::fs;
 #[cfg(windows)]
 pub type Voices = BTreeMap<String, Vec<f32>>;
 #[cfg(target_os = "macos")]
@@ -29,22 +31,92 @@ fn decode(bytes: &[u8]) -> Result<Voices> {
     }
     Ok(voices)
 }
+#[cfg(windows)]
 pub fn load() -> Result<Voices> {
     let f = root().join("voices.json");
     if !f.exists() {
         return Ok(Voices::default());
     }
-    #[cfg(target_os = "macos")]
-    {
-        decode(&fs::read(f)?)
-    }
-    #[cfg(windows)]
-    {
-        Ok(serde_json::from_slice(&fs::read(f)?)?)
-    }
+    Ok(serde_json::from_slice(&fs::read(f)?)?)
 }
+#[cfg(windows)]
 pub fn save(v: &Voices) -> Result<()> {
     write(&root().join("voices.json"), v)
+}
+
+#[cfg(target_os = "macos")]
+fn shared_file() -> std::path::PathBuf {
+    crate::shared::support().join("Voiceprints/redimnet2-plus-v1.json")
+}
+#[cfg(target_os = "macos")]
+fn read_voices(path: &std::path::Path) -> Result<Voices> {
+    let Some(bytes) = crate::shared::read_file(path)? else {
+        return Ok(Voices::default());
+    };
+    let voices = decode(&bytes)?;
+    for name in voices.keys() {
+        validate_name(name)?;
+    }
+    Ok(voices)
+}
+#[cfg(target_os = "macos")]
+pub fn load() -> Result<Voices> {
+    read_voices(&shared_file())
+}
+#[cfg(target_os = "macos")]
+pub fn save(v: &Voices) -> Result<()> {
+    write(&shared_file(), v)
+}
+#[cfg(target_os = "macos")]
+pub fn merge_legacy(src: &std::path::Path, dest: &std::path::Path) -> Result<usize> {
+    // Leave a conflicting set intact under a distinct name rather than
+    // folding possibly different people into one voiceprint.
+    if !src.try_exists()? {
+        return Ok(0);
+    }
+    let mut all = read_voices(dest)?;
+    let mut conflicts = 0;
+    let original = all.clone();
+    for (key, samples) in read_voices(src)? {
+        let mut next = all.clone();
+        let fits = samples.iter().all(|sample| {
+            if let Some(v) = next.get(&key) {
+                if v.iter().any(|s| dot(s, sample) > 0.995) {
+                    return true;
+                }
+                if v.len() >= 5 {
+                    return false;
+                }
+            }
+            add_sample(&mut next, &key, sample.clone()).is_ok()
+        });
+        if fits {
+            all = next;
+            continue;
+        }
+        conflicts += 1;
+        for i in 1..=10000 {
+            let suffix = format!(" (Rust {i})");
+            let alias = format!(
+                "{}{suffix}",
+                key.chars()
+                    .take(40 - suffix.chars().count())
+                    .collect::<String>()
+            );
+            if all.get(&alias) == Some(&samples) {
+                break;
+            }
+            if let std::collections::btree_map::Entry::Vacant(e) = all.entry(alias) {
+                e.insert(samples);
+                break;
+            }
+            ensure!(i < 10000, "同名声纹过多，已保留原文件");
+        }
+    }
+    if all != original {
+        write(dest, &all)?
+    }
+    Ok(conflicts)
 }
 fn model() -> Result<Session> {
     #[cfg(target_os = "macos")]

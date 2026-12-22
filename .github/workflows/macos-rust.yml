@@ -1,7 +1,7 @@
 name: FishMeeting macOS arm64
 on:
   push:
-    tags: ['macos-v*']
+    tags: ['desktop-v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
           python -m pip install 'dmgbuild==2.0.0'
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^macos-v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+            [[ "$GITHUB_REF_NAME" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
             echo "RELEASE_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
           fi
       - uses: actions/cache@v4
@@ -53,8 +53,8 @@ jobs:
         with:
           name: macos-arm64
           path: |
-            build/releases/macos-v*/*.dmg
-            build/releases/macos-v*/SHA256SUMS
+            build/releases/desktop-v*/*.dmg
+            build/releases/desktop-v*/SHA256SUMS
             MacRust/RELEASE.md
           if-no-files-found: error
           retention-days: 7

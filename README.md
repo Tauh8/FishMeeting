@@ -4,12 +4,12 @@
 <p align="center">支持 Mac 和 Windows 的开源 AI 会议伴侣。边开会，边整理重点，随时回答你的问题。</p>
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>免费下载 Mac 版</strong></a>　·
-  <a href="https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0"><strong>下载 Windows x64 版</strong></a> ·
+  <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>下载 Windows x64 版</strong></a> ·
   <a href="MacRust/README.md">使用指南</a>　·
   <a href="README.en.md">English</a>
 </p>
 
-**Mac 正式版已切换到 Rust。** Swift 版暂停维护，[原版 1.19.0](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)、[源码](Sources)和[使用说明](使用说明.md)继续保留。Rust 版直接打开原会议库。首次切换请先看[安装与切换](MacRust/README.md#安装与切换)。
+**Mac 正式版已切换到 Rust。** Swift 版暂停维护，[原版 1.19.0](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0)、[源码](Sources)和[使用说明](使用说明.md)继续保留。Rust 版直接沿用这台 Mac 上的会议库、通用和项目词典、声纹及兼容的模型配置。首次切换请先看[安装与切换](MacRust/README.md#安装与切换)。
 
 ## 会开到哪，纪要写到哪。
 
@@ -45,7 +45,7 @@
 
 ## 在 Windows 上安装
 
-在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0) 下载 ZIP，完整解压后双击 fishmeeting.exe。声纹模型和运行库随包提供，请保留在程序旁边。
+在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 ZIP，完整解压后双击 fishmeeting.exe。声纹模型和运行库随包提供，请保留在程序旁边。
 
 适用于 Windows 11 x64。首次使用请先配置豆包语音与大模型。Windows 版的界面和功能与上方 Mac 演示有差异，详见 [Windows 使用指南](Windows/README.md)。
 
@@ -78,9 +78,9 @@ codesign --verify --deep --strict /Applications/FishMeeting.app && xattr -d com.
 
 ## 第一次使用
 
-在「设置 → 模型与服务」中配置豆包实时转写、录音文件识别及纪要朗读。为会中快总结、慢总结、会议助手和终稿选择 DeepSeek 或其他 OpenAI 兼容服务。可以从 Swift 版导入兼容配置。
+在「设置 → 模型与服务」中配置豆包实时转写、录音文件识别及纪要朗读。为会中快总结、慢总结、会议助手和终稿选择 DeepSeek 或其他 OpenAI 兼容服务。在 Swift 版配过的兼容服务会自动生效，无需再次输入密钥。
 
-会议保存在 `~/FishMeeting/meetings`。声纹和设置保存在 `~/Library/Application Support/fishmeeting-rust`，密钥以明文保存在其中的 `settings.json`，请勿分享。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
+会议和词典保存在 `~/FishMeeting`，声纹和明文密钥保存在 `~/Library/Application Support/FishMeeting`。请妥善保管凭据文件和[旧配置备份](MacRust/README.md#数据与排查)。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
 
 ## 更新与构建
 

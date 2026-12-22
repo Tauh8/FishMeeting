@@ -1,5 +1,6 @@
 // Project dictionaries, merged ASR vocabulary and transcript-backed suggestions.
 use crate::model::{Config, Note};
+use crate::shared::dictionary::{key as project_key, normalized};
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -46,7 +47,12 @@ impl Entry {
 // Read the original Rust comma/newline lists as well as canonical=alias,alias rows.
 pub fn entries(c: &Config, scope: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
-    if let Some(raw) = c.words.get(scope) {
+    if let Some(raw) = c.words.get(scope).or_else(|| {
+        c.words
+            .iter()
+            .find(|(s, _)| project_key(s) == project_key(scope))
+            .map(|(_, v)| v)
+    }) {
         for line in raw.lines() {
             if let Some((name, aliases)) =
                 line.split_once('=').filter(|(s, _)| !s.trim().is_empty())
@@ -60,9 +66,24 @@ pub fn entries(c: &Config, scope: &str) -> Vec<Entry> {
     entries
 }
 pub fn store(c: &mut Config, scope: &str, rows: &[Entry]) {
+    let name = c
+        .words
+        .keys()
+        .find(|s| project_key(s) == project_key(scope))
+        .cloned()
+        .unwrap_or_else(|| normalized(scope));
     c.words.insert(
-        scope.into(),
-        rows.iter().map(Entry::line).collect::<Vec<_>>().join("\n"),
+        name,
+        rows.iter()
+            .map(|e| {
+                if e.aliases.is_empty() && e.name.contains([',', '，', '、']) {
+                    format!("{}=", e.name)
+                } else {
+                    e.line()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
     );
 }
 
@@ -290,7 +311,12 @@ pub fn inboxes(notes: &[Note], c: &Config) -> BTreeMap<String, Inbox> {
             .chain(entries(c, ""))
             .flat_map(|e| e.forms().map(str::to_lowercase).collect::<Vec<_>>())
             .collect();
-        let ignored = c.ignored.get(&project);
+        let ignored = c.ignored.get(&project).or_else(|| {
+            c.ignored
+                .iter()
+                .find(|(s, _)| project_key(s) == project_key(&project))
+                .map(|(_, v)| v)
+        });
         // Union overlapping spoken forms, even when a later candidate joins two groups.
         let mut parent: Vec<_> = (0..items.len()).collect();
         fn root(parent: &mut [usize], mut i: usize) -> usize {

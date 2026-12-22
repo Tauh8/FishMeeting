@@ -16,7 +16,7 @@ Rust 正式版 1.21.0 基于原开发版 0.1.3。对照基准为切换前本地�
 | 会议纪要 | LiveSummaryFeed、PostMeetingPipeline、MinutesIllustrations、SlideMinutes | [会中及终稿](src/minutes.rs) 独立调度。停止时作废旧请求，终稿按全场整理，保留自定标题。支持 Markdown 图注、段落地址、按需补排、缩图和拒绝后拆批。覆盖旧纪要前备份到会议的 history 目录。 |
 | 录音文件 | DoubaoFileRecognition、DoubaoUpload | [文件识别](../Windows/src/service/recording.rs) 流式编码上传，提交后轮询。导入保留本地 WAV，重转需用户选择音轨。成功后备份旧转写和人物标注，保留原纪要。 |
 | 会议检测与截屏 | MeetingSignals、MeetingSlides | [检测](src/detection.rs) 结合应用、音频活动和窗口标题。静音入会、短暂中断、手动停止和重复提示有模拟测试。画面稳定后才截取，暂停不写入新画面。 |
-| 服务配置 | ProviderConfiguration、DoubaoSpeechOptions | [配置](src/providers.rs) 按角色导入，支持独立快总结、慢总结、助手、终稿，以及录音识别和朗读参数。变化到其他服务域名时不沿用旧密钥。 |
+| 服务配置 | ProviderConfiguration、DoubaoSpeechOptions | [配置](src/providers.rs) 按角色共用，支持独立快总结、慢总结、助手、终稿，以及录音识别和朗读参数。变化到其他服务域名时不沿用旧密钥。 |
 | 异常和保存 | DoubaoRealtimeDiagnostics、MeetingStore | [诊断日志](../Windows/src/audio/diagnostics.rs) 使用限长白名单、异步写入和轮转。会议快照在后台合并待写任务，临时文件写完后原子替换。 |
 
 ## 复查发现与修正
@@ -31,5 +31,5 @@ Rust 正式版 1.21.0 基于原开发版 0.1.3。对照基准为切换前本地�
 - Rust 本地录音使用 16 kHz 单声道 WAV，每轨约 115 MB/小时。Swift 的录后压缩、音频级回声消除、音频设备切换恢复流程还未全部迁移。原始转写页仍可能看到双轨重复内容。
 - Swift 的本机离线识别、原生 Anthropic Messages、ChatGPT 计划用量、联网检索等通道尚未全部实现。此版主要验证豆包语音和 OpenAI 兼容模型。
 - 网页检测依赖可见窗口标题和音频信号。精确站点识别、未知应用回退、按应用排除和隐私时段尚不齐全。
-- Swift 和 Rust 共享会议目录，Rust 可读取旧 M4A，新增音轨使用 WAV。声纹和词典仍沿用各自的存储格式。历史版本管理、导入任务进度和取消、跨会议检索、待办审核与导出仍有差异。
+- Swift 和 Rust 共享会议目录，Rust 可读取旧 M4A，新增音轨使用 WAV。[共享设置](src/shared.rs) 直接读写通用词典、项目词典、忽略列表、ReDimNet2+ 声纹、兼容服务的角色选择、语音参数及密钥。历史版本管理、导入任务进度和取消、跨会议检索、待办审核与导出仍有差异。
 - 此次未用真实会议、外部付费模型、实际长时录制或 Windows 构建验证，无法据此推断真实环境的识别质量、回声消除效果或全量后端一致性。

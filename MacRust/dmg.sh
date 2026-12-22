@@ -8,7 +8,7 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' MacRust
 cmp MacRust/Info.plist "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
 name="FishMeeting-$version-arm64.dmg"
-out="$root/build/releases/macos-v$version"
+out="$root/build/releases/desktop-v$version"
 mkdir -p "$out"
 work=$(mktemp -d "$root/build/macos-rust/pack.XXXXXX")
 cleanup() {

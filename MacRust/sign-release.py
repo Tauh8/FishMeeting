@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import email.utils
 import hashlib
+import json
 import os
 import plistlib
 import re
@@ -35,7 +36,7 @@ def main():
     build, version = info["CFBundleVersion"], info["CFBundleShortVersionString"]
     if not re.fullmatch(r"[0-9]+(\.[0-9]+){2}(-beta\.[0-9]+)?", version) or not build.isdigit():
         raise SystemExit("Invalid macOS version")
-    tag = "macos-v" + version
+    tag = "desktop-v" + version
     dest = Path("build/releases") / tag
     dmg = dest / f"FishMeeting-{version}-arm64.dmg"
     manifest = dest / feed.name
@@ -79,9 +80,13 @@ def main():
     run(*sign, manifest)
     run(*sign, "--verify", manifest)
     if args.publish:
-        run("gh", "release", "create", tag, "--repo", repo, "--verify-tag",
-            "--prerelease" if beta else "--latest", "--title", f"FishMeeting {version} · macOS (Apple Silicon)",
-            "--notes-file", "MacRust/RELEASE.md", dmg, checksum, manifest)
+        draft = json.loads(output("gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,assets"))
+        windows = {f"FishMeeting-{version}-windows-x64.zip", "SHA256SUMS-windows"}
+        if not draft["isDraft"] or not windows.issubset({a["name"] for a in draft["assets"] if a["size"]}):
+            raise SystemExit("Wait for the Windows workflow to prepare the desktop release draft")
+        run("gh", "release", "upload", tag, "--repo", repo, dmg, checksum, manifest, "--clobber")
+        run("gh", "release", "edit", tag, "--repo", repo, "--draft=false",
+            "--prerelease" if beta else "--latest", "--notes-file", "MacRust/RELEASE.md")
     print(f"Verify the public downloads before copying {manifest} to {feed}.")
 
 

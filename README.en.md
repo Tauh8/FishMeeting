@@ -4,12 +4,12 @@
 <p align="center">An open-source AI meeting companion for Mac and Windows. Follow the conversation, see decisions take shape and ask questions as you go.</p>
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0"><strong>Download for Windows x64</strong></a> ·
+  <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Windows x64</strong></a> ·
   <a href="MacRust/README.md">Guide (Chinese)</a> ·
   <a href="README.md">中文说明</a>
 </p>
 
-**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. The Rust app reads your original meeting library directly. It brings in older Rust recordings on first launch. Settings, dictionaries and voice profiles remain app-specific.
+**Rust is now the stable Mac edition.** Maintenance of the Swift edition is paused. Its [source](Sources), [guide](使用说明.md) and [1.19.0 release](https://github.com/Tauh8/FishMeeting/releases/tag/v1.19.0) remain available. The Rust app reads your original meeting library directly. It brings in older Rust recordings on first launch. On the same Mac, both editions share dictionaries, voice profiles and compatible model settings.
 
 ## Follow the discussion
 
@@ -33,7 +33,7 @@ Demos use fictional meetings and an earlier interface. See the [Mac guide](MacRu
 
 ## Install on Windows
 
-Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0). Extract the entire folder and open fishmeeting.exe. Keep the bundled voice model and DLLs next to the executable.
+Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/latest). Extract the entire folder and open fishmeeting.exe. Keep the bundled voice model and DLLs next to the executable.
 
 This build targets Windows 11 x64. The screenshots above show the Mac app. See the [Windows guide in Chinese](Windows/README.md) for features and setup.
 
@@ -66,9 +66,9 @@ Open FishMeeting again from Applications. `No such xattr` means the attribute is
 
 ## First use
 
-In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. You can import compatible provider settings from the Swift edition.
+In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. If you already set these up in the Swift app, the Mac app picks them up automatically.
 
-Meetings are saved in `~/FishMeeting/meetings`. Voice profiles and preferences are kept in `~/Library/Application Support/fishmeeting-rust`. API keys are stored in plaintext in `settings.json` there. Keep it private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
+Meetings and dictionaries live in `~/FishMeeting`. Voice profiles and plaintext API keys are in `~/Library/Application Support/FishMeeting`. Keep this directory and the old Rust settings backup private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
 
 ## Updates and builds
 
