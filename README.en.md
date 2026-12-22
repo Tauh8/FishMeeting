@@ -1,3 +1,5 @@
+> **Deprecated · archive only**  This branch preserves the former Swift, Mac Rust and Windows clients, tests and packaging tools. Use [Desktop on main](https://github.com/Tauh8/FishMeeting/tree/main/Desktop) for development and [Releases](https://github.com/Tauh8/FishMeeting/releases/latest) for downloads.
+
 <p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
 <p align="center"><strong>Miss a moment. Pick up right where you left off.</strong></p>

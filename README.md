@@ -1,3 +1,5 @@
+> **已弃用 · 仅供查阅**　这里保留合并前的 Swift、Mac Rust 和 Windows 客户端、旧测试与构建说明。当前[统一桌面工程](https://github.com/Tauh8/FishMeeting/tree/main/Desktop)和[正式发行版](https://github.com/Tauh8/FishMeeting/releases/latest)在主线维护。
+
 <p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
 <p align="center"><strong>偶尔走神，也能随时跟上。</strong></p>
