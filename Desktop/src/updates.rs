@@ -205,7 +205,10 @@ mod tests {
     fn releases_must_contain_both_exact_builds() {
         let mut v = serde_json::json!({"tag_name":"desktop-v1.25.0","assets":[{"name":"FishMeeting-1.25.0-windows-x64.zip"}]});
         assert!(release_version(&v).is_err());
-        v["assets"][1] = serde_json::json!({"name":"FishMeeting-1.25.0-arm64.dmg"});
+        v["assets"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"FishMeeting-1.25.0-arm64.dmg"}));
         assert_eq!(release_version(&v).unwrap(), "1.25.0");
         v["tag_name"] = "desktop-v1.25.1".into();
         assert!(release_version(&v).is_err());
