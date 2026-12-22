@@ -1,9 +1,10 @@
 <p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
 <p align="center"><strong>偶尔走神，也能随时跟上。</strong></p>
-<p align="center">为 Mac 打造的开源 AI 会议伴侣。边开会，边整理重点，随时回答你的问题。</p>
+<p align="center">支持 Mac 和 Windows 的开源 AI 会议伴侣。边开会，边整理重点，随时回答你的问题。</p>
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>免费下载 Mac 版</strong></a>　·　
+  <a href="https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0"><strong>下载 Windows x64 版</strong></a> ·
   <a href="使用说明.md">使用指南</a>　·　
   <a href="README.en.md">English</a>
 </p>
@@ -90,6 +91,12 @@ FishMeeting 开源免费，无需购买腾讯会议的 AI 额度。云端服务�
 - **纪要朗读**　通勤路上，用豆包 TTS 3.0 听完一场会的重点。
 
 想把同一份记录写成项目周报或复习提纲？复制整理后的全文，配合[两份提示词示例](使用说明.md#按自己的格式整理记录)，让自己的模型按需要整理。
+
+## 在 Windows 上安装
+
+在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0) 下载 ZIP，完整解压后双击 fishmeeting.exe。声纹模型和运行库随包提供，请保留在程序旁边。
+
+适用于 Windows 11 x64。首次使用请先配置豆包语音与大模型。Windows 版的界面和功能与上方 Mac 演示有差异，详见 [Windows 使用指南](Windows/README.md)。
 
 ## 在 Mac 上安装
 

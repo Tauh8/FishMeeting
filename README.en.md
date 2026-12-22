@@ -1,9 +1,10 @@
 <p align="center"><img src="Support/Brand/FishMeeting-Icon.png" width="92" alt="FishMeeting"></p>
 <h1 align="center">FishMeeting</h1>
 <p align="center"><strong>Miss a moment. Pick up right where you left off.</strong></p>
-<p align="center">An open-source AI meeting companion for Mac. Follow the conversation, see decisions take shape and ask questions as you go.</p>
+<p align="center">An open-source AI meeting companion for Mac and Windows. Follow the conversation, see decisions take shape and ask questions as you go.</p>
 <p align="center">
   <a href="https://github.com/Tauh8/FishMeeting/releases/latest"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0"><strong>Download for Windows x64</strong></a> ·
   <a href="使用说明.md">Guide (Chinese)</a> ·
   <a href="README.md">中文说明</a>
 </p>
@@ -85,7 +86,13 @@ FishMeeting is free and open source. It doesn’t use Tencent Meeting AI credits
 
 Need a status report or a study outline? Copy the cleaned transcript into your preferred model with [one of these sample prompts](使用说明.md#按自己的格式整理记录).
 
-## Install and update
+## Install on Windows
+
+Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/tag/windows-v1.20.0). Extract the entire folder and open fishmeeting.exe. Keep the bundled voice model and DLLs next to the executable.
+
+This build targets Windows 11 x64. The screenshots above show the Mac app. See the [Windows guide in Chinese](Windows/README.md) for features and setup.
+
+## Install and update on Mac
 
 Requires an Apple silicon Mac running macOS 15 or later. Standard installation requires no Terminal commands.
 
