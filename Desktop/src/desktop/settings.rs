@@ -48,7 +48,7 @@ const PARTS: [(Pane, &str, &str); 6] = [
 fn nav(ui: &mut Ui, r: Rect, current: Pane, invited: bool) -> Pane {
     let mut selected = current;
     let mut y = r.top() + 12.;
-    tile(ui, r, 18, Color32::from_rgb(236, 241, 251), CLEAR);
+
     for (part, symbol, name) in PARTS {
         if invited && part != Pane::Invite {
             continue;
@@ -73,9 +73,9 @@ fn nav(ui: &mut Ui, r: Rect, current: Pane, invited: bool) -> Pane {
         }
         let foreground = if selected == part { BLUE } else { INK };
         if selected == part {
-            tile(ui, row, 11, WHITE, LINE);
+            tile(ui, row, 7, PALE, CLEAR);
         } else if hit.hovered() {
-            tile(ui, row, 11, Color32::from_white_alpha(140), CLEAR);
+            tile(ui, row, 7, HOVER, CLEAR);
         }
         icon(
             ui,
@@ -93,7 +93,7 @@ fn nav(ui: &mut Ui, r: Rect, current: Pane, invited: bool) -> Pane {
             ui,
             pos2(row.left() + 37., row.center().y),
             text,
-            14.,
+            13.5,
             selected == part,
             foreground,
         );
@@ -117,22 +117,50 @@ fn accent(text: &str) -> Button<'_> {
         .fill(BLUE)
         .stroke(Stroke::NONE)
         .min_size(vec2(96., 34.))
-        .corner_radius(10)
+        .corner_radius(7)
 }
 
 impl App {
     pub(super) fn settings_view(&mut self, ui: &mut Ui, area: Rect) {
         let bounds = area.shrink2(vec2(20f32.max((area.width() - 1000.) * 0.5), 18.));
-        let w = bounds.width().min(620.);
-        let tabs = box_at(bounds.center().x - w * 0.5, bounds.top(), w, 38.);
+        let tabs = box_at(bounds.left(), bounds.top(), bounds.width(), 38.);
         let old = self.ui_state.settings;
-        segments(
-            ui,
-            tabs,
-            "settings-tabs",
-            &["通用", "模型与服务", "点名提醒", "声纹库"],
-            &mut self.ui_state.settings,
-        );
+        line(ui, tabs.left_bottom(), tabs.right_bottom());
+        let mut x = tabs.left();
+        for (i, (name, width)) in [
+            ("通用", 60.),
+            ("模型与服务", 104.),
+            ("点名提醒", 88.),
+            ("声纹库", 74.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = box_at(x, tabs.top(), width, tabs.height());
+            let hit = target(ui, r, ("settings-tabs", i));
+            if hit.clicked() {
+                self.ui_state.settings = i;
+            }
+            let active = self.ui_state.settings == i;
+            if active {
+                tile(
+                    ui,
+                    box_at(x + 6., r.bottom() - 2., width - 12., 2.),
+                    1,
+                    INK,
+                    CLEAR,
+                );
+            }
+            center(
+                ui,
+                r.center() - vec2(0., 2.),
+                name,
+                14.,
+                active,
+                if active || hit.hovered() { INK } else { MUTED },
+            );
+            x += width + 12.;
+        }
         if old != self.ui_state.settings {
             self.invitation.clear();
             self.reader.stop();
@@ -324,14 +352,16 @@ impl App {
     }
 
     fn speech_panel(&mut self, ui: &mut Ui, pane: Pane) {
-        let (glyph,name,service,doc,guide)=match pane {
-            Pane::Live=>("waveform","实时转写","豆包流式语音识别 2.0","real-time-speech-recognition","在开通管理中选择流式语音识别 2.0，填入同一项目的 API Key。需要区分说话人时请选择均衡或高精度。"),
-            Pane::Files=>("doc.badge.arrow.up","录音导入","豆包录音文件识别 2.0","task-submission-http-1","在开通管理中选择录音文件识别 2.0 标准版。也可以使用流式识别处理导入的录音。"),
-            _=>("waveform.circle","纪要朗读","豆包语音合成 3.0","seed-tts-3-0-http-streaming","开通语音合成 3.0，选择支持的音色，再点击试听。试听使用一小段示例文字。"),
+        let (name,service,doc,guide)=match pane {
+            Pane::Live=>("实时转写","豆包流式语音识别 2.0","real-time-speech-recognition","在开通管理中选择流式语音识别 2.0，填入同一项目的 API Key。需要区分说话人时请选择均衡或高精度。"),
+            Pane::Files=>("录音导入","豆包录音文件识别 2.0","task-submission-http-1","在开通管理中选择录音文件识别 2.0 标准版。也可以使用流式识别处理导入的录音。"),
+            _=>("纪要朗读","豆包语音合成 3.0","seed-tts-3-0-http-streaming","开通语音合成 3.0，选择支持的音色，再点击试听。试听使用一小段示例文字。"),
         };
         panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                title(ui, glyph, name);
+                let (r, _) = ui.allocate_exact_size(vec2(30., 34.), egui::Sense::hover());
+                provider_logo(ui, "volcengine", r.center(), 27.);
+                ui.label(label(name, 16., true, INK));
                 ui.label(label(service, 13., false, MUTED));
             });
             ui.horizontal_wrapped(|ui|{
@@ -363,7 +393,7 @@ impl App {
                     }
                 }
                 _ => {
-                    crate::speech::settings(ui, &mut self.config.tts);
+                    voice_settings(ui, &mut self.config.tts);
                     ui.horizontal_wrapped(|ui| {
                         self.reader
                             .play_button(ui, None, &self.config, &self.tx, &mut self.player);
@@ -378,5 +408,122 @@ impl App {
                 }
             }
         });
+    }
+}
+
+fn voice_settings(ui: &mut Ui, o: &mut crate::speech::VoiceOptions) {
+    setting(ui, "语音密钥", &mut o.key, true, "留空使用豆包语音 API Key");
+    let voices = [
+        ("团子", "multi_female_tuanzi_v3_uranus_bigtts"),
+        ("悠悠君子", "multi_male_youyoujunzi_v3_uranus_bigtts"),
+        ("知性女声", "multi_female_zhixingnv_v3_uranus_bigtts"),
+        ("云舟", "multi_male_m191_v3_uranus_bigtts"),
+        ("温柔小雅", "multi_female_wenrouxiaoya_v3_uranus_bigtts"),
+        ("小天", "multi_male_taocheng_v3_uranus_bigtts"),
+        ("阳光青年", "multi_male_yangguangqingnian_v3_uranus_bigtts"),
+        ("Jamie", "multi_male_jamie_v3_uranus_bigtts"),
+    ];
+    ui.horizontal(|ui| {
+        caption(ui, "音色");
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(4., 4.);
+            for group in voices.chunks(4) {
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 12.) / 4.;
+                    for (name, voice) in group {
+                        let active = o.voice == *voice;
+                        let (r, hit) =
+                            ui.allocate_exact_size(vec2(width, 32.), egui::Sense::click());
+                        let hit = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        tile(
+                            ui,
+                            r,
+                            6,
+                            if active {
+                                PALE
+                            } else if hit.hovered() {
+                                HOVER
+                            } else {
+                                SUBTLE
+                            },
+                            CLEAR,
+                        );
+                        center(
+                            ui,
+                            r.center(),
+                            name,
+                            13.,
+                            active,
+                            if active { BLUE } else { INK },
+                        );
+                        if hit.clicked() {
+                            o.voice = (*voice).to_string();
+                        }
+                    }
+                });
+            }
+        });
+    });
+    setting(ui, "音色 ID", &mut o.voice, false, "输入音色 ID");
+    ui.horizontal(|ui| {
+        caption(ui, "朗读语言");
+        let ids = ["auto", "zh", "en", "ja", "ko", "fr", "de", "es"];
+        let mut index = ids
+            .iter()
+            .position(|v| *v == o.language)
+            .unwrap_or(usize::MAX);
+        wide_segments(
+            ui,
+            "tts-lang",
+            &["自动", "中", "英", "日", "韩", "法", "德", "西"],
+            &mut index,
+        );
+        if let Some(id) = ids.get(index) {
+            if o.language != *id {
+                o.language = (*id).to_owned();
+            }
+        }
+    });
+    let rates = [16000, 24000, 44100, 48000];
+    let mut rate = rates
+        .iter()
+        .position(|v| *v == o.sample_rate)
+        .unwrap_or(usize::MAX);
+    segmented_setting(
+        ui,
+        "采样率",
+        &["16 kHz", "24 kHz", "44.1 kHz", "48 kHz"],
+        &mut rate,
+    );
+    if let Some(v) = rates.get(rate) {
+        o.sample_rate = *v;
+    }
+    ui.separator();
+    for (name, slider) in [
+        (
+            "语速",
+            egui::Slider::new(&mut o.speed, 0.5..=2.)
+                .step_by(0.05)
+                .suffix(" ×"),
+        ),
+        (
+            "音量",
+            egui::Slider::new(&mut o.volume, 0.5..=2.)
+                .step_by(0.05)
+                .suffix(" ×"),
+        ),
+        ("音调", egui::Slider::new(&mut o.pitch, -12..=12)),
+    ] {
+        ui.horizontal(|ui| {
+            caption(ui, name);
+            ui.spacing_mut().slider_width = (ui.available_width() - 110.).clamp(110., 360.);
+            ui.spacing_mut().interact_size.y = 22.;
+            ui.add(slider);
+        });
+    }
+    switch(ui, "音质优先", &mut o.quality_first);
+    if ui.link("恢复默认音色").clicked() {
+        o.voice = crate::speech::VoiceOptions::default().voice;
     }
 }

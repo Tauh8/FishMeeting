@@ -1,17 +1,17 @@
 use super::*;
 use eframe::egui::{self, vec2, Button, Color32, Frame, RichText, Stroke, TextEdit, Ui};
 
-const BLUE: Color32 = Color32::from_rgb(40, 88, 221);
-const MUTED: Color32 = Color32::from_rgb(88, 103, 139);
+const BLUE: Color32 = Color32::from_rgb(37, 93, 210);
+const MUTED: Color32 = Color32::from_rgb(99, 107, 120);
 
 impl Invitation {
     pub fn panel(&mut self, ui: &mut Ui, c: &mut Config, busy: bool) {
         let id = ui.make_persistent_id("fm-invite-code");
         let active = self.active();
         Frame::new()
-            .fill(Color32::from_rgb(242, 246, 255))
-            .corner_radius(16)
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(218, 228, 252)))
+            .fill(Color32::WHITE)
+            .corner_radius(12)
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(228, 230, 234)))
             .inner_margin(18)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -25,7 +25,7 @@ impl Invitation {
                         })
                         .strong()
                         .size(16.)
-                        .color(BLUE),
+                        .color(Color32::from_rgb(26, 29, 35)),
                     );
                     if active {
                         ui.label(
@@ -53,7 +53,7 @@ impl Invitation {
                     });
                 } else {
                     ui.label(
-                        RichText::new("粘贴朋友分享的邀请码，直接使用语音转写和 AI 纪要。")
+                        RichText::new("使用邀请人共享的语音服务和纪要模型。")
                             .color(MUTED)
                             .size(13.5),
                     );
@@ -125,7 +125,7 @@ impl Invitation {
                         let button =
                             Button::new(RichText::new("启用").color(Color32::WHITE).strong())
                                 .fill(BLUE)
-                                .corner_radius(10)
+                                .corner_radius(7)
                                 .min_size(vec2(92., 38.));
                         submit = ui.add_enabled(ok, button).clicked() || ok && enter;
                     });

@@ -18,25 +18,28 @@ mod meeting_view;
 mod panels;
 #[path = "desktop/settings.rs"]
 mod settings;
-const EDGE: Color32 = Color32::from_rgb(201, 211, 232);
-const IRIS: Color32 = Color32::from_rgb(112, 66, 205);
+const EDGE: Color32 = Color32::from_rgb(213, 216, 222);
+const CANVAS: Color32 = Color32::from_rgb(250, 250, 251);
+const SUBTLE: Color32 = Color32::from_rgb(244, 245, 247);
+const HOVER: Color32 = Color32::from_rgb(237, 239, 242);
+const PRESS: Color32 = Color32::from_rgb(26, 75, 181);
 const CLEAR: Color32 = Color32::TRANSPARENT;
 const RAIL: f32 = 80.;
 const TOP: f32 = 56.;
 
 use egui::{Align, Button, Frame, Layout, Margin, Stroke, TextEdit, TextStyle, Ui};
 
-const BLUE: Color32 = Color32::from_rgb(35, 91, 213);
-const INK: Color32 = Color32::from_rgb(25, 39, 69);
-const MUTED: Color32 = Color32::from_rgb(93, 110, 142);
-const PALE: Color32 = Color32::from_rgb(232, 240, 255);
-const LINE: Color32 = Color32::from_rgb(222, 229, 244);
+const BLUE: Color32 = Color32::from_rgb(37, 93, 210);
+const INK: Color32 = Color32::from_rgb(26, 29, 35);
+const MUTED: Color32 = Color32::from_rgb(99, 107, 120);
+const PALE: Color32 = Color32::from_rgb(235, 242, 255);
+const LINE: Color32 = Color32::from_rgb(228, 230, 234);
 const WHITE: Color32 = Color32::WHITE;
 
 pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     ctx.set_theme(egui::Theme::Light);
     style.visuals = egui::Visuals::light();
-    style.visuals.panel_fill = Color32::from_rgb(246, 248, 253);
+    style.visuals.panel_fill = CANVAS;
     style.visuals.window_fill = WHITE;
     style.visuals.extreme_bg_color = WHITE;
     style.visuals.hyperlink_color = BLUE;
@@ -51,8 +54,8 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     w.noninteractive.bg_fill = WHITE;
     w.inactive.weak_bg_fill = WHITE;
     w.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
-    w.hovered.weak_bg_fill = PALE;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(160, 183, 240));
+    w.hovered.weak_bg_fill = SUBTLE;
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(177, 185, 198));
     w.active.weak_bg_fill = PALE;
     w.active.bg_stroke = Stroke::new(1.0_f32, BLUE);
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
@@ -63,7 +66,7 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
         &mut w.open,
         &mut w.noninteractive,
     ] {
-        state.corner_radius = 9.into();
+        state.corner_radius = 7.into();
     }
     for (key, size) in [
         (TextStyle::Body, 14.),
@@ -84,17 +87,17 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
 fn card() -> Frame {
     Frame::new()
         .fill(WHITE)
-        .corner_radius(18)
+        .corner_radius(12)
         .stroke(Stroke::new(1.0_f32, LINE))
         .inner_margin(22)
 }
 
 fn primary(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).size(16.).strong().color(WHITE))
+    Button::new(RichText::new(text).size(14.).strong().color(WHITE))
         .fill(BLUE)
         .stroke(Stroke::NONE)
-        .min_size(Vec2::new(144., 42.))
-        .corner_radius(12)
+        .min_size(Vec2::new(128., 36.))
+        .corner_radius(8)
 }
 
 #[derive(Clone, Copy)]
@@ -416,9 +419,9 @@ impl App {
     }
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
         let bg = box_at(0., 0., RAIL, r.height());
-        tile(ui, bg, 0, Color32::from_rgb(237, 242, 254), CLEAR);
+        tile(ui, bg, 0, SUBTLE, CLEAR);
         line(ui, bg.right_top(), bg.right_bottom());
-        fish(ui, pos2(40., 74.), 51.);
+        fish(ui, pos2(40., 74.), 48.);
         let live = self.stop.is_some();
         let selected = if self.page == Page::Meeting {
             Page::Library
@@ -503,13 +506,14 @@ impl App {
         let x = area.left() + 23.;
         let r = box_at(area.left(), 0., area.width(), TOP);
         let title = match self.page {
-            Page::Home => "首页",
+            Page::Home => "FishMeeting",
             Page::Library => "会议库",
             Page::Tasks => "待办",
             Page::Dictionary => "词典",
             _ => "设置",
         };
-        let name = left(ui, pos2(x, 29.), title, 18., true, INK);
+        tile(ui, r, 0, WHITE, CLEAR);
+        let name = left(ui, pos2(x, 29.), title, 17., true, INK);
         line(ui, r.left_bottom(), r.right_bottom());
         if self.page == Page::Dictionary {
             self.ui_state
@@ -536,7 +540,7 @@ impl App {
             tile(
                 ui,
                 search,
-                17,
+                8,
                 WHITE,
                 if ui.memory(|m| m.has_focus(key)) {
                     BLUE
@@ -599,10 +603,9 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
     let res = target(ui, r, ("rail", title));
     let c = if active { BLUE } else { MUTED };
     if active {
-        shadow(ui, r, 16, 16, 22);
-    }
-    if active || res.hovered() {
-        tile(ui, r, 16, WHITE, CLEAR);
+        tile(ui, r.shrink2(vec2(2., 2.)), 10, WHITE, LINE);
+    } else if res.hovered() {
+        tile(ui, r.shrink2(vec2(2., 2.)), 10, HOVER, CLEAR);
     }
     let symbol = if active && title != "转写" {
         format!("{symbol}.fill")

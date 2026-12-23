@@ -38,6 +38,63 @@ const VENDORS: [(&str, &str, &str); 11] = [
     ("xai", "xAI Grok", "https://api.x.ai/v1"),
     ("custom-openai-compatible", "自定义服务", ""),
 ];
+type Preset = (&'static str, &'static str, &'static str);
+
+fn vendor_grid(ui: &mut Ui, selected: Option<&str>, skip: &[Connection]) -> Option<Preset> {
+    let mut choice = None;
+    let cols = (ui.available_width() / 174.).floor().clamp(2., 4.) as usize;
+    let gap = 9.;
+    let width = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
+    let entries = VENDORS
+        .into_iter()
+        .filter(|(id, ..)| {
+            *id == "custom-openai-compatible"
+                || !skip
+                    .iter()
+                    .any(|c| c.vendor == *id || (*id == "moonshot" && c.vendor == "kimi"))
+        })
+        .collect::<Vec<_>>();
+    for row in entries.chunks(cols) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.), egui::Sense::hover());
+        for (index, &(id, name, base)) in row.iter().enumerate() {
+            let cell = box_at(
+                r.left() + (width + gap) * index as f32,
+                r.top(),
+                width,
+                r.height(),
+            );
+            let hit = target(ui, cell, ("vendor", id));
+            let active = Some(id) == selected;
+            tile(
+                ui,
+                cell,
+                8,
+                if active {
+                    PALE
+                } else if hit.hovered() {
+                    SUBTLE
+                } else {
+                    WHITE
+                },
+                if active { BLUE } else { LINE },
+            );
+            provider_logo(ui, id, cell.left_center() + vec2(25., 0.), 24.);
+            clipped(
+                ui,
+                Rect::from_min_max(cell.min + vec2(47., 0.), cell.max - vec2(6., 0.)),
+                name,
+                13.,
+                active,
+                if active { BLUE } else { INK },
+            );
+            if hit.clicked() {
+                choice = Some((id, name, base));
+            }
+        }
+    }
+    choice
+}
+
 type Response = Result<Vec<String>, String>;
 #[derive(Default)]
 pub(super) struct Editor {
@@ -47,11 +104,12 @@ pub(super) struct Editor {
     message: String,
     confirm: bool,
     query: String,
+    switching: bool,
 }
 impl Editor {
     fn new() -> Self {
         let mut s = Self::default();
-        s.preset(VENDORS[0]);
+        s.preset(VENDORS[VENDORS.len() - 1]);
         s
     }
     fn preset(&mut self, (vendor, name, base): (&str, &str, &str)) {
@@ -214,7 +272,7 @@ impl App {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 49.), egui::Sense::hover());
                 let icon_at = pos2(r.left() + 12., r.center().y);
-                icon(ui, icon_at, glyph, 17., BLUE);
+                icon(ui, icon_at, glyph, 17., MUTED);
                 left(
                     ui,
                     pos2(r.left() + 33., r.top() + 13.),
@@ -241,7 +299,7 @@ impl App {
                 tile(
                     ui,
                     rect,
-                    10,
+                    7,
                     if selected || click.hovered() {
                         PALE
                     } else {
@@ -258,12 +316,18 @@ impl App {
                         model
                     )
                 };
+                let offset = if let Some(source) = provider.filter(|_| !key.is_empty()) {
+                    provider_logo(ui, &source.vendor, rect.left_center() + vec2(22., 0.), 20.);
+                    41.
+                } else {
+                    12.
+                };
                 clipped(
                     ui,
-                    Rect::from_min_max(rect.min + vec2(12., 0.), rect.max - vec2(32., 0.)),
+                    Rect::from_min_max(rect.min + vec2(offset, 0.), rect.max - vec2(32., 0.)),
                     &desc,
                     13.,
-                    true,
+                    false,
                     if key.is_empty() { MUTED } else { INK },
                 );
                 icon(
@@ -381,36 +445,56 @@ impl App {
             let mut commit = None;
             panel(ui, |ui| {
                 edit.poll();
-                ui.horizontal_wrapped(|ui| {
+                let idle = edit.result.is_none();
+                ui.horizontal(|ui| {
                     if ui.link("‹ 服务商").clicked() {
                         exit = true;
                     }
+                    ui.label(label(" / ", 13., false, MUTED));
                     ui.label(label(
                         if edit.item.id.is_empty() {
                             "添加服务商"
                         } else {
                             "编辑服务商"
                         },
-                        16.,
-                        true,
-                        INK,
+                        13.,
+                        false,
+                        MUTED,
                     ));
                 });
-                let idle = edit.result.is_none();
+                ui.add_space(3.);
                 ui.add_enabled_ui(idle, |ui| {
-                    if edit.item.id.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for preset in VENDORS {
-                                if ui
-                                    .selectable_label(edit.item.vendor == preset.0, preset.1)
-                                    .clicked()
-                                    && edit.item.vendor != preset.0
-                                {
-                                    edit.preset(preset);
-                                }
+                    ui.horizontal(|ui| {
+                        let (logo, _) =
+                            ui.allocate_exact_size(vec2(46., 54.), egui::Sense::hover());
+                        provider_logo(ui, &edit.item.vendor, logo.center(), 40.);
+                        let title = VENDORS
+                            .iter()
+                            .find(|p| p.0 == edit.item.vendor)
+                            .map(|p| p.1)
+                            .unwrap_or(&edit.item.name);
+                        ui.label(label(title, 18., true, INK));
+                        if edit.item.id.is_empty()
+                            && ui
+                                .link(if edit.switching {
+                                    "收起"
+                                } else {
+                                    "切换服务商"
+                                })
+                                .clicked()
+                        {
+                            edit.switching = !edit.switching;
+                        }
+                    });
+                    if edit.switching {
+                        if let Some(preset) = vendor_grid(ui, Some(&edit.item.vendor), &[]) {
+                            if preset.0 != edit.item.vendor {
+                                edit.preset(preset);
                             }
-                        });
+                            edit.switching = false;
+                        }
                     }
+                    ui.separator();
                     setting(
                         ui,
                         "服务商名称",
@@ -575,18 +659,16 @@ impl App {
             if sources.is_empty() {
                 help(ui, "添加服务商并保存 API Key，即可为各项任务选择模型。");
             }
-            for item in sources {
+            for item in &sources {
                 ui.separator();
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::hover());
                 let hit = target(ui, r, ("provider", &item.id));
                 if hit.hovered() {
-                    tile(ui, r, 10, PALE, CLEAR);
+                    tile(ui, r, 7, SUBTLE, CLEAR);
                 }
                 let badge = box_at(r.left() + 6., r.top() + 10., 44., 44.);
-                tile(ui, badge, 12, PALE, CLEAR);
-                let initials = item.name.chars().take(2).collect::<String>();
-                center(ui, badge.center(), &initials, 16., true, BLUE);
+                provider_logo(ui, &item.vendor, badge.center(), 34.);
                 let top = box_at(r.left() + 65., r.top() + 6., r.width() - 105., 25.);
                 clipped(ui, top, &item.name, 15., true, INK);
                 let host = reqwest::Url::parse(&item.base)
@@ -612,11 +694,21 @@ impl App {
                 );
                 if hit.clicked() {
                     s.edit = Some(Editor {
-                        item,
+                        item: item.clone(),
                         ..Default::default()
                     });
                     s.feedback.clear();
                 }
+            }
+        });
+        panel(ui, |ui| {
+            ui.label(label("可添加的服务商", 14., true, INK));
+            ui.add_space(2.);
+            if let Some(preset) = vendor_grid(ui, None, &sources) {
+                let mut editor = Editor::default();
+                editor.preset(preset);
+                s.edit = Some(editor);
+                s.feedback.clear();
             }
         });
     }

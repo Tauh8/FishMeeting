@@ -8,7 +8,7 @@ mod people;
 #[path = "dictionary/sheets.rs"]
 mod sheets;
 const RED: Color32 = Color32::from_rgb(195, 56, 65);
-const FAINT: Color32 = Color32::from_rgb(245, 248, 254);
+const FAINT: Color32 = SUBTLE;
 type Selection = BTreeSet<usize>;
 
 #[derive(Default)]

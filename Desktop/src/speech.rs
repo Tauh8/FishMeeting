@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use eframe::egui::{self, Ui};
+use eframe::egui::Ui;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -76,81 +76,6 @@ pub fn import_options(
     {
         o.key = key.to_string();
     }
-}
-
-pub fn settings(ui: &mut Ui, o: &mut VoiceOptions) {
-    ui.vertical(|ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("语音密钥");
-            ui.add(
-                egui::TextEdit::singleline(&mut o.key)
-                    .password(true)
-                    .hint_text("留空使用豆包语音 API Key")
-                    .desired_width(280.),
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("音色");
-            for (name, voice) in [
-                ("团子", "multi_female_tuanzi_v3_uranus_bigtts"),
-                ("悠悠君子", "multi_male_youyoujunzi_v3_uranus_bigtts"),
-                ("知性女声", "multi_female_zhixingnv_v3_uranus_bigtts"),
-                ("云舟", "multi_male_m191_v3_uranus_bigtts"),
-                ("温柔小雅", "multi_female_wenrouxiaoya_v3_uranus_bigtts"),
-                ("小天", "multi_male_taocheng_v3_uranus_bigtts"),
-                ("阳光青年", "multi_male_yangguangqingnian_v3_uranus_bigtts"),
-                ("Jamie", "multi_male_jamie_v3_uranus_bigtts"),
-            ] {
-                ui.selectable_value(&mut o.voice, voice.to_owned(), name);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("音色 ID");
-            ui.add(egui::TextEdit::singleline(&mut o.voice).desired_width(280.));
-            if ui.button("默认音色").clicked() {
-                o.voice = VoiceOptions::default().voice;
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("语言");
-            for (value, title) in [
-                ("auto", "自动"),
-                ("zh", "中"),
-                ("en", "英"),
-                ("ja", "日"),
-                ("ko", "韩"),
-                ("fr", "法"),
-                ("de", "德"),
-                ("es", "西"),
-            ] {
-                ui.selectable_value(&mut o.language, value.to_owned(), title);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("采样率");
-            for rate in [16000, 24000, 44100, 48000] {
-                ui.selectable_value(
-                    &mut o.sample_rate,
-                    rate,
-                    format!("{} kHz", rate as f32 / 1000.),
-                );
-            }
-            ui.checkbox(&mut o.quality_first, "音质优先");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::Slider::new(&mut o.speed, 0.5..=2.)
-                    .step_by(0.05)
-                    .text("语速"),
-            );
-            ui.add(
-                egui::Slider::new(&mut o.volume, 0.5..=2.)
-                    .step_by(0.05)
-                    .text("音量"),
-            );
-            ui.add(egui::Slider::new(&mut o.pitch, -12..=12).text("音调"));
-        });
-    });
 }
 
 fn paragraphs(text: &str) -> Vec<String> {

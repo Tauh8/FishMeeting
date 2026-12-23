@@ -2,15 +2,18 @@ use super::*;
 
 pub(super) fn title(ui: &mut Ui, symbol: &str, title: &str) {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
-        tile(ui, r, 10, PALE, CLEAR);
-        icon(ui, r.center(), symbol, 17., BLUE);
+        let (r, _) = ui.allocate_exact_size(vec2(20., 32.), egui::Sense::hover());
+        icon(ui, r.center(), symbol, 17., MUTED);
         ui.label(label(title, 16., true, INK));
     });
 }
+pub(super) fn caption(ui: &mut Ui, name: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(126., 36.), egui::Sense::hover());
+    left(ui, rect.left_center(), name, 13.5, true, INK);
+}
 pub(super) fn setting(ui: &mut Ui, name: &str, value: &mut String, secret: bool, hint: &str) {
     ui.horizontal(|ui| {
-        ui.add_sized([126., 36.], egui::Label::new(label(name, 13.5, true, INK)));
+        caption(ui, name);
         ui.add(
             TextEdit::singleline(value)
                 .margin(Margin::symmetric(12, 9))
@@ -420,6 +423,36 @@ pub(super) fn alert_modes(ui: &mut Ui, c: &mut Config) {
     c.strong_alert = mode == 1;
 }
 
+pub(super) fn segmented_setting(ui: &mut Ui, name: &str, labels: &[&str], selected: &mut usize) {
+    ui.horizontal(|ui| {
+        caption(ui, name);
+        wide_segments(ui, name, labels, selected);
+    });
+}
+
+fn option_rows(ui: &mut Ui, options: &mut [(&str, &mut bool, bool)]) {
+    ui.separator();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = if ui.available_width() < 550. {
+            32.
+        } else {
+            64.
+        };
+        for row in options.chunks_mut(2) {
+            ui.columns(2, |cols| {
+                for (col, (name, on, enabled)) in cols.iter_mut().zip(row.iter_mut()) {
+                    col.add_enabled_ui(*enabled, |ui| {
+                        ui.set_width(ui.available_width());
+                        switch(ui, name, on);
+                    })
+                    .response
+                    .on_disabled_hover_text("低延迟模式不支持说话人区分");
+                }
+            });
+        }
+    });
+}
+
 pub(super) fn live_options(ui: &mut Ui, c: &mut Config) {
     let live = &mut c.live_asr;
     let mut choice = match live.delay.as_str() {
@@ -427,39 +460,36 @@ pub(super) fn live_options(ui: &mut Ui, c: &mut Config) {
         "medium" => 1,
         _ => 2,
     };
-    wide_segments(ui, "quality", &["低延迟", "均衡", "高精度"], &mut choice);
+    segmented_setting(ui, "识别模式", &["低延迟", "均衡", "高精度"], &mut choice);
     live.delay = ["low", "medium", "high"][choice].into();
-    ui.label(label(
-        match live.delay.as_str() {
-            "low" => "low   ·   优先出字速度，暂停区分说话人",
-            "medium" => "medium   ·   兼顾速度与准确度",
-            _ => "high   ·   准确度优先",
-        },
-        12.,
-        false,
-        MUTED,
-    ));
+    if live.delay == "low" {
+        ui.small("低延迟模式下暂停区分说话人。");
+    }
     let rates = [8000, 16000, 24000, 48000];
     let mut index = rates.iter().position(|r| *r == live.rate).unwrap_or(1);
-    wide_segments(
+    segmented_setting(
         ui,
-        "sample-rate",
+        "采样率",
         &["8 kHz", "16 kHz", "24 kHz", "48 kHz"],
         &mut index,
     );
     live.rate = rates[index];
-    ui.add(egui::Slider::new(&mut live.silence_ms, 100..=5000).text("静音断句（毫秒）"));
-    ui.horizontal_wrapped(|ui| {
-        ui.add_enabled(
-            live.delay != "low",
-            egui::Checkbox::new(&mut live.text.speakers, "区分说话人"),
-        )
-        .on_disabled_hover_text("低延迟模式不支持说话人区分");
-        ui.checkbox(&mut live.text.punctuation, "自动标点");
-        ui.checkbox(&mut live.text.normalize_numbers, "数字规范化");
-        ui.checkbox(&mut live.text.remove_fillers, "去口头禅");
-        ui.checkbox(&mut live.word_timestamps, "字词时间戳");
+    ui.horizontal(|ui| {
+        caption(ui, "静音断句");
+        ui.spacing_mut().slider_width = (ui.available_width() - 120.).clamp(110., 360.);
+        ui.spacing_mut().interact_size.y = 22.;
+        ui.add(egui::Slider::new(&mut live.silence_ms, 100..=5000).suffix(" ms"));
     });
+    option_rows(
+        ui,
+        &mut [
+            ("区分说话人", &mut live.text.speakers, live.delay != "low"),
+            ("自动标点", &mut live.text.punctuation, true),
+            ("数字规范化", &mut live.text.normalize_numbers, true),
+            ("去口头禅", &mut live.text.remove_fillers, true),
+            ("字词时间戳", &mut live.word_timestamps, true),
+        ],
+    );
 }
 pub(super) fn file_options(ui: &mut Ui, c: &mut Config) {
     let file = &mut c.file_asr;
@@ -479,16 +509,19 @@ pub(super) fn file_options(ui: &mut Ui, c: &mut Config) {
         "300" => 2,
         _ => 0,
     };
-    wide_segments(ui, "speakers", &["自动", "对话", "多人会议"], &mut choice);
+    segmented_setting(ui, "说话人模式", &["自动", "对话", "多人会议"], &mut choice);
     file.speaker_mode = ["automatic", "200", "300"][choice].into();
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut file.text.speakers, "区分说话人");
-        ui.checkbox(&mut file.text.punctuation, "自动标点");
-        ui.checkbox(&mut file.text.normalize_numbers, "数字规范化");
-        ui.checkbox(&mut file.text.remove_fillers, "去口头禅");
-        ui.checkbox(&mut file.detect_language, "自动判断语言");
-        ui.checkbox(&mut file.split_on_silence, "按静音断句");
-    });
+    option_rows(
+        ui,
+        &mut [
+            ("区分说话人", &mut file.text.speakers, true),
+            ("自动标点", &mut file.text.punctuation, true),
+            ("数字规范化", &mut file.text.normalize_numbers, true),
+            ("去口头禅", &mut file.text.remove_fillers, true),
+            ("自动判断语言", &mut file.detect_language, true),
+            ("按静音断句", &mut file.split_on_silence, true),
+        ],
+    );
     if file.split_on_silence {
         ui.add(egui::Slider::new(&mut file.silence_ms, 300..=5000).text("静音断句（毫秒）"));
     }

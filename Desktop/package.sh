@@ -53,12 +53,8 @@ cp "target/release/fishmeeting" "$c/MacOS/$name"
 cp assets/icons/LICENSE "$c/Resources/Lucide-LICENSE.txt"
 cp "$model" ../LICENSE ../Support/ThirdPartyNotices.txt "$c/Resources/"
 cp -R ../Support/ThirdPartyLicenses "$c/Resources/"
-mkdir "$stage/FishMeeting.iconset"
-for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" ../Support/Brand/FishMeeting-Icon.png --out "$stage/FishMeeting.iconset/icon_${size}x$size.png" >/dev/null
-    sips -z "$((size*2))" "$((size*2))" ../Support/Brand/FishMeeting-Icon.png --out "$stage/FishMeeting.iconset/icon_${size}x$size@2x.png" >/dev/null
-done
-iconutil -c icns "$stage/FishMeeting.iconset" -o "$c/Resources/FishMeeting.icns"
+# Original artwork has separately rendered small icons and a full-size Retina mark.
+cp ../Support/Brand/FishMeeting.icns "$c/Resources/FishMeeting.icns"
 lib="$c/Frameworks/libonnxruntime.dylib"
 lipo -thin "$(uname -m)" "$runtime" -output "$lib"
 # ORT is loaded by absolute path. Keep the original Mach-O load commands intact.

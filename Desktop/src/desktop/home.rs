@@ -44,21 +44,15 @@ impl App {
         let right = r.right() - pad - side;
         let width = right - x - if compact { 18. } else { 32. };
         let end = x + width;
-        shadow(ui, r, 24, 28, 17);
-        gradient(ui, r, true, false);
-        tile(
-            ui,
-            r,
-            24,
-            CLEAR,
-            Color32::from_rgba_unmultiplied(168, 187, 228, 75),
-        );
-        wordmark(ui, pos2(x, y + 43.));
-        let title = box_at(x, y + 81., width, 37.);
+        tile(ui, r, 12, WHITE, LINE);
+        left(ui, pos2(x, y + 39.), "新建会议", 20., true, INK);
+        let divider = (end + right) * 0.5;
+        line(ui, pos2(divider, y + 24.), pos2(divider, r.bottom() - 24.));
+        let title = box_at(x, y + 72., width, 39.);
         tile(
             ui,
             title,
-            9,
+            7,
             WHITE,
             if ui.memory(|m| m.has_focus(Id::new("title"))) {
                 BLUE
@@ -76,17 +70,17 @@ impl App {
         );
         field(
             ui,
-            box_at(x + 81., title.top(), width - 93., 37.),
+            box_at(x + 81., title.top(), width - 93., 39.),
             "title",
             &mut self.title,
             "输入标题（可选）",
         );
-        let project = title.translate(vec2(0., 45.));
+        let project = title.translate(vec2(0., 49.));
         let select = target(ui, project, "choose-project");
         tile(
             ui,
             project,
-            9,
+            7,
             WHITE,
             if select.hovered() { BLUE } else { EDGE },
         );
@@ -106,7 +100,7 @@ impl App {
                 &self.project
             },
             13.5,
-            true,
+            false,
             if self.project.is_empty() { MUTED } else { BLUE },
         );
         icon(
@@ -266,9 +260,17 @@ impl App {
         }
         let start = box_at(x, y + 284., width, 44.);
         let hit = target(ui, start, "record");
-        shadow(ui, start, 22, 14, 31);
-        gradient(ui, start, false, hit.hovered());
-        icon(ui, start.center() - vec2(44., 0.), "waveform", 17., WHITE);
+        let fill = if self.busy {
+            MUTED
+        } else if hit.is_pointer_button_down_on() {
+            PRESS
+        } else if hit.hovered() {
+            Color32::from_rgb(31, 83, 191)
+        } else {
+            BLUE
+        };
+        tile(ui, start, 8, fill, CLEAR);
+        icon(ui, start.center() - vec2(40., 0.), "waveform", 17., WHITE);
         center(
             ui,
             start.center() + vec2(12., 0.),
@@ -277,41 +279,25 @@ impl App {
             } else {
                 "开始记录"
             },
-            16.,
+            14.5,
             true,
             WHITE,
         );
         if hit.clicked() && !self.busy {
             self.start();
         }
-        let at = pos2(right + side * 0.49, y + 96.);
-        let size = (side * 0.58).min(184.);
-        fish(ui, at, size);
-        for (dx, dy, s) in [(0.55, -0.10, 5.), (0.64, -0.215, 8.), (0.58, -0.33, 3.5)] {
-            ui.painter().circle(
-                at + vec2(dx * size, dy * size),
-                s,
-                Color32::from_white_alpha(55),
-                Stroke::new(1.2_f32, Color32::from_white_alpha(225)),
-            );
-        }
+        let at = pos2(right + side * 0.5, y + 100.);
+        fish(ui, at, (side * 0.52).clamp(122., 166.));
         let panel = box_at(right, y + 188., side, 140.);
-        tile(
-            ui,
-            panel,
-            21,
-            Color32::from_rgba_unmultiplied(247, 250, 255, 218),
-            Color32::from_white_alpha(240),
-        );
         line(
             ui,
-            pos2(right + 62., y + 258.),
-            pos2(panel.right() - 18., y + 258.),
+            pos2(right + 50., y + 258.),
+            pos2(panel.right() - 10., y + 258.),
         );
         let drop = ui.input(|i| !i.raw.hovered_files.is_empty());
         let chosen = self.window.as_ref().map(|w| w.title.clone());
         for (i, (title, detail, symbol, color)) in [
-            ("导入录音", "选择或拖入音频文件", "doc.badge.arrow.up", BLUE),
+            ("导入录音", "选择或拖入音频文件", "doc.badge.arrow.up", INK),
             (
                 "会议画面",
                 chosen.as_deref().unwrap_or(if side < 240. {
@@ -320,7 +306,7 @@ impl App {
                     "选择窗口，自动捕捉翻页"
                 }),
                 "rectangle.on.rectangle",
-                IRIS,
+                if chosen.is_some() { BLUE } else { INK },
             ),
         ]
         .into_iter()
@@ -329,20 +315,19 @@ impl App {
             let cell = box_at(right, panel.top() + 70. * i as f32, side, 70.);
             let hit = target(ui, cell, ("quick", i));
             if hit.hovered() || (drop && i == 0) {
-                tile(ui, cell.shrink(4.), 16, color.gamma_multiply(0.07), CLEAR);
+                tile(
+                    ui,
+                    cell.shrink2(vec2(0., 3.)),
+                    8,
+                    if drop && i == 0 { PALE } else { SUBTLE },
+                    CLEAR,
+                );
             }
-            let dot = cell.left_center() + vec2(33., 0.);
-            tile(
-                ui,
-                Rect::from_center_size(dot, Vec2::splat(37.)),
-                12,
-                color.gamma_multiply(0.09),
-                CLEAR,
-            );
+            let dot = cell.left_center() + vec2(22., 0.);
             icon(ui, dot, symbol, 19., color);
             left(
                 ui,
-                cell.left_center() + vec2(63., -10.),
+                cell.left_center() + vec2(48., -10.),
                 title,
                 14.,
                 true,
@@ -350,7 +335,7 @@ impl App {
             );
             clipped(
                 ui,
-                box_at(right + 63., cell.center().y + 1., side - 92., 20.),
+                box_at(right + 48., cell.center().y + 1., side - 78., 20.),
                 detail,
                 12.,
                 false,
@@ -485,7 +470,7 @@ impl App {
                     }
                     let active = self.ui_state.filter == i;
                     if active || hit.hovered() {
-                        tile(ui, pill, 14, PALE, CLEAR);
+                        tile(ui, pill, 6, if active { HOVER } else { SUBTLE }, CLEAR);
                     }
                     center(
                         ui,
@@ -493,7 +478,7 @@ impl App {
                         filter,
                         12.,
                         true,
-                        if active { BLUE } else { MUTED },
+                        if active { INK } else { MUTED },
                     );
                     x += w + 4.;
                 }
@@ -562,32 +547,25 @@ impl App {
                         ("more", idx),
                     );
                     if rowhit.hovered() || rest.hovered() {
-                        tile(
-                            ui,
-                            row.expand(3.),
-                            9,
-                            Color32::from_rgb(246, 249, 255),
-                            CLEAR,
-                        );
+                        tile(ui, row.expand(3.), 6, CANVAS, CLEAR);
                     }
                     if (rowhit.clicked() || rest.clicked()) && !self.busy {
                         next = Some(idx);
                     }
-                    let mark = row.left_center() + vec2(18., 0.);
-                    tile(
+                    let mark = row.left_center() + vec2(12., 0.);
+                    icon(
                         ui,
-                        Rect::from_center_size(mark, Vec2::splat(30.)),
-                        9,
-                        PALE,
-                        CLEAR,
+                        mark,
+                        "waveform",
+                        16.,
+                        if rowhit.hovered() { BLUE } else { MUTED },
                     );
-                    icon(ui, mark, "waveform", 15., BLUE);
                     clipped(
                         ui,
-                        box_at(row.left() + 43., row.top(), main.width() - 47., 37.),
+                        box_at(row.left() + 33., row.top(), main.width() - 38., 37.),
                         &n.title,
                         13.5,
-                        true,
+                        false,
                         INK,
                     );
                     if taghit.clicked() && !self.busy {
@@ -623,28 +601,28 @@ impl App {
                         false,
                         MUTED,
                     );
-                    let (name, fg, bg) = match state {
-                        1 => ("待转写", MUTED, PALE),
-                        2 => ("待纪要", MUTED, PALE),
-                        _ => (
-                            "已完成",
-                            Color32::from_rgb(40, 122, 71),
-                            Color32::from_rgb(222, 247, 228),
-                        ),
+                    let (name, dot) = match state {
+                        1 => ("待转写", Color32::from_rgb(147, 153, 164)),
+                        2 => ("待纪要", Color32::from_rgb(210, 142, 37)),
+                        _ => ("已完成", Color32::from_rgb(32, 155, 106)),
                     };
-                    let status = box_at(end - 170., mid - 11., 68., 22.);
-                    tile(ui, status, 11, bg, CLEAR);
-                    center(ui, status.center(), name, 11.5, true, fg);
-                    let action = box_at(end - 80., mid - 13., 78., 26.);
-                    tile(ui, action, 8, WHITE, EDGE);
-                    center(
+                    ui.painter().circle_filled(pos2(end - 145., mid), 3.2, dot);
+                    left(ui, pos2(end - 135., mid), name, 12., false, MUTED);
+                    let color = if rowhit.hovered() || rest.hovered() {
+                        BLUE
+                    } else {
+                        MUTED
+                    };
+                    text(
                         ui,
-                        action.center(),
-                        "查看详情",
-                        12.,
-                        true,
-                        if rest.hovered() { BLUE } else { INK },
+                        pos2(end - 21., mid),
+                        Align2::RIGHT_CENTER,
+                        "详情",
+                        12.5,
+                        false,
+                        color,
                     );
+                    icon(ui, pos2(end - 8., mid), "chevron.right", 12., color);
                 }
                 if !any {
                     let (empty, _) = ui.allocate_exact_size(

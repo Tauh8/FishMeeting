@@ -2,7 +2,7 @@ use super::*;
 #[path = "icons.rs"]
 mod icons;
 use egui::{
-    epaint::{Mesh, RectShape, Shadow},
+    epaint::{Mesh, Shadow},
     ColorImage, FontFamily, FontId, TextureOptions,
 };
 pub(crate) fn install_fonts(fonts: &mut egui::FontDefinitions) {
@@ -149,7 +149,7 @@ pub(super) fn shadow(ui: &Ui, r: Rect, radius: u8, blur: u8, alpha: u8) {
         offset: [0, (blur / 4) as i8],
         blur,
         spread: 0,
-        color: Color32::from_rgba_unmultiplied(31, 67, 155, alpha),
+        color: Color32::from_rgba_unmultiplied(22, 30, 43, alpha),
     };
     ui.painter().add(shadow.as_shape(r, radius));
 }
@@ -211,82 +211,6 @@ pub(super) fn fish(ui: &Ui, at: Pos2, side: f32) {
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     a.lerp_to_gamma(b, t.clamp(0., 1.))
 }
-pub(super) fn gradient(ui: &Ui, r: Rect, hero: bool, hover: bool) {
-    let key = if hero { "water" } else { "cta" };
-    let tex = texture(ui, key, || {
-        let (w, h) = if hero { (1600, 600) } else { (256, 1) };
-        let mut colors = Vec::with_capacity(w * h);
-        for iy in 0..h {
-            let y = iy as f32 / h as f32;
-            for ix in 0..w {
-                let x = ix as f32 / w as f32;
-                let c = if hero {
-                    let mut c = mix(WHITE, Color32::from_rgb(227, 239, 255), x * x * 1.7);
-                    c = mix(c, Color32::from_rgb(231, 224, 255), (x - 0.73) * 3.7);
-                    let sun = (((x - 0.77) * 5.).powi(2) + ((y - 0.04) * 1.7).powi(2)).sqrt();
-                    c = mix(c, Color32::from_rgb(186, 228, 255), (1. - sun) * 0.94);
-                    for i in 0..3 {
-                        let d = i as f32;
-                        let wave = 0.53 - 0.55 * (x - 0.74)
-                            + 0.077 * ((x - 0.78 - d * 0.018) * 20.).sin()
-                            + d * 0.051;
-                        let wave = wave - 0.09 * ((x - 0.92) * 12.).clamp(0., 1.);
-                        let opacity = ((x - 0.44) * 3.8).clamp(0., 1.);
-                        let t = (y - wave) * 2.1;
-                        if t >= 0. {
-                            c = mix(
-                                c,
-                                [Color32::from_rgb(18, 179, 255), BLUE, IRIS][i],
-                                opacity * (1. - t) * 0.105,
-                            );
-                        }
-                        c = mix(c, WHITE, opacity * 0.7 * (1. - (y - wave).abs() * 360.));
-                    }
-                    c
-                } else {
-                    mix(
-                        Color32::from_rgb(14, 100, 236),
-                        Color32::from_rgb(103, 71, 220),
-                        x,
-                    )
-                };
-                colors.push(c);
-            }
-        }
-        Some(ColorImage {
-            size: [w, h],
-            pixels: colors,
-        })
-    })
-    .unwrap();
-    let fill = if hover {
-        Color32::from_gray(237)
-    } else {
-        WHITE
-    };
-    ui.painter().add(
-        RectShape::filled(r, if hero { 24 } else { 22 }, fill)
-            .with_texture(tex.id(), Rect::from_min_max(Pos2::ZERO, pos2(1., 1.))),
-    );
-}
-pub(super) fn wordmark(ui: &Ui, at: Pos2) {
-    let mut job = egui::text::LayoutJob::default();
-    for (i, c) in "FishMeeting".chars().enumerate() {
-        let mut fmt = egui::TextFormat::simple(
-            font(34., true),
-            mix(
-                Color32::from_rgb(18, 99, 199),
-                IRIS,
-                (i as f32 / 10.).powf(1.6),
-            ),
-        );
-        fmt.extra_letter_spacing = -1.4;
-        job.append(&c.to_string(), 0., fmt);
-    }
-    let g = ui.painter().layout_job(job);
-    ui.painter()
-        .galley(at - vec2(0., g.size().y * 0.5), g, BLUE);
-}
 pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Response {
     let response = ui
         .interact(r, ui.id().with(id), egui::Sense::click())
@@ -303,22 +227,24 @@ pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Re
 }
 pub(super) fn toggle(ui: &mut Ui, r: Rect, key: &str, current: bool) -> bool {
     let hit = target(ui, r, key);
-    let v = ui.ctx().animate_bool_with_time(hit.id, current, 0.14);
-    let track = Rect::from_center_size(r.center(), vec2(40., 23.));
+    let v = ui
+        .ctx()
+        .animate_bool_with_time(hit.id, current && ui.is_enabled(), 0.14);
+    let track = Rect::from_center_size(r.center(), vec2(35., 20.));
     tile(
         ui,
         track,
         12,
-        mix(Color32::from_rgb(228, 234, 246), BLUE, v),
-        mix(EDGE, BLUE, v),
+        mix(Color32::from_rgb(206, 210, 218), BLUE, v),
+        CLEAR,
     );
-    let at = track.left_center() + vec2(11.5 + v * 17., 0.);
-    shadow(ui, Rect::from_center_size(at, Vec2::splat(17.)), 9, 4, 35);
-    ui.painter().circle_filled(at, 8.5, WHITE);
+    let at = track.left_center() + vec2(10. + v * 15., 0.);
+    shadow(ui, Rect::from_center_size(at, Vec2::splat(16.)), 8, 3, 26);
+    ui.painter().circle_filled(at, 8., WHITE);
     hit.clicked()
 }
 pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected: &mut usize) {
-    tile(ui, r, 20, Color32::from_rgb(232, 238, 249), CLEAR);
+    tile(ui, r, 8, SUBTLE, CLEAR);
     let w = (r.width() - 4.) / items.len() as f32;
     for (i, name) in items.iter().enumerate() {
         let cell = box_at(
@@ -333,10 +259,10 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
         }
         let on = *selected == i;
         if on {
-            shadow(ui, cell, 16, 6, 24);
-            tile(ui, cell, 16, WHITE, LINE);
+            shadow(ui, cell, 6, 3, 12);
+            tile(ui, cell, 6, WHITE, LINE);
         } else if response.hovered() {
-            tile(ui, cell, 16, WHITE.gamma_multiply(0.5), CLEAR);
+            tile(ui, cell, 6, HOVER, CLEAR);
         }
         center(
             ui,
@@ -344,7 +270,7 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
             name,
             13.,
             true,
-            if on { BLUE } else { MUTED },
+            if on { INK } else { MUTED },
         );
     }
 }
@@ -376,4 +302,67 @@ pub(super) fn field(
             .font(font(14., false))
             .hint_text(label(hint, 14., false, MUTED)),
     )
+}
+
+fn provider_mark(id: &str) -> Option<&'static [u8]> {
+    macro_rules! mark {
+        ($name:literal) => {
+            include_bytes!(concat!("../../../Support/ProviderLogos/", $name, ".png"))
+        };
+    }
+    Some(match id {
+        "deepseek" => mark!("deepseek-color"),
+        "qwen" => mark!("bailian-color"),
+        "glm" => mark!("zhipu-color"),
+        "volcengine-ark" | "volcengine" => mark!("volcengine-color"),
+        "openai" => mark!("openai"),
+        "gemini" => mark!("gemini-color"),
+        "moonshot" | "kimi" => mark!("kimi-color"),
+        "siliconflow" => mark!("siliconcloud-color"),
+        "openrouter" => mark!("openrouter-color"),
+        "xai" => mark!("grok"),
+        _ => return None,
+    })
+}
+
+pub(super) fn provider_logo(ui: &Ui, id: &str, at: Pos2, side: f32) {
+    if let Some(tex) = texture(ui, &format!("provider/{id}"), || {
+        let img = image::load_from_memory(provider_mark(id)?).ok()?.to_rgba8();
+        Some(ColorImage::from_rgba_unmultiplied(
+            [img.width() as usize, img.height() as usize],
+            img.as_raw(),
+        ))
+    }) {
+        let size = tex.size_vec2();
+        ui.painter().image(
+            tex.id(),
+            Rect::from_center_size(at, size * (side / size.max_elem())),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            WHITE,
+        );
+    } else {
+        icon(ui, at, "globe", side * 0.84, MUTED);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn original_logos_decode_for_each_service() {
+        for id in [
+            "deepseek",
+            "qwen",
+            "glm",
+            "volcengine-ark",
+            "openai",
+            "gemini",
+            "moonshot",
+            "siliconflow",
+            "openrouter",
+            "xai",
+        ] {
+            let img = image::load_from_memory(super::provider_mark(id).unwrap()).unwrap();
+            assert!(img.width() >= 64 && img.height() >= 64);
+        }
+    }
 }

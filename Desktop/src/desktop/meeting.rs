@@ -2,25 +2,9 @@ use super::*;
 
 fn action(ui: &mut Ui, r: Rect, symbol: &str, title: &str, selected: bool) -> bool {
     let hit = target(ui, r, ("action", symbol));
-    let color = if selected {
-        IRIS
-    } else if hit.hovered() {
-        BLUE
-    } else {
-        INK
-    };
+    let color = if selected || hit.hovered() { BLUE } else { INK };
     if selected || hit.hovered() {
-        tile(
-            ui,
-            r,
-            11,
-            if selected {
-                Color32::from_rgb(236, 232, 255)
-            } else {
-                PALE
-            },
-            CLEAR,
-        );
+        tile(ui, r, 7, if selected { PALE } else { HOVER }, CLEAR);
     }
     icon(ui, r.left_center() + vec2(18., 0.), symbol, 15., color);
     left(ui, r.left_center() + vec2(33., 0.), title, 13., true, color);
@@ -207,7 +191,7 @@ impl App {
         let mut top = y;
         if live {
             let hero = box_at(area.left(), y, area.width(), 137.);
-            tile(ui, hero, 0, Color32::from_rgb(239, 245, 255), CLEAR);
+            tile(ui, hero, 0, WHITE, CLEAR);
             icon(ui, pos2(x + 7., y + 25.), "waveform", 15., BLUE);
             left(ui, pos2(x + 24., y + 25.), "当前正在聊", 13., true, BLUE);
             let state = if self.stopping {

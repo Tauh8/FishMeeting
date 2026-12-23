@@ -77,11 +77,11 @@ impl App {
         let pad = if r.width() < 350. { 14. } else { 19. };
         let x = r.left() + pad;
         let w = r.width() - 2. * pad;
-        tile(ui, r, 0, Color32::from_rgb(248, 249, 253), CLEAR);
+        tile(ui, r, 0, WHITE, CLEAR);
         line(ui, r.left_top(), r.left_bottom());
         line(ui, r.left_top(), r.right_top());
         let y = r.top() + 26.;
-        icon(ui, pos2(x + 9., y), "sparkles", 18., IRIS);
+        icon(ui, pos2(x + 9., y), "sparkles", 18., BLUE);
         left(ui, pos2(x + 27., y), "会议助手", 15., true, INK);
         let right = r.right() - pad - 8.;
         if glyph(ui, pos2(right, y), "xmark", "关闭助手", false) {
@@ -143,18 +143,8 @@ impl App {
             let h = height.clamp(37., (r.height() * 0.21).clamp(44., 130.));
             let quote_h = if chat.quote.is_some() { 38. } else { 0. };
             let input = box_at(x, bottom - h - 59. - quote_h, w, h + 59. + quote_h);
-            shadow(ui, input, 19, 17, 17);
-            tile(
-                ui,
-                input,
-                19,
-                WHITE,
-                if active {
-                    Color32::from_rgb(152, 175, 252)
-                } else {
-                    EDGE
-                },
-            );
+            shadow(ui, input, 12, 8, 10);
+            tile(ui, input, 12, WHITE, if active { BLUE } else { EDGE });
             if let Some(q) = &chat.quote {
                 let reference = box_at(x + 10., input.top() + 10., w - 20., 32.);
                 tile(ui, reference, 10, PALE, CLEAR);
@@ -562,7 +552,7 @@ impl App {
                     if v.answer.is_empty() || v.hide_json && v.answer.trim_start().starts_with('{')
                     {
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(15.).color(IRIS));
+                            ui.add(egui::Spinner::new().size(15.).color(BLUE));
                             ui.label(label("正在查阅本场发言…", 13.5, false, MUTED));
                         });
                     } else {
@@ -697,11 +687,11 @@ fn welcome(ui: &mut Ui, h: f32, live: bool) -> Option<&'static str> {
         tile(
             ui,
             row,
-            12,
-            if hit.hovered() { PALE } else { WHITE },
-            if hit.hovered() { EDGE } else { LINE },
+            7,
+            if hit.hovered() { SUBTLE } else { WHITE },
+            CLEAR,
         );
-        icon(ui, row.left_center() + vec2(22., 0.), symbol, 15., BLUE);
+        icon(ui, row.left_center() + vec2(22., 0.), symbol, 15., MUTED);
         left(
             ui,
             row.left_center() + vec2(43., 0.),
@@ -763,8 +753,8 @@ fn bubble(ui: &mut Ui, q: &str) {
         .map_or((None, q), |(a, b)| (Some(a), b));
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
         Frame::new()
-            .fill(Color32::from_rgb(231, 237, 253))
-            .corner_radius(16)
+            .fill(SUBTLE)
+            .corner_radius(11)
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 let max = ui.available_width() * 0.91;
@@ -886,12 +876,8 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
                 tile(
                     ui,
                     cell,
-                    12,
-                    if hit.hovered() {
-                        Color32::from_rgb(219, 230, 255)
-                    } else {
-                        PALE
-                    },
+                    6,
+                    if hit.hovered() { PALE } else { SUBTLE },
                     CLEAR,
                 );
                 icon(
