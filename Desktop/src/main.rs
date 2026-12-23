@@ -352,6 +352,7 @@ impl App {
         self.rename = None;
         self.images.clear();
         self.player = None;
+        self.ui_state.excerpt = None;
 
         {
             self.ui_state.assistant = false;
@@ -688,12 +689,12 @@ impl App {
     fn play(&mut self, t: f64, me: bool, duration: Option<f64>) -> anyhow::Result<()> {
         self.reader.stop();
         self.player = None;
+        self.ui_state.excerpt = None;
         self.player = Some(audio::Playback::start(
             folder(&self.notes[self.selected].id),
             t,
             me,
             duration,
-            self.tx.clone(),
         )?);
         Ok(())
     }

@@ -28,8 +28,14 @@ impl App {
         let x = area.left() + 23.;
         let right = area.right() - 20.;
         let tight = area.width() < 925.;
-        if self.player.as_ref().is_some_and(|p| p.finished()) {
-            self.player = None;
+        if let Some(player) = self.player.take_if(|p| p.finished()) {
+            if let Some(error) = player.failure() {
+                if let Some(excerpt) = self.ui_state.excerpt.as_mut() {
+                    excerpt.error = Some(error.to_owned());
+                } else {
+                    self.status = format!("无法回听录音：{error}");
+                }
+            }
         }
         tile(ui, area, 0, WHITE, CLEAR);
         let header = box_at(area.min.x, 0., area.width(), TOP);
@@ -483,6 +489,7 @@ impl App {
                     }
                 }
             });
+        self.show_excerpt(ui.ctx(), i);
         self.images.preview(ui.ctx(), &self.notes[i].photos);
     }
 

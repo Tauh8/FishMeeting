@@ -1,4 +1,5 @@
 pub mod activity;
+pub(crate) mod clip;
 pub mod codec;
 pub mod fonts;
 pub mod preferences;

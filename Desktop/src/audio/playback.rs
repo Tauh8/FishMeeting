@@ -1,5 +1,4 @@
 use super::decoder_until;
-use crate::Event;
 use anyhow::{Context, Result};
 use rodio::Source;
 use std::{
@@ -7,8 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
-        Arc,
+        Arc, OnceLock,
     },
     thread,
     time::Duration,
@@ -17,6 +15,7 @@ use std::{
 pub(crate) struct Playback {
     cancel: Arc<AtomicBool>,
     worker: thread::JoinHandle<()>,
+    failure: Arc<OnceLock<String>>,
 }
 impl Drop for Playback {
     fn drop(&mut self) {
@@ -28,15 +27,15 @@ impl Playback {
         self.worker.is_finished()
     }
 
-    pub fn start(
-        dir: PathBuf,
-        t: f64,
-        me: bool,
-        duration: Option<f64>,
-        tx: Sender<Event>,
-    ) -> Result<Self> {
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.get().map(String::as_str)
+    }
+
+    pub fn start(dir: PathBuf, t: f64, me: bool, duration: Option<f64>) -> Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
+        let failure = Arc::new(OnceLock::new());
+        let result = failure.clone();
         let worker = thread::Builder::new()
             .name("playback".into())
             .spawn(move || {
@@ -58,11 +57,15 @@ impl Playback {
                 };
                 if let Err(error) = run() {
                     if !token.load(Ordering::Acquire) {
-                        let _ = tx.send(Event::Notice(format!("无法回听录音：{error}")));
+                        let _ = result.set(error.to_string());
                     }
                 }
             })?;
-        Ok(Self { cancel, worker })
+        Ok(Self {
+            cancel,
+            worker,
+            failure,
+        })
     }
 }
 
@@ -112,12 +115,15 @@ fn source(
             .find(|p| p.file_stem() == Some(std::ffi::OsStr::new("import")))
             .context("找不到录音")?
     };
-    let d = open(&path)?;
     if let Some(length) = duration {
         let span = Duration::try_from_secs_f64(length.max(0.1) + (t - offset) + 0.09)?;
-        Ok(Box::new(d.take_duration(span)))
+        #[cfg(target_os = "macos")]
+        if let Some(clip) = crate::platform::clip::read(&path, offset, span, cancel) {
+            return Ok(Box::new(clip));
+        }
+        Ok(Box::new(open(&path)?.take_duration(span)))
     } else {
-        Ok(Box::new(d))
+        Ok(Box::new(open(&path)?))
     }
 }
 

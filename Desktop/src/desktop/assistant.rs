@@ -39,25 +39,6 @@ impl Chat {
     }
 }
 
-fn glyph(ui: &mut Ui, at: Pos2, symbol: &str, hint: &str, active: bool) -> bool {
-    let r = Rect::from_center_size(at, Vec2::splat(29.));
-    let hit = target(ui, r, ("tool", hint)).on_hover_text(hint);
-    if hit.hovered() || active {
-        tile(ui, r, 9, PALE, CLEAR);
-    }
-    icon(
-        ui,
-        at,
-        symbol,
-        15.,
-        if active || hit.hovered() {
-            ACCENT
-        } else {
-            MUTED
-        },
-    );
-    hit.clicked()
-}
 enum Action {
     Send(String),
     Quote(String),

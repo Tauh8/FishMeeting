@@ -310,24 +310,7 @@ fn paragraph(
     if para.source.is_some() || p.tags.iter().any(|s| s != title) {
         ui.horizontal_wrapped(|ui| {
             if let Some(source) = para.source {
-                let (r, hit) = ui.allocate_exact_size(vec2(89., 23.), egui::Sense::click());
-                let hit = hit
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("定位到完整转写");
-                tile(ui, r, 6, if hit.hovered() { TINT } else { PALE }, CLEAR);
-                icon(ui, r.left_center() + vec2(13., 0.), "waveform", 13., ACCENT);
-                left(
-                    ui,
-                    r.left_center() + vec2(24., 0.),
-                    &stamp(source.start),
-                    12.,
-                    false,
-                    ACCENT,
-                );
-                if hit.clicked() {
-                    *tab = 1;
-                    state.chat.jump = Some(source.id.clone());
-                }
+                excerpt::badge(ui, source, state, tab);
             }
             for tag in p.tags.iter().filter(|s| *s != title) {
                 Frame::new()

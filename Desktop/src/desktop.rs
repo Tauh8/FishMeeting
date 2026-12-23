@@ -20,6 +20,8 @@ mod home_view;
 pub(crate) use gallery::Gallery;
 #[path = "desktop/document.rs"]
 mod document;
+#[path = "desktop/excerpt.rs"]
+mod excerpt;
 #[path = "desktop/meeting.rs"]
 mod meeting_view;
 #[path = "desktop/panels.rs"]
@@ -184,6 +186,7 @@ pub(super) struct State {
     pub last_hits: usize,
     pub assistant: bool,
     pub(super) chat: assistant::Chat,
+    pub(super) excerpt: Option<excerpt::Excerpt>,
     replies: HashMap<String, completion::Reply>,
     pub(super) dialog: Option<Dialog>,
     input: String,
@@ -204,6 +207,7 @@ impl Default for State {
             last_hits: 0,
             assistant: false,
             chat: Default::default(),
+            excerpt: None,
             replies: HashMap::new(),
             dialog: None,
             input: String::new(),
@@ -259,6 +263,7 @@ impl App {
         self.share = None;
         self.qr = None;
         self.player = None;
+        self.ui_state.excerpt = None;
         self.rename = None;
         self.alert.clear();
         self.status.clear();
@@ -720,7 +725,9 @@ mod tests {
         let _ = ctx.run(input, |ctx| app.desktop(ctx));
     }
     fn click(ctx: &Context, app: &mut App, x: f32, y: f32) {
-        let pos = pos2(x, y);
+        click_button(ctx, app, pos2(x, y), PointerButton::Primary);
+    }
+    fn click_button(ctx: &Context, app: &mut App, pos: Pos2, button: PointerButton) {
         frame(ctx, app, vec![Input::PointerMoved(pos)]);
         for pressed in [true, false] {
             frame(
@@ -728,7 +735,7 @@ mod tests {
                 app,
                 vec![Input::PointerButton {
                     pos,
-                    button: PointerButton::Primary,
+                    button,
                     pressed,
                     modifiers: Modifiers::NONE,
                 }],
@@ -964,7 +971,7 @@ mod tests {
         assert_eq!(app.ui_state.dict.scope, "一期");
     }
     #[test]
-    fn minutes_timestamp_opens_its_transcript_utterance() {
+    fn minutes_timestamp_previews_on_click_and_locates_on_right_click() {
         let ctx = Context::default();
         let mut app = App::new(&ctx);
         let mut n = Note::new("评审", "");
@@ -972,7 +979,7 @@ mod tests {
             id: "speech".into(),
             start: 15.,
             end: 20.,
-            text: "进展".into(),
+            text: "一\n二\n三\n四\n五\n六".into(),
             speaker: "A".into(),
             words: Default::default(),
         });
@@ -987,7 +994,47 @@ mod tests {
         app.open(0);
         frame(&ctx, &mut app, vec![]);
         click(&ctx, &mut app, 275., 299.);
+        assert_eq!(app.tab, 0);
+        assert_eq!(app.ui_state.excerpt.as_ref().unwrap().line, "speech");
+        assert!(app.ui_state.chat.jump.is_none());
+        // No audio in this fixture. The original line stays readable on failure.
+        for _ in 0..100 {
+            if app.player.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert!(app.ui_state.excerpt.as_ref().unwrap().error.is_some());
+        assert!(app.status.is_empty());
+        let output = ctx.run(RawInput::default(), |ctx| app.desktop(ctx));
+        let (clip, text) = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(t) if t.galley.job.text == app.notes[0].lines[0].text => {
+                    Some((shape.clip_rect, t))
+                }
+                _ => None,
+            })
+            .expect("bubble must show the original transcript");
+        assert!(
+            text.pos.y + text.galley.size().y <= clip.bottom() + 1.,
+            "six rows must fit without clipping"
+        );
+        frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        assert!(app.ui_state.excerpt.is_none());
+        click(&ctx, &mut app, 275., 299.);
+        click(&ctx, &mut app, 830., 490.);
+        assert!(app.ui_state.excerpt.is_none() && app.player.is_none());
+        click(&ctx, &mut app, 275., 299.);
+        assert!(app.ui_state.excerpt.is_some());
+        click(&ctx, &mut app, 275., 299.);
+        assert!(app.ui_state.excerpt.is_none());
+        click(&ctx, &mut app, 275., 299.);
+        click_button(&ctx, &mut app, pos2(275., 299.), PointerButton::Secondary);
         assert_eq!(app.tab, 1);
+        assert!(app.player.is_none() && app.ui_state.excerpt.is_none());
         assert_eq!(
             app.ui_state
                 .chat
