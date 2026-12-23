@@ -35,13 +35,15 @@ Ask the assistant, then click a timestamp in the answer to jump to the instructo
 
 ## What did the blue bar mean?
 
-Select the presentation window on the home screen. FishMeeting captures a slide once the picture settles. With image sharing enabled and a vision model selected, your minutes can include the chart next to the conclusion, even if nobody read out the numbers.
+Select the presentation window on the home screen. FishMeeting captures a slide once the picture settles. New configurations send captured slides to your minutes model by default. You can turn this off in the default model settings. With a vision model selected, your minutes can include the chart next to the conclusion, even if nobody read out the numbers.
 
 ![The captured chart appears in the relevant paragraph, showing 48% activation against a 60% target](docs/slide-notes.gif)
 
 ## Several speakers, one meeting account
 
-Click a timestamp to replay a line. Select the speaker label, enter a name and apply it to every line with that speaker ID in this meeting.
+Click a timestamp in the minutes to hear the original recording and see the speaker and transcript in a small popover. Right-click to jump to the highlighted line in the transcript.
+
+In the transcript, select the speaker label, enter a name and apply it to every line with that speaker ID in this meeting.
 
 ![Replay a line and rename the same speaker throughout the transcript](docs/speaker-names.gif)
 
