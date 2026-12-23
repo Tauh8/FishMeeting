@@ -57,17 +57,22 @@ pub struct Status {
 impl Updater {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         let mut view = self.status();
-        let mut changed = ui
-            .checkbox(&mut view.auto, "启动时及每小时检查更新")
-            .changed();
+        let check = |ui: &mut egui::Ui, value: &mut bool, name: &str| {
+            crate::desktop::checkbox(
+                ui,
+                value,
+                egui::RichText::new(name).color(crate::desktop::INK),
+            )
+            .changed()
+        };
+        let mut changed = check(ui, &mut view.auto, "启动时及每小时检查更新");
         if view.native_install {
             changed |= ui
-                .add_enabled(
-                    view.auto,
-                    egui::Checkbox::new(&mut view.background, "后台下载更新"),
-                )
-                .changed();
-            changed |= ui.checkbox(&mut view.beta, "接收测试版").changed();
+                .add_enabled_ui(view.auto, |ui| {
+                    check(ui, &mut view.background, "后台下载更新")
+                })
+                .inner;
+            changed |= check(ui, &mut view.beta, "接收测试版");
         }
         if changed {
             self.configure(&view);

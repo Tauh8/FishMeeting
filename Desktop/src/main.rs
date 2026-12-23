@@ -218,7 +218,6 @@ impl App {
         let mut style = (*ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(12., 12.);
         style.spacing.button_padding = Vec2::new(14., 8.);
-        style.visuals.selection.bg_fill = Color32::from_rgb(60, 91, 225);
 
         desktop::setup(ctx, &mut style);
         ctx.set_style(style);
@@ -714,7 +713,11 @@ impl App {
                 self.qr = None
             }
         } else {
-            ui.checkbox(&mut self.with_audio, "会后允许下载系统录音");
+            desktop::checkbox(
+                ui,
+                &mut self.with_audio,
+                RichText::new("会后允许下载系统录音").color(desktop::INK),
+            );
             if ui.button("开始共享本场会议").clicked() {
                 match link::Share::start(&self.notes[i], self.with_audio) {
                     Ok(share) => {

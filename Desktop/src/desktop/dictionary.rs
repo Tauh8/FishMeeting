@@ -82,23 +82,15 @@ fn button(ui: &mut Ui, r: Rect, key: impl Hash, name: &str, primary: bool, enabl
     let (bg, fg, border) = if !enabled {
         (WHITE, Color32::from_rgb(161, 172, 193), LINE)
     } else if primary {
-        (
-            if hovered {
-                Color32::from_rgb(24, 75, 183)
-            } else {
-                BLUE
-            },
-            WHITE,
-            CLEAR,
-        )
+        (if hovered { SEA } else { ACCENT }, WHITE, CLEAR)
     } else {
         (
             if hovered { PALE } else { WHITE },
-            if hovered { BLUE } else { INK },
+            if hovered { ACCENT } else { INK },
             EDGE,
         )
     };
-    tile(ui, r, 9, bg, border);
+    tile(ui, r, 7, bg, border);
     center(ui, r.center(), name, 13., true, fg);
     hit.is_some_and(|r| r.clicked())
 }
@@ -126,8 +118,8 @@ fn check(ui: &mut Ui, at: Pos2, selected: bool, mixed: bool) {
         ui,
         Rect::from_center_size(at, Vec2::splat(16.)),
         5,
-        if on { BLUE } else { WHITE },
-        if on { BLUE } else { EDGE },
+        if on { ACCENT } else { WHITE },
+        if on { ACCENT } else { EDGE },
     );
     if on {
         icon(
@@ -141,7 +133,7 @@ fn check(ui: &mut Ui, at: Pos2, selected: bool, mixed: bool) {
 }
 fn search(ui: &mut Ui, r: Rect, id: &str, query: &mut String, hint: &str) -> bool {
     let focused = ui.memory(|m| m.has_focus(Id::new(id)));
-    tile(ui, r, 9, WHITE, if focused { BLUE } else { EDGE });
+    tile(ui, r, 9, WHITE, if focused { ACCENT } else { EDGE });
     icon(
         ui,
         r.left_center() + vec2(17., 0.),
@@ -179,7 +171,7 @@ fn divider(ui: &Ui, r: Rect, y: f32) {
     line(ui, pos2(r.left(), y), pos2(r.right(), y));
 }
 fn section(ui: &Ui, r: Rect, title: &str, count: String) {
-    tile(ui, r, 16, WHITE, LINE);
+    line(ui, r.left_top(), r.right_top());
     let name = left(ui, r.left_top() + vec2(16., 26.), title, 15., true, INK);
     left(
         ui,
@@ -192,23 +184,12 @@ fn section(ui: &Ui, r: Rect, title: &str, count: String) {
     divider(ui, r, r.top() + 52.);
 }
 fn empty(ui: &Ui, r: Rect, symbol: &str, title: &str, detail: &str) {
-    let at = r.center();
-    icon(ui, at - vec2(0., 37.), symbol, 28., BLUE);
-    center(ui, at, title, 15., true, INK);
-    let w = ui
-        .painter()
-        .layout_no_wrap(detail.into(), font(13., false), MUTED)
-        .size()
-        .x
-        .min(r.width() - 22.);
-    clipped(
-        ui,
-        Rect::from_center_size(at + vec2(0., 28.), vec2(w + 2., 23.)),
-        detail,
-        13.,
-        false,
-        MUTED,
-    );
+    let art = match symbol {
+        "magnifyingglass" => Art::Lookup,
+        "waveform" => Art::Voice,
+        _ => Art::Words,
+    };
+    empty_state(ui, r, art, title, detail);
 }
 
 impl Dictionary {
@@ -242,7 +223,7 @@ impl Dictionary {
         self.index.boxes.values().map(|v| v.frequent.len()).sum()
     }
     pub(super) fn tabs(&mut self, ui: &mut Ui, r: Rect) {
-        tile(ui, r, 10, SUBTLE, LINE);
+        tile(ui, r, 9, SUBTLE, CLEAR);
         let width = (r.width() - 6.) / 2.;
         for (idx, (name, glyph)) in [("词典", "book"), ("声纹库", "waveform")]
             .into_iter()
@@ -259,9 +240,15 @@ impl Dictionary {
                 self.tab = idx;
             }
             let selected = idx == self.tab;
-            let color = if selected { WHITE } else { INK };
+            let color = if selected { ACCENT } else { MUTED };
             if selected || hit.hovered() {
-                tile(ui, rect, 8, if selected { BLUE } else { HOVER }, CLEAR);
+                tile(
+                    ui,
+                    rect,
+                    7,
+                    if selected { PALE } else { HOVER },
+                    if selected { MINT } else { CLEAR },
+                );
             }
             let half_text = name.chars().count() as f32 * 7.;
             icon(
@@ -452,21 +439,27 @@ impl Dictionary {
         let hot = box_at(r.left(), at + 44., 134., 29.);
         let hit = target(ui, hot, "hotwords");
         tile(ui, hot, 15, PALE, if hit.hovered() { EDGE } else { CLEAR });
-        icon(ui, hot.left_center() + vec2(17., 0.), "waveform", 14., BLUE);
+        icon(
+            ui,
+            hot.left_center() + vec2(17., 0.),
+            "waveform",
+            14.,
+            ACCENT,
+        );
         left(
             ui,
             hot.left_center() + vec2(31., 0.),
             &format!("转写热词  {}", self.index.vocabulary.terms.len()),
             12.5,
             true,
-            BLUE,
+            ACCENT,
         );
         icon(
             ui,
             hot.right_center() - vec2(13., 0.),
             "chevron.right",
             9.,
-            BLUE,
+            ACCENT,
         );
         if hit.clicked() {
             self.open(Sheet::Hotwords);
@@ -490,7 +483,7 @@ impl Dictionary {
         if on || hit.hovered() {
             tile(ui, r, 17, if on { PALE } else { WHITE }, CLEAR);
         }
-        let color = if on { BLUE } else { MUTED };
+        let color = if on { ACCENT } else { MUTED };
         icon(
             ui,
             r.left_center() + vec2(19., 0.),
@@ -528,7 +521,7 @@ impl Dictionary {
             .is_some_and(|b| !b.frequent.is_empty())
         {
             ui.painter()
-                .circle_filled(r.right_center() + vec2(-7., -7.), 3., BLUE);
+                .circle_filled(r.right_center() + vec2(-7., -7.), 3., ACCENT);
         }
         if hit.clicked() && !on {
             self.switch(key.into());
@@ -562,7 +555,7 @@ impl Dictionary {
                     "checklist"
                 },
                 15.,
-                BLUE,
+                ACCENT,
             );
             left(
                 ui,
@@ -574,7 +567,7 @@ impl Dictionary {
                 },
                 13.,
                 true,
-                BLUE,
+                ACCENT,
             );
             if hit.clicked() {
                 self.managing = !self.managing;
@@ -680,7 +673,7 @@ impl Dictionary {
             let at = body.center();
             empty(
                 ui,
-                body.translate(vec2(0., -23.)),
+                body.translate(vec2(0., -46.)),
                 if no_query {
                     "character.book.closed"
                 } else {
@@ -692,9 +685,9 @@ impl Dictionary {
                     "没有找到匹配的词条"
                 },
                 if no_query {
-                    "录入同事姓名、项目名或术语，让纪要统一用词。"
+                    "添加人名和术语，转写时优先识别"
                 } else {
-                    self.query.trim()
+                    "按回车添加，也可以先编辑再保存"
                 },
             );
             if no_query {
@@ -853,14 +846,16 @@ impl Dictionary {
     fn harvest(&mut self, app: &mut App, ui: &mut Ui, r: Rect, inbox: &Inbox, can_merge: bool) {
         let total = inbox.frequent.len() + inbox.single.len();
         section(ui, r, "收割箱", format!("{} 个候选", inbox.frequent.len()));
-        if button(
-            ui,
-            box_at(r.right() - 98., r.top() + 11., 83., 30.),
-            "ignore-all",
-            "全部忽略",
-            false,
-            total > 0,
-        ) {
+        if total > 0
+            && button(
+                ui,
+                box_at(r.right() - 98., r.top() + 11., 83., 30.),
+                "ignore-all",
+                "全部忽略",
+                false,
+                total > 0,
+            )
+        {
             self.open(Sheet::Ignore(
                 inbox
                     .frequent
@@ -872,13 +867,13 @@ impl Dictionary {
         }
         let mut y = r.top() + 53.;
         if total == 0 && inbox.ignored.is_empty() {
-            left(
+            let body = Rect::from_min_max(pos2(r.left(), y), r.max);
+            empty_state(
                 ui,
-                pos2(r.left() + 16., y + 24.),
+                body,
+                Art::Inbox,
                 "暂无待确认的新词",
-                13.,
-                false,
-                MUTED,
+                "会中发现的新词会收集在这里",
             );
             return;
         }
@@ -1071,7 +1066,7 @@ impl Dictionary {
                             source.left_center() + vec2(7., 0.),
                             "waveform",
                             13.,
-                            BLUE,
+                            ACCENT,
                         );
                         clipped(
                             ui,
@@ -1079,7 +1074,7 @@ impl Dictionary {
                             &n.title,
                             12.5,
                             false,
-                            if hit.hovered() { BLUE } else { MUTED },
+                            if hit.hovered() { ACCENT } else { MUTED },
                         );
                         text(
                             ui,
@@ -1088,7 +1083,7 @@ impl Dictionary {
                             &stamp(s.seconds as f64),
                             12.,
                             true,
-                            BLUE,
+                            ACCENT,
                         );
                         if hit.clicked() {
                             app.open(s.latest);
@@ -1120,7 +1115,7 @@ impl Dictionary {
                                     title,
                                     12.5,
                                     true,
-                                    if i == 3 { MUTED } else { BLUE },
+                                    if i == 3 { MUTED } else { ACCENT },
                                 );
                                 if hit.clicked() {
                                     match i {

@@ -168,6 +168,30 @@ fn texture(ui: &Ui, key: &str, f: impl FnOnce() -> Option<ColorImage>) -> Option
     Some(tex)
 }
 pub(super) fn icon(ui: &Ui, at: Pos2, name: &str, size: f32, tint: Color32) {
+    // The top bar includes a history shortcut which is not in the bundled icon set.
+    if name == "clock.arrow.circlepath" {
+        let point = |x, y| at + vec2(x, y) * (size / 24.);
+        let stroke = Stroke::new((size / 12.).max(1.25), tint);
+        let arc = (0..=28)
+            .map(|i| {
+                let angle = -2.83 + i as f32 * (5.32 / 28.);
+                point(9. * angle.cos(), 9. * angle.sin())
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(arc, stroke));
+        for parts in [
+            [(-10., -9.), (-10., -2.), (-4., -2.)],
+            [(0., -5.), (0., 0.), (4., 2.)],
+        ] {
+            ui.painter().add(egui::Shape::line(
+                parts.map(|(x, y)| point(x, y)).to_vec(),
+                stroke,
+            ));
+        }
+        return;
+    }
+    let up = name == "chevron.up";
+    let name = if up { "chevron.down" } else { name };
     if let Some(tex) = texture(ui, name, || {
         let data = icons::get(name)?;
         let mask = image::load_from_memory(data).ok()?.to_rgba8();
@@ -181,7 +205,11 @@ pub(super) fn icon(ui: &Ui, at: Pos2, name: &str, size: f32, tint: Color32) {
         ui.painter().image(
             tex.id(),
             r,
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            if up {
+                Rect::from_min_max(pos2(0., 1.), pos2(1., 0.))
+            } else {
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.))
+            },
             tint,
         );
     }
@@ -219,7 +247,7 @@ pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Re
         ui.painter().rect_stroke(
             r.expand(2.),
             10,
-            Stroke::new(2.0_f32, BLUE),
+            Stroke::new(2.0_f32, ACCENT),
             egui::StrokeKind::Outside,
         );
     }
@@ -227,15 +255,13 @@ pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Re
 }
 pub(super) fn toggle(ui: &mut Ui, r: Rect, key: &str, current: bool) -> bool {
     let hit = target(ui, r, key);
-    let v = ui
-        .ctx()
-        .animate_bool_with_time(hit.id, current && ui.is_enabled(), 0.14);
+    let v = ui.ctx().animate_bool_with_time(hit.id, current, 0.14);
     let track = Rect::from_center_size(r.center(), vec2(35., 20.));
     tile(
         ui,
         track,
         12,
-        mix(Color32::from_rgb(206, 210, 218), BLUE, v),
+        mix(Color32::from_rgb(194, 206, 201), ACCENT, v),
         CLEAR,
     );
     let at = track.left_center() + vec2(10. + v * 15., 0.);
@@ -259,8 +285,7 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
         }
         let on = *selected == i;
         if on {
-            shadow(ui, cell, 6, 3, 12);
-            tile(ui, cell, 6, WHITE, LINE);
+            tile(ui, cell, 6, WHITE, MINT);
         } else if response.hovered() {
             tile(ui, cell, 6, HOVER, CLEAR);
         }
@@ -269,8 +294,8 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
             cell.center(),
             name,
             13.,
-            true,
-            if on { INK } else { MUTED },
+            on,
+            if on { ACCENT } else { MUTED },
         );
     }
 }

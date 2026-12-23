@@ -27,7 +27,7 @@ impl Dictionary {
                 spread: 1,
                 color: Color32::from_black_alpha(26),
             }))
-            .backdrop_color(Color32::from_rgba_unmultiplied(21, 34, 67, 55))
+            .backdrop_color(Color32::from_rgba_unmultiplied(27, 43, 39, 46))
             .show(ctx, |ui| {
                 ui.set_width(436.);
                 ui.spacing_mut().item_spacing.y = 12.;
@@ -84,7 +84,7 @@ impl Dictionary {
                         "folder"
                     },
                     14.,
-                    BLUE,
+                    ACCENT,
                 );
                 clipped(
                     ui,
@@ -92,7 +92,7 @@ impl Dictionary {
                     scope_name(&self.scope),
                     13.,
                     true,
-                    BLUE,
+                    ACCENT,
                 );
                 if matches!(sheet, Sheet::Add) {
                     let (r, _) = ui
@@ -217,7 +217,7 @@ impl Dictionary {
                             &format!("已添加「{}」", d.last_added),
                             13.,
                             false,
-                            BLUE,
+                            ACCENT,
                         ));
                     } else if !matches!(sheet, Sheet::Correct(_)) {
                         ui.label(label(
@@ -303,7 +303,7 @@ impl Dictionary {
                             &format!("{}   ·   {} 个热词", scope, index.vocabulary.terms.len()),
                             13.5,
                             true,
-                            BLUE,
+                            ACCENT,
                         ))
                         .truncate(),
                     );
@@ -401,7 +401,7 @@ impl Dictionary {
                                 scope_name(key),
                                 13.5,
                                 true,
-                                if active { BLUE } else { INK },
+                                if active { ACCENT } else { INK },
                             );
                             clipped(
                                 ui,
@@ -456,7 +456,7 @@ impl Dictionary {
                     let color = if matches!(sheet, Sheet::Delete(_)) {
                         RED
                     } else {
-                        BLUE
+                        ACCENT
                     };
                     confirm |= ui
                         .add_enabled(

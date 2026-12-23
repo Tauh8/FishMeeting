@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn title(ui: &mut Ui, symbol: &str, title: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(20., 32.), egui::Sense::hover());
-        icon(ui, r.center(), symbol, 17., MUTED);
+        icon(ui, r.center(), symbol, 17., ACCENT);
         ui.label(label(title, 16., true, INK));
     });
 }
@@ -44,7 +44,7 @@ pub(super) fn wide_segments(ui: &mut Ui, key: &str, names: &[&str], index: &mut 
 
 impl App {
     pub(super) fn general_settings(&mut self, ui: &mut Ui) {
-        card().show(ui, |ui| {
+        sheet().show(ui, |ui| {
             ui.set_width(ui.available_width());
             title(ui, "globe", "纪要语言");
             wide_segments(
@@ -89,8 +89,13 @@ impl App {
             .flat_map(|n| &n.tasks)
             .filter(|t| !t.done)
             .count();
-        wide_segments(
+        let (tabs, _) = ui.allocate_exact_size(
+            vec2(ui.available_width().min(354.), 38.),
+            egui::Sense::hover(),
+        );
+        segments(
             ui,
+            tabs,
             "tasks",
             &[&format!("待完成  {pending}"), "已完成", "全部"],
             &mut self.ui_state.task_filter,
@@ -102,16 +107,29 @@ impl App {
             if !n.tasks.iter().any(visible) {
                 continue;
             }
+            if !empty {
+                ui.separator();
+            }
             empty = false;
             let mut changed = false;
-            card().show(ui, |ui| {
+            sheet().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if ui.link(label(&n.title, 15., true, BLUE)).clicked() && !self.busy {
+                if ui.link(label(&n.title, 16., true, INK)).clicked() && !self.busy {
                     open = Some(i);
                 }
                 for item in n.tasks.iter_mut().filter(|t| visible(t)) {
                     let text = label(&item.text, 14., false, if item.done { MUTED } else { INK });
-                    changed |= ui.checkbox(&mut item.done, text).changed();
+                    ui.horizontal_wrapped(|ui| {
+                        let text = if item.done {
+                            text.strikethrough()
+                        } else {
+                            text
+                        };
+                        changed |= checkbox(ui, &mut item.done, text).changed();
+                        for info in [&item.owner, &item.deadline].into_iter().flatten() {
+                            ui.label(label(info, 12.5, false, MUTED));
+                        }
+                    });
                 }
             });
             if changed {
@@ -119,28 +137,14 @@ impl App {
             }
         }
         if empty {
-            card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add_space(34.);
-                ui.vertical_centered(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(38.), egui::Sense::hover());
-                    icon(ui, r.center(), "checkmark.circle", 34., BLUE);
-                    ui.label(label(
-                        if filter == 1 {
-                            "还没有已完成的待办"
-                        } else {
-                            "暂无待办"
-                        },
-                        16.,
-                        true,
-                        INK,
-                    ));
-                    if filter != 1 {
-                        ui.colored_label(MUTED, "纪要中的行动项会自动出现在这里。");
-                    }
-                });
-                ui.add_space(34.);
-            });
+            let (title, hint) = match filter {
+                1 => ("还没有已完成的待办", "勾选待办后，可在这里回顾"),
+                0 if self.notes.iter().any(|n| !n.tasks.is_empty()) => {
+                    ("待办已全部完成", "切换到「已完成」查看记录")
+                }
+                _ => ("暂无待办", "纪要里的行动项会自动出现在这里"),
+            };
+            placeholder(ui, Art::Checklist, title, hint);
         }
         if let Some(i) = open {
             self.open(i);
@@ -182,14 +186,10 @@ impl App {
                 spread: 1,
                 color: Color32::from_black_alpha(25),
             }))
-            .backdrop_color(Color32::from_rgba_unmultiplied(21, 34, 67, 55))
+            .backdrop_color(Color32::from_rgba_unmultiplied(27, 43, 39, 46))
             .show(ctx, |ui| {
                 ui.set_width(414.);
                 ui.horizontal(|ui| {
-                    if matches!(kind, Dialog::Setup) {
-                        let (r, _) = ui.allocate_exact_size(vec2(51., 48.), egui::Sense::hover());
-                        fish(ui, r.center(), 60.);
-                    }
                     ui.label(label(
                         match kind {
                             Dialog::Setup => "欢迎使用 FishMeeting",
@@ -217,16 +217,17 @@ impl App {
                 match kind {
                     Dialog::Setup => {
                         ui.label(label("选择模型配置方式", 14., false, MUTED));
+                        ui.add_space(3.);
                         for (pane, glyph, name, detail) in [
                             (
                                 settings::Pane::Invite,
-                                "lock",
+                                Art::Invite,
                                 "输入邀请码",
                                 "使用邀请人共享的模型和语音服务",
                             ),
                             (
                                 settings::Pane::Providers,
-                                "globe",
+                                Art::Services,
                                 "自己配置模型",
                                 "选择服务商，填写自己的 API Key",
                             ),
@@ -242,18 +243,18 @@ impl App {
                                 r,
                                 10,
                                 if hot { PALE } else { WHITE },
-                                if hot { BLUE } else { EDGE },
+                                if hot { ACCENT } else { LINE },
                             );
                             let at = r.left_center();
-                            icon(ui, at + vec2(30., 0.), glyph, 22., BLUE);
-                            left(ui, at + vec2(57., -11.), name, 15., true, INK);
-                            left(ui, at + vec2(57., 12.), detail, 13., false, MUTED);
+                            glyph.draw(ui, at + vec2(39., 0.), 46.);
+                            left(ui, at + vec2(79., -11.), name, 15., true, INK);
+                            left(ui, at + vec2(79., 12.), detail, 13., false, MUTED);
                             icon(
                                 ui,
                                 r.right_center() - vec2(23., 0.),
                                 "chevron.right",
                                 14.,
-                                if hot { BLUE } else { MUTED },
+                                if hot { ACCENT } else { MUTED },
                             );
                             if response.clicked() {
                                 setup_choice = Some(pane);

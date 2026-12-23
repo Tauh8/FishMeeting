@@ -77,7 +77,7 @@ fn vendor_grid(ui: &mut Ui, selected: Option<&str>, skip: &[Connection]) -> Opti
                 } else {
                     WHITE
                 },
-                if active { BLUE } else { LINE },
+                if active { ACCENT } else { LINE },
             );
             provider_logo(ui, id, cell.left_center() + vec2(25., 0.), 24.);
             clipped(
@@ -86,7 +86,7 @@ fn vendor_grid(ui: &mut Ui, selected: Option<&str>, skip: &[Connection]) -> Opti
                 name,
                 13.,
                 active,
-                if active { BLUE } else { INK },
+                if active { ACCENT } else { INK },
             );
             if hit.clicked() {
                 choice = Some((id, name, base));
@@ -308,7 +308,7 @@ impl Services {
         let response = target(ui, r, ("model-scope", scope));
         let selected = self.picked == Some(scope);
         let hot = response.hovered() || response.has_focus();
-        let color = if selected || hot { BLUE } else { INK };
+        let color = if selected || hot { ACCENT } else { INK };
         tile(
             ui,
             r,
@@ -320,7 +320,7 @@ impl Services {
             } else {
                 WHITE
             },
-            if selected { BLUE } else { LINE },
+            if selected { ACCENT } else { LINE },
         );
         let mid = r.center();
         if !glyph.is_empty() {
@@ -329,7 +329,7 @@ impl Services {
                 mid - vec2(39., 0.),
                 glyph,
                 15.,
-                if selected || hot { BLUE } else { MUTED },
+                if selected || hot { ACCENT } else { MUTED },
             );
         }
         center(
@@ -792,7 +792,7 @@ impl App {
                 });
             });
             if !s.feedback.is_empty() {
-                ui.colored_label(BLUE, &s.feedback);
+                ui.colored_label(ACCENT, &s.feedback);
             }
             if sources.is_empty() {
                 help(ui, "添加服务商并保存 API Key，即可为各项任务选择模型。");

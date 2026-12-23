@@ -37,17 +37,16 @@ impl App {
     fn hero(&mut self, ui: &mut Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 350.), egui::Sense::hover());
         let compact = r.width() < 865.;
-        let pad = if compact { 19. } else { 28. };
+        let pad = if compact { 12. } else { 24. };
         let x = r.left() + pad;
         let y = r.top();
         let side = (r.width() * 0.328).clamp(211., 365.);
         let right = r.right() - pad - side;
-        let width = right - x - if compact { 18. } else { 32. };
+        let width = right - x - if compact { 30. } else { 60. };
         let end = x + width;
-        tile(ui, r, 12, WHITE, LINE);
+
         left(ui, pos2(x, y + 39.), "新建会议", 20., true, INK);
-        let divider = (end + right) * 0.5;
-        line(ui, pos2(divider, y + 24.), pos2(divider, r.bottom() - 24.));
+
         let title = box_at(x, y + 72., width, 39.);
         tile(
             ui,
@@ -55,7 +54,7 @@ impl App {
             7,
             WHITE,
             if ui.memory(|m| m.has_focus(Id::new("title"))) {
-                BLUE
+                ACCENT
             } else {
                 EDGE
             },
@@ -64,8 +63,8 @@ impl App {
             ui,
             title.left_center() + vec2(12., 0.),
             "会议名称",
-            13.,
-            true,
+            13.5,
+            false,
             INK,
         );
         field(
@@ -82,7 +81,7 @@ impl App {
             project,
             7,
             WHITE,
-            if select.hovered() { BLUE } else { EDGE },
+            if select.hovered() { ACCENT } else { EDGE },
         );
         icon(
             ui,
@@ -101,7 +100,11 @@ impl App {
             },
             13.5,
             false,
-            if self.project.is_empty() { MUTED } else { BLUE },
+            if self.project.is_empty() {
+                MUTED
+            } else {
+                ACCENT
+            },
         );
         icon(
             ui,
@@ -119,20 +122,20 @@ impl App {
             (mic_y, "麦克风", if self.mic { "mic" } else { "mic.slash" }),
             (bell_y, "点名提醒", "bell"),
         ] {
-            icon(ui, pos2(x + 8., cy), symbol, 15., INK);
-            left(ui, pos2(x + 23., cy), name, 13.5, true, INK);
+            icon(ui, pos2(x + 8., cy), symbol, 16., MUTED);
+            left(ui, pos2(x + 25., cy), name, 14., false, INK);
         }
         if toggle(ui, box_at(x + 93., mic_y - 15., 42., 30.), "mic", self.mic) {
             self.mic = !self.mic;
         }
         let mut lang = self.config.summary_language.min(2);
-        let lang_w = if compact { 118. } else { 142. };
+        let lang_w = if compact { 113. } else { 142. };
         left(
             ui,
             pos2(end - lang_w - 64., mic_y),
             "纪要语言",
-            12.,
-            true,
+            12.5,
+            false,
             MUTED,
         );
         segments(
@@ -160,7 +163,7 @@ impl App {
                 self.save_config(false);
             }
         }
-        let modes = if compact { 149. } else { 174. };
+        let modes = if compact { 141. } else { 174. };
         let mut mode = usize::from(self.config.strong_alert);
         segments(
             ui,
@@ -174,7 +177,7 @@ impl App {
             self.save_config(false);
         }
         let names = box_at(x + 146., bell_y - 15., width - modes - 154., 30.);
-        if names.width() > 65. {
+        if names.width() > 51. {
             clipped(
                 ui,
                 names,
@@ -185,7 +188,7 @@ impl App {
                 },
                 12.,
                 false,
-                BLUE,
+                ACCENT,
             );
             if target(ui, names, "names").clicked() {
                 self.dialog(Dialog::Names, self.config.names.clone());
@@ -230,7 +233,7 @@ impl App {
                 self.invitation.shortcut(),
                 12.5,
                 true,
-                BLUE,
+                ACCENT,
             );
             if link.clicked() {
                 self.go(Page::Settings);
@@ -247,7 +250,7 @@ impl App {
             &message,
             12.,
             false,
-            if hover.hovered() { BLUE } else { MUTED },
+            if hover.hovered() { ACCENT } else { MUTED },
         );
         if hover.clicked() {
             self.go(Page::Settings);
@@ -265,9 +268,9 @@ impl App {
         } else if hit.is_pointer_button_down_on() {
             PRESS
         } else if hit.hovered() {
-            Color32::from_rgb(31, 83, 191)
+            SEA
         } else {
-            BLUE
+            ACCENT
         };
         tile(ui, start, 8, fill, CLEAR);
         icon(ui, start.center() - vec2(40., 0.), "waveform", 17., WHITE);
@@ -286,22 +289,24 @@ impl App {
         if hit.clicked() && !self.busy {
             self.start();
         }
-        let row_height = if compact { 76. } else { 84. };
+        let row_height = if compact { 92. } else { 105. };
         let mid = r.center().y;
-        line(ui, pos2(right + 48., mid), pos2(r.right() - pad - 10., mid));
+        let figure = if side < 250. { 41. } else { 56. };
+        let indent = figure + if side < 250. { 16. } else { 28. };
+        line(ui, pos2(right + 6., mid), pos2(r.right() - pad - 6., mid));
         let drop = ui.input(|i| !i.raw.hovered_files.is_empty());
         let chosen = self.window.as_ref().map(|w| w.title.clone());
-        for (i, (title, detail, symbol, color)) in [
-            ("导入录音", "选择或拖入音频文件", "doc.badge.arrow.up", INK),
+        for (i, (title, detail, illustration, color)) in [
+            ("导入录音", "选择或拖入音频文件", Art::Recording, INK),
             (
                 "会议画面",
-                chosen.as_deref().unwrap_or(if side < 240. {
-                    "选择窗口，捕捉翻页"
+                chosen.as_deref().unwrap_or(if side < 275. {
+                    "选窗口，自动截图"
                 } else {
                     "选择窗口，自动捕捉翻页"
                 }),
-                "rectangle.on.rectangle",
-                if chosen.is_some() { BLUE } else { INK },
+                Art::Slides,
+                if chosen.is_some() { ACCENT } else { INK },
             ),
         ]
         .into_iter()
@@ -323,31 +328,38 @@ impl App {
                     CLEAR,
                 );
             }
-            let dot = cell.left_center() + vec2(22., 0.);
-            icon(ui, dot, symbol, 19., color);
+            illustration.draw(ui, cell.left_center() + vec2(figure * 0.5 + 6., 0.), figure);
             left(
                 ui,
-                cell.left_center() + vec2(48., -10.),
+                cell.left_center() + vec2(indent, -12.),
                 title,
-                14.,
+                15.,
                 true,
-                INK,
+                if hit.hovered() { ACCENT } else { color },
             );
             clipped(
                 ui,
-                box_at(right + 48., cell.center().y + 1., side - 78., 20.),
+                box_at(
+                    right + indent,
+                    cell.center().y + 2.,
+                    side - indent - 21.,
+                    22.,
+                ),
                 detail,
-                12.,
+                if side < 250. { 12. } else { 13. },
                 false,
                 MUTED,
             );
             icon(
                 ui,
-                cell.right_center() - vec2(19., 0.),
+                cell.right_center() - vec2(11., 0.),
                 "chevron.right",
-                10.,
-                MUTED,
+                13.,
+                if hit.hovered() { ACCENT } else { MUTED },
             );
+            if chosen.is_some() && i == 1 {
+                hit.clone().on_hover_text(detail);
+            }
             if hit.clicked() && !self.busy {
                 if i == 0 {
                     self.import();
@@ -363,31 +375,37 @@ impl App {
     }
 
     pub(super) fn library(&mut self, ui: &mut Ui, home: bool) {
+        let gutter = if ui.available_width() < 865. { 12 } else { 24 };
         if !home {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(self.ui_state.project_filter.is_empty(), "全部项目")
-                    .clicked()
-                {
-                    self.ui_state.project_filter.clear();
-                }
-                for name in self.projects() {
-                    if ui
-                        .selectable_label(self.ui_state.project_filter == name, &name)
-                        .clicked()
-                    {
-                        self.ui_state.project_filter = name;
-                    }
-                }
-                if ui.link("＋ 新建项目").clicked() {
-                    self.dialog(Dialog::Project(None), String::new());
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("导入录音").clicked() && !self.busy {
-                        self.import();
-                    }
+            Frame::new()
+                .inner_margin(Margin::symmetric(gutter, 0))
+                .show(ui, |ui| {
+                    ui.visuals_mut().selection.bg_fill = PALE;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(self.ui_state.project_filter.is_empty(), "全部项目")
+                            .clicked()
+                        {
+                            self.ui_state.project_filter.clear();
+                        }
+                        for name in self.projects() {
+                            if ui
+                                .selectable_label(self.ui_state.project_filter == name, &name)
+                                .clicked()
+                            {
+                                self.ui_state.project_filter = name;
+                            }
+                        }
+                        if ui.link("＋ 新建项目").clicked() {
+                            self.dialog(Dialog::Project(None), String::new());
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("导入录音").clicked() && !self.busy {
+                                self.import();
+                            }
+                        });
+                    });
                 });
-            });
         }
         let query = self.query.trim().to_lowercase();
         let mut options = Vec::new();
@@ -429,8 +447,8 @@ impl App {
         let recent = home && query.is_empty();
         let mut next = None;
         let mut archive = None;
-        card()
-            .inner_margin(Margin::symmetric(20, 10))
+        Frame::new()
+            .inner_margin(Margin::symmetric(gutter, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (header, _) =
@@ -445,7 +463,7 @@ impl App {
                     } else {
                         "全部会议"
                     },
-                    16.,
+                    17.,
                     true,
                     INK,
                 );
@@ -470,15 +488,15 @@ impl App {
                     }
                     let active = self.ui_state.filter == i;
                     if active || hit.hovered() {
-                        tile(ui, pill, 6, if active { HOVER } else { SUBTLE }, CLEAR);
+                        tile(ui, pill, 6, if active { PALE } else { SUBTLE }, CLEAR);
                     }
                     center(
                         ui,
                         pill.center(),
                         filter,
-                        12.,
-                        true,
-                        if active { INK } else { MUTED },
+                        12.5,
+                        active,
+                        if active { ACCENT } else { MUTED },
                     );
                     x += w + 4.;
                 }
@@ -491,14 +509,14 @@ impl App {
                         &format!("全部会议 ({})", self.notes.len()),
                         13.,
                         true,
-                        BLUE,
+                        ACCENT,
                     );
                     icon(
                         ui,
                         all.right_center() - vec2(4., 0.),
                         "chevron.right",
                         9.,
-                        BLUE,
+                        ACCENT,
                     );
                     if target(ui, all, "all").clicked() {
                         self.go(Page::Library);
@@ -539,15 +557,20 @@ impl App {
                     let mid = row.center().y;
                     let tag = box_at(end - 404., mid - 14., 100., 28.);
                     let main = Rect::from_min_max(row.min, pos2(tag.left() - 4., row.bottom()));
-                    let rowhit = target(ui, main, ("row", idx));
-                    let taghit = target(ui, tag, ("tag", idx));
+                    let rowhit = target(ui, main, ("row", idx)).on_hover_text(&n.title);
+                    let taghit =
+                        target(ui, tag, ("tag", idx)).on_hover_text(if n.project.is_empty() {
+                            "加入项目".into()
+                        } else {
+                            format!("更改项目 · {}", n.project)
+                        });
                     let rest = target(
                         ui,
                         Rect::from_min_max(tag.right_top(), row.max),
                         ("more", idx),
                     );
                     if rowhit.hovered() || rest.hovered() {
-                        tile(ui, row.expand(3.), 6, CANVAS, CLEAR);
+                        tile(ui, row.expand(3.), 6, SUBTLE, CLEAR);
                     }
                     if (rowhit.clicked() || rest.clicked()) && !self.busy {
                         next = Some(idx);
@@ -558,7 +581,7 @@ impl App {
                         mark,
                         "waveform",
                         16.,
-                        if rowhit.hovered() { BLUE } else { MUTED },
+                        if rowhit.hovered() { ACCENT } else { MUTED },
                     );
                     clipped(
                         ui,
@@ -576,12 +599,12 @@ impl App {
                             ui,
                             tag,
                             7,
-                            if taghit.hovered() { PALE } else { WHITE },
-                            LINE,
+                            if taghit.hovered() { PALE } else { SUBTLE },
+                            CLEAR,
                         );
                         clipped(
                             ui,
-                            tag.shrink2(vec2(6., 0.)),
+                            tag.shrink2(vec2(8., 0.)),
                             if n.project.is_empty() {
                                 "＋ 加入项目"
                             } else {
@@ -604,12 +627,12 @@ impl App {
                     let (name, dot) = match state {
                         1 => ("待转写", Color32::from_rgb(147, 153, 164)),
                         2 => ("待纪要", Color32::from_rgb(210, 142, 37)),
-                        _ => ("已完成", Color32::from_rgb(32, 155, 106)),
+                        _ => ("已完成", ACCENT),
                     };
                     ui.painter().circle_filled(pos2(end - 145., mid), 3.2, dot);
                     left(ui, pos2(end - 135., mid), name, 12., false, MUTED);
                     let color = if rowhit.hovered() || rest.hovered() {
-                        BLUE
+                        ACCENT
                     } else {
                         MUTED
                     };
@@ -629,35 +652,31 @@ impl App {
                         vec2(
                             ui.available_width(),
                             if ui.ctx().screen_rect().height() < 665. && recent {
-                                89.
+                                101.
                             } else {
-                                139.
+                                174.
                             },
                         ),
                         egui::Sense::hover(),
                     );
-                    let mid = empty.center();
-                    let small = empty.height() < 110.;
-                    icon(
-                        ui,
-                        mid - vec2(0., if small { 23. } else { 33. }),
-                        if query.is_empty() {
-                            "waveform.circle"
-                        } else {
-                            "magnifyingglass"
-                        },
-                        if small { 23. } else { 31. },
-                        BLUE,
-                    );
                     let (title, hint) = if !query.is_empty() {
                         ("没有匹配的会议", "试试其他关键词")
                     } else if self.ui_state.filter != 0 {
-                        ("没有待处理的会议", "")
+                        ("没有待处理的会议", "切换到全部会议查看历史记录")
                     } else {
-                        ("还没有会议", "开始记录或导入录音后，在这里回顾会议。")
+                        ("还没有会议", "开始记录或导入录音后，在这里回顾会议")
                     };
-                    center(ui, mid + vec2(0., 4.), title, 15., true, INK);
-                    center(ui, mid + vec2(0., 30.), hint, 13., false, MUTED);
+                    empty_state(
+                        ui,
+                        empty,
+                        if query.is_empty() {
+                            Art::Notes
+                        } else {
+                            Art::Lookup
+                        },
+                        title,
+                        hint,
+                    );
                 }
             });
         if let Some(i) = next {

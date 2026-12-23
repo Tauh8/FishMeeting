@@ -50,7 +50,11 @@ fn glyph(ui: &mut Ui, at: Pos2, symbol: &str, hint: &str, active: bool) -> bool 
         at,
         symbol,
         15.,
-        if active || hit.hovered() { BLUE } else { MUTED },
+        if active || hit.hovered() {
+            ACCENT
+        } else {
+            MUTED
+        },
     );
     hit.clicked()
 }
@@ -77,11 +81,17 @@ impl App {
         let pad = if r.width() < 350. { 14. } else { 19. };
         let x = r.left() + pad;
         let w = r.width() - 2. * pad;
-        tile(ui, r, 0, WHITE, CLEAR);
+        tile(ui, r, 0, SUBTLE, CLEAR);
         line(ui, r.left_top(), r.left_bottom());
         line(ui, r.left_top(), r.right_top());
         let y = r.top() + 26.;
-        icon(ui, pos2(x + 9., y), "sparkles", 18., BLUE);
+        icon(
+            ui,
+            pos2(x + 9., y),
+            "bubble.left.and.bubble.right",
+            18.,
+            ACCENT,
+        );
         left(ui, pos2(x + 27., y), "会议助手", 15., true, INK);
         let right = r.right() - pad - 8.;
         if glyph(ui, pos2(right, y), "xmark", "关闭助手", false) {
@@ -143,17 +153,16 @@ impl App {
             let h = height.clamp(37., (r.height() * 0.21).clamp(44., 130.));
             let quote_h = if chat.quote.is_some() { 38. } else { 0. };
             let input = box_at(x, bottom - h - 59. - quote_h, w, h + 59. + quote_h);
-            shadow(ui, input, 12, 8, 10);
-            tile(ui, input, 12, WHITE, if active { BLUE } else { EDGE });
+            tile(ui, input, 12, WHITE, if active { ACCENT } else { EDGE });
             if let Some(q) = &chat.quote {
                 let reference = box_at(x + 10., input.top() + 10., w - 20., 32.);
-                tile(ui, reference, 10, PALE, CLEAR);
+                tile(ui, reference, 6, PALE, CLEAR);
                 icon(
                     ui,
                     reference.left_center() + vec2(15., 0.),
                     "quote.opening",
                     13.,
-                    BLUE,
+                    ACCENT,
                 );
                 let title = box_at(
                     reference.left() + 29.,
@@ -285,7 +294,7 @@ impl App {
                     ui.memory_mut(|m| m.toggle_popup(Id::new("event-watches")));
                 }
                 if !self.watches.pending.is_empty() {
-                    ui.painter().circle_filled(bell + vec2(7., -7.), 3., BLUE);
+                    ui.painter().circle_filled(bell + vec2(7., -7.), 3., ACCENT);
                 }
                 let anchor = ui.interact(
                     Rect::from_center_size(bell, Vec2::splat(26.)),
@@ -345,7 +354,7 @@ impl App {
                 model_name,
                 12.,
                 false,
-                if model_hit.hovered() { BLUE } else { MUTED },
+                if model_hit.hovered() { ACCENT } else { MUTED },
             );
             icon(
                 ui,
@@ -373,7 +382,7 @@ impl App {
                 if busy {
                     INK
                 } else if ready {
-                    BLUE
+                    ACCENT
                 } else {
                     PALE
                 },
@@ -429,13 +438,18 @@ impl App {
                 if chat.history {
                     ui.label(label("对话记录", 13., true, MUTED));
                     if n.chat.is_empty() {
-                        ui.label("还没有对话");
+                        placeholder(ui, Art::Chat, "还没有对话", "提问后可在这里回顾");
                     }
                     for offset in n.thread_starts.iter().copied().rev().chain([0]) {
                         let Some(q) = n.chat.get(offset) else {
                             continue;
                         };
-                        let title = q.split_once("\n\n").map(|(_, q)| q).unwrap_or(q);
+                        let (quote, title) = question_parts(q);
+                        let title = if title == "帮我回答" {
+                            quote.unwrap_or(title)
+                        } else {
+                            title
+                        };
                         if picker_row(
                             ui,
                             offset,
@@ -462,16 +476,11 @@ impl App {
                         })
                         .collect::<Vec<_>>();
                     if filtered.is_empty() {
-                        ui.label(label(
-                            if n.lines.is_empty() {
-                                "还没有转写内容"
-                            } else {
-                                "没有匹配的发言"
-                            },
-                            13.,
-                            false,
-                            MUTED,
-                        ));
+                        if n.lines.is_empty() {
+                            placeholder(ui, Art::Notes, "还没有转写内容", "转写后可选择发言提问");
+                        } else {
+                            placeholder(ui, Art::Lookup, "没有匹配的发言", "试试其他关键词");
+                        }
                     }
                     for (idx, l) in filtered {
                         if picker_row(
@@ -552,7 +561,7 @@ impl App {
                     if v.answer.is_empty() || v.hide_json && v.answer.trim_start().starts_with('{')
                     {
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(15.).color(BLUE));
+                            ui.add(egui::Spinner::new().size(15.).color(ACCENT));
                             ui.label(label("正在查阅本场发言…", 13.5, false, MUTED));
                         });
                     } else {
@@ -658,40 +667,47 @@ fn prompts(live: bool) -> [(&'static str, &'static str); 3] {
 
 fn welcome(ui: &mut Ui, h: f32, live: bool) -> Option<&'static str> {
     let mut selected = None;
-    ui.add_space(((h - 221.) * 0.40).max(0.));
-    if h > 235. {
-        let (a, _) = ui.allocate_exact_size(vec2(60., 36.), egui::Sense::hover());
-        fish(ui, a.left_center() + vec2(24., 0.), 53.);
+    let row_h = if h < 225. { 32. } else { 40. };
+    let art_h = if h > 290. {
+        56.
+    } else if h > 232. {
+        40.
+    } else {
+        0.
+    };
+    let content_h = 3. * row_h + 49. + if art_h > 0. { art_h + 10. } else { 0. };
+    ui.spacing_mut().item_spacing.y = 4.;
+    ui.add_space(((h - content_h) * 0.43).max(0.));
+    if art_h > 0. {
+        let (r, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), art_h), egui::Sense::hover());
+        Art::Chat.draw(ui, r.center(), art_h * 1.27);
     }
-    ui.label(label(
+    let (heading, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 34.), egui::Sense::hover());
+    center(
+        ui,
+        heading.center(),
         if live {
             "想跟上哪段讨论？"
         } else {
             "想回顾哪部分？"
         },
-        18.,
+        16.,
         true,
         INK,
-    ));
-    ui.add_space(3.);
+    );
+    ui.add_space(4.);
     for ((title, q), symbol) in
         prompts(live)
             .into_iter()
             .zip(["list.bullet", "person.2", "bubble.left.and.bubble.right"])
     {
-        let (row, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), if h > 215. { 42. } else { 33. }),
-            egui::Sense::hover(),
-        );
+        let (row, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
         let hit = target(ui, row, ("suggest", symbol));
-        tile(
-            ui,
-            row,
-            7,
-            if hit.hovered() { SUBTLE } else { WHITE },
-            CLEAR,
-        );
-        icon(ui, row.left_center() + vec2(22., 0.), symbol, 15., MUTED);
+        tile(ui, row, 7, if hit.hovered() { PALE } else { CLEAR }, CLEAR);
+        icon(ui, row.left_center() + vec2(22., 0.), symbol, 15., ACCENT);
         left(
             ui,
             row.left_center() + vec2(43., 0.),
@@ -724,8 +740,8 @@ fn picker_row(ui: &mut Ui, idx: usize, title: &str, detail: &str, active: bool) 
         ui,
         row,
         12,
-        if active || hit.hovered() { PALE } else { WHITE },
-        LINE,
+        if active || hit.hovered() { PALE } else { CLEAR },
+        CLEAR,
     );
     clipped(
         ui,
@@ -746,15 +762,30 @@ fn picker_row(ui: &mut Ui, idx: usize, title: &str, detail: &str, active: bool) 
     hit.clicked()
 }
 
+const CALLED: &str = "有人提到我「";
+const REQUEST: &str = "」。请结合前后发言，给我一句可以直接说的回复。";
+
+pub(super) fn reply_prompt(line: &str) -> String {
+    format!("{CALLED}{line}{REQUEST}")
+}
+
+// Keep the complete prompt in the conversation for subsequent turns and retries.
+fn question_parts(q: &str) -> (Option<&str>, &str) {
+    if let Some(line) = q.strip_prefix(CALLED).and_then(|s| s.strip_suffix(REQUEST)) {
+        (Some(line), "帮我回答")
+    } else {
+        q.strip_prefix("> ")
+            .and_then(|s| s.split_once("\n\n"))
+            .map_or((None, q), |(a, b)| (Some(a), b))
+    }
+}
+
 fn bubble(ui: &mut Ui, q: &str) {
-    let (quote, t) = q
-        .strip_prefix("> ")
-        .and_then(|s| s.split_once("\n\n"))
-        .map_or((None, q), |(a, b)| (Some(a), b));
+    let (quote, t) = question_parts(q);
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
         Frame::new()
-            .fill(SUBTLE)
-            .corner_radius(11)
+            .fill(PALE)
+            .corner_radius(12)
             .inner_margin(Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 let max = ui.available_width() * 0.91;
@@ -776,7 +807,7 @@ fn bubble(ui: &mut Ui, q: &str) {
                             .on_hover_text(quote);
                     }
                     ui.add(
-                        egui::Label::new(label(t, 14., false, INK))
+                        egui::Label::new(label(t, 14., false, INK).line_height(Some(21.)))
                             .wrap()
                             .selectable(true),
                     );
@@ -846,7 +877,7 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
         }
         for (k, part) in s.split("**").enumerate() {
             let bold = heading || raw.starts_with("##") || k % 2 == 1;
-            let mut f = egui::TextFormat::simple(font(14.5, bold), INK);
+            let mut f = egui::TextFormat::simple(font(if heading { 16. } else { 14.5 }, bold), INK);
             f.line_height = Some(22.);
             job.append(part, 0., f);
         }
@@ -854,7 +885,7 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
         if bullet.is_some() {
             ui.horizontal_top(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(8., 22.), egui::Sense::hover());
-                ui.painter().circle_filled(r.center(), 2.5, BLUE);
+                ui.painter().circle_filled(r.center(), 2.5, ACCENT);
                 ui.add(body);
             });
         } else {
@@ -873,19 +904,13 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
                     stamp(l.start),
                     l.text
                 ));
-                tile(
-                    ui,
-                    cell,
-                    6,
-                    if hit.hovered() { PALE } else { SUBTLE },
-                    CLEAR,
-                );
+                tile(ui, cell, 6, if hit.hovered() { MINT } else { WHITE }, CLEAR);
                 icon(
                     ui,
                     cell.left_center() + vec2(14., 0.),
                     "waveform",
                     11.,
-                    BLUE,
+                    ACCENT,
                 );
                 left(
                     ui,
@@ -893,7 +918,7 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
                     &stamp(l.start),
                     11.5,
                     true,
-                    BLUE,
+                    ACCENT,
                 );
                 if hit.clicked() {
                     *out = Some(Action::Locate(l.id.clone()));
@@ -906,6 +931,19 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn name_alerts_display_the_quote_without_changing_the_prompt() {
+        let line = "小夏，周五能交付吗？";
+        let prompt = reply_prompt(line);
+        assert_eq!(question_parts(&prompt), (Some(line), "帮我回答"));
+        let typed = "有人提到我「小夏」，说了什么？";
+        assert_eq!(question_parts(typed), (None, typed));
+        assert_eq!(
+            question_parts("> 引用\n\n问题\n补充"),
+            (Some("引用"), "问题\n补充")
+        );
+    }
+
     #[test]
     fn only_real_timestamps_link_to_transcript() {
         let mut n = Note::default();

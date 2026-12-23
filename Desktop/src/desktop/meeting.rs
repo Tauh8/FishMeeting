@@ -2,18 +2,29 @@ use super::*;
 
 fn action(ui: &mut Ui, r: Rect, symbol: &str, title: &str, selected: bool) -> bool {
     let hit = target(ui, r, ("action", symbol));
-    let color = if selected || hit.hovered() { BLUE } else { INK };
+    let color = if selected || hit.hovered() {
+        ACCENT
+    } else {
+        INK
+    };
     if selected || hit.hovered() {
         tile(ui, r, 7, if selected { PALE } else { HOVER }, CLEAR);
     }
     icon(ui, r.left_center() + vec2(18., 0.), symbol, 15., color);
-    left(ui, r.left_center() + vec2(33., 0.), title, 13., true, color);
+    left(
+        ui,
+        r.left_center() + vec2(33., 0.),
+        title,
+        13.,
+        selected,
+        color,
+    );
     hit.clicked()
 }
 fn heading(ui: &mut Ui, symbol: &str, name: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(22., 28.), egui::Sense::hover());
-        icon(ui, r.center(), symbol, 18., BLUE);
+        icon(ui, r.center(), symbol, 18., ACCENT);
         ui.label(label(name, 18., true, INK));
     });
 }
@@ -62,7 +73,7 @@ impl App {
                 self.level = 0.;
             }
             let end = box_at(right - 98., 11., 98., 34.);
-            tile(ui, end, 10, BLUE, CLEAR);
+            tile(ui, end, 10, ACCENT, CLEAR);
             center(
                 ui,
                 end.center(),
@@ -110,7 +121,13 @@ impl App {
             let project = &self.notes[i].project;
             let crumb = box_at(x + 87., 11., (right - x - 524.).clamp(130., 295.), 34.);
             let hit = target(ui, crumb, "project-crumb");
-            icon(ui, crumb.left_center() + vec2(9., 0.), "folder", 15., BLUE);
+            icon(
+                ui,
+                crumb.left_center() + vec2(9., 0.),
+                "folder",
+                15.,
+                ACCENT,
+            );
             clipped(
                 ui,
                 box_at(crumb.left() + 25., 11., crumb.width() - 27., 34.),
@@ -121,7 +138,7 @@ impl App {
                 },
                 13.,
                 true,
-                if hit.hovered() { BLUE } else { MUTED },
+                if hit.hovered() { ACCENT } else { MUTED },
             );
             if hit.clicked() {
                 self.dialog(Dialog::Project(Some(i)), String::new());
@@ -144,7 +161,7 @@ impl App {
         if action(
             ui,
             box_at(right - 203., 11., 96., 34.),
-            "sparkles",
+            "bubble.left.and.bubble.right",
             "问助手",
             self.ui_state.assistant,
         ) {
@@ -191,9 +208,9 @@ impl App {
         let mut top = y;
         if live {
             let hero = box_at(area.left(), y, area.width(), 137.);
-            tile(ui, hero, 0, WHITE, CLEAR);
-            icon(ui, pos2(x + 7., y + 25.), "waveform", 15., BLUE);
-            left(ui, pos2(x + 24., y + 25.), "当前正在聊", 13., true, BLUE);
+            tile(ui, hero, 0, SUBTLE, CLEAR);
+            icon(ui, pos2(x + 7., y + 25.), "waveform", 15., ACCENT);
+            left(ui, pos2(x + 24., y + 25.), "当前正在聊", 13., true, ACCENT);
             let state = if self.stopping {
                 "正在保存"
             } else if self.clock.is_paused() {
@@ -229,7 +246,8 @@ impl App {
                     })
             };
             let mut preview = child(ui, box_at(x, y + 44., right - x, 78.), "latest");
-            preview.add(egui::Label::new(label(last, 17., true, INK)).wrap());
+            preview
+                .add(egui::Label::new(label(last, 18., true, INK).line_height(Some(25.))).wrap());
             if let Some(l) = note.lines.last().filter(|_| !note.points.is_empty()) {
                 preview.add(
                     egui::Label::new(label(
@@ -248,7 +266,13 @@ impl App {
             }
             top += 137.;
         } else {
-            let inset = ((area.width() - 992.) * 0.5).max(32.);
+            let inset = if tight {
+                18.
+            } else if self.ui_state.assistant {
+                32.
+            } else {
+                ((area.width() - 900.) * 0.5).max(32.)
+            };
             let mut title = child(
                 ui,
                 box_at(
@@ -320,11 +344,15 @@ impl App {
                 rect.center(),
                 name,
                 14.,
-                true,
-                if active || hit.hovered() { BLUE } else { MUTED },
+                active,
+                if active || hit.hovered() {
+                    ACCENT
+                } else {
+                    MUTED
+                },
             );
             if active {
-                tile(ui, box_at(tx, top + 40., 62., 3.), 2, BLUE, CLEAR);
+                tile(ui, box_at(tx + 3., top + 41., 56., 2.), 1, ACCENT, CLEAR);
             }
             tx += if tight { 78. } else { 92. };
         }
@@ -333,7 +361,32 @@ impl App {
             pos2(area.left(), top + 44.),
             pos2(right_edge, top + 44.),
         );
-        if width > 340. && self.tab != 4 {
+        let show_tools = !live && width >= 625.;
+        if show_tools && self.tab != 4 {
+            let tools = box_at(body_x + width - 355., top + 4., 255., 34.);
+            let mut controls = child(ui, tools, "document-actions");
+            controls.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().button_padding = vec2(9., 6.);
+                ui.visuals_mut().button_frame = false;
+                if self.tab == 1 {
+                    self.transcribe_button(ui, i);
+                } else if !self.notes[i].points.is_empty() {
+                    self.reader.controls(
+                        ui,
+                        &self.notes[i],
+                        &self.config,
+                        &self.tx,
+                        &mut self.player,
+                    );
+                }
+            });
+        }
+        let can_copy = match self.tab {
+            0 => !self.notes[i].points.is_empty() || !self.notes[i].tasks.is_empty(),
+            1 => !self.notes[i].lines.is_empty(),
+            _ => false,
+        };
+        if width > 340. && can_copy {
             let copy = box_at(body_x + width - 90., top + 4., 90., 34.);
             if action(
                 ui,
@@ -378,34 +431,62 @@ impl App {
             .show(&mut doc, |ui| {
                 ui.add_space(14.);
                 match self.tab {
-                    1 => self.transcription(ui, i),
+                    1 => {
+                        if !show_tools {
+                            self.transcribe_button(ui, i);
+                        }
+                        self.transcription(ui, i)
+                    }
                     4 => {
                         if self.notes[i].photos.is_empty() {
-                            ui.colored_label(MUTED, "本场暂无会议画面");
+                            placeholder(
+                                ui,
+                                Art::Slides,
+                                "暂无会议画面",
+                                if live && self.window.is_some() {
+                                    "检测到翻页后，截图会显示在这里"
+                                } else {
+                                    "开始记录前，在首页选择会议窗口"
+                                },
+                            );
                         }
                         for p in self.notes[i].photos.iter().rev() {
-                            ui.label(label(&stamp(p.time), 13., true, BLUE));
+                            ui.label(label(&stamp(p.time), 13., true, ACCENT));
                             draw_photo(ui, p, &mut self.images);
                         }
                     }
                     _ => {
                         let n = &mut self.notes[i];
-                        if !n.active && !n.points.is_empty() {
-                            self.reader
-                                .controls(ui, n, &self.config, &self.tx, &mut self.player);
+                        if !n.active && !n.points.is_empty() && !show_tools {
+                            ui.horizontal_wrapped(|ui| {
+                                self.reader.controls(
+                                    ui,
+                                    n,
+                                    &self.config,
+                                    &self.tx,
+                                    &mut self.player,
+                                );
+                            });
                         }
-                        heading(ui, "flag", "会议结论");
                         if n.points.is_empty() {
-                            ui.colored_label(
-                                MUTED,
-                                if live {
-                                    "开始讨论后，纪要会在这里更新。"
-                                } else if n.lines.is_empty() {
-                                    "本场没有转写内容，可回听原录音。"
-                                } else {
-                                    "点击「生成纪要」整理本场发言。"
-                                },
-                            );
+                            let (title, hint) = if self.busy {
+                                ("正在整理纪要", "稍后可在这里查看结论和行动项")
+                            } else if live && self.config.speech.is_empty() {
+                                ("正在本机录音", "会后可在「完整转写」中转写录音")
+                            } else if live && self.config.key.is_empty() {
+                                ("尚未配置纪要模型", "会后可在「模型与服务」中设置")
+                            } else if live {
+                                ("等待第一段纪要", "讨论开始后，关键内容会在这里更新")
+                            } else if n.lines.is_empty() {
+                                ("还没有纪要", "先在「完整转写」里转写录音")
+                            } else {
+                                ("还没有纪要", "点击「生成纪要」整理本场发言")
+                            };
+                            if n.tasks.is_empty() {
+                                placeholder(ui, Art::Notes, title, hint);
+                            }
+                        } else {
+                            heading(ui, "flag", "会议结论");
                         }
                         let mut section = "";
                         for p in &n.points {
@@ -416,12 +497,15 @@ impl App {
                             ui.horizontal_top(|ui| {
                                 let (dot, _) =
                                     ui.allocate_exact_size(vec2(7., 22.), egui::Sense::hover());
-                                ui.painter().circle_filled(dot.center(), 3., BLUE);
+                                ui.painter().circle_filled(dot.center(), 2.5, ACCENT);
                                 ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 6.;
                                     let paragraph = ui.add(
-                                        egui::Label::new(label(&p.text, 15.5, true, INK))
-                                            .wrap()
-                                            .selectable(true),
+                                        egui::Label::new(
+                                            label(&p.text, 15.5, true, INK).line_height(Some(23.)),
+                                        )
+                                        .wrap()
+                                        .selectable(true),
                                     );
                                     paragraph.context_menu(|ui| {
                                         if ui.button("引用并提问").clicked() {
@@ -448,7 +532,7 @@ impl App {
                                                         &stamp(line.start),
                                                         12.,
                                                         false,
-                                                        BLUE,
+                                                        ACCENT,
                                                     ))
                                                     .clicked()
                                                 {
@@ -473,9 +557,12 @@ impl App {
                                     }
                                     if let Some(after) = &p.after {
                                         ui.add(
-                                            egui::Label::new(label(after, 14.5, false, MUTED))
-                                                .wrap()
-                                                .selectable(true),
+                                            egui::Label::new(
+                                                label(after, 14.5, false, MUTED)
+                                                    .line_height(Some(23.)),
+                                            )
+                                            .wrap()
+                                            .selectable(true),
                                         );
                                     }
                                 });
@@ -483,11 +570,19 @@ impl App {
                             ui.add_space(7.);
                         }
                         if !n.tasks.is_empty() {
-                            ui.separator();
+                            if !n.points.is_empty() {
+                                ui.separator();
+                            }
                             heading(ui, "checkmark.circle", "行动项");
                             for t in &mut n.tasks {
                                 ui.horizontal_wrapped(|ui| {
-                                    self.dirty |= ui.checkbox(&mut t.done, &t.text).changed();
+                                    let text = label(
+                                        &t.text,
+                                        14.,
+                                        false,
+                                        if t.done { MUTED } else { INK },
+                                    );
+                                    self.dirty |= checkbox(ui, &mut t.done, text).changed();
                                     for detail in [&t.owner, &t.deadline].into_iter().flatten() {
                                         ui.label(label(detail, 12., false, MUTED));
                                     }
@@ -499,30 +594,30 @@ impl App {
             });
     }
 
-    fn transcription(&mut self, ui: &mut Ui, i: usize) {
+    fn transcribe_button(&mut self, ui: &mut Ui, i: usize) {
         if !self.notes[i].active && !self.busy {
-            let label = if self.notes[i].lines.is_empty() {
+            let caption = if self.notes[i].lines.is_empty() {
                 "用录音转写"
             } else {
                 "重新转写"
             };
-            if ui.button(label).clicked() {
+            if ui.button(label(caption, 13., false, ACCENT)).clicked() {
                 self.ui_state.tracks = recording::tracks(&self.notes[i].id);
                 self.dialog(Dialog::Transcribe, String::new());
             }
         }
+    }
+    fn transcription(&mut self, ui: &mut Ui, i: usize) {
         let n = &mut self.notes[i];
         if n.lines.is_empty() && self.drafts.iter().all(String::is_empty) {
-            ui.colored_label(
-                MUTED,
-                if !n.active {
-                    "本场没有转写内容"
-                } else if self.config.speech.is_empty() {
-                    "仅本机录音，未启用实时转写"
-                } else {
-                    "等待第一段发言…"
-                },
-            );
+            let (title, hint) = if !n.active {
+                ("暂无转写内容", "点击「用录音转写」识别本场发言")
+            } else if self.config.speech.is_empty() {
+                ("正在本机录音", "结束后可用录音转写")
+            } else {
+                ("等待第一段发言", "转写内容会按发言人排列")
+            };
+            placeholder(ui, Art::Recording, title, hint);
         }
         for s in self.drafts.iter().filter(|s| !s.is_empty()) {
             ui.colored_label(MUTED, s);
@@ -534,17 +629,55 @@ impl App {
             let l = &n.lines[if n.active { count - 1 - index } else { index }];
             let name = n.speaker(&l.speaker);
             ui.horizontal(|ui| {
-                if ui.link(label(name, 13., true, BLUE)).clicked() {
+                ui.spacing_mut().interact_size.y = 24.;
+                if ui
+                    .link(label(name, 13.5, true, ACCENT))
+                    .on_hover_text("指定说话人")
+                    .clicked()
+                {
                     rename = Some((l.speaker.clone(), name.to_owned(), l.clone()));
                 }
                 if n.active && self.clock.elapsed() <= l.end + 2. {
                     ui.label(label(&stamp(l.start), 12., false, MUTED));
-                } else if ui
-                    .button(label(&stamp(l.start), 12., false, MUTED))
-                    .on_hover_text("回听这句话")
-                    .clicked()
-                {
-                    play = Some((l.start, l.speaker == "我", l.end - l.start));
+                } else {
+                    let (time, hit) = ui.allocate_exact_size(vec2(88., 24.), egui::Sense::click());
+                    let hit = hit
+                        .on_hover_text("回听这句话")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let color = if hit.hovered() || hit.has_focus() {
+                        ACCENT
+                    } else {
+                        MUTED
+                    };
+                    tile(
+                        ui,
+                        time,
+                        6,
+                        if hit.hovered() || hit.has_focus() {
+                            PALE
+                        } else {
+                            SUBTLE
+                        },
+                        CLEAR,
+                    );
+                    icon(
+                        ui,
+                        time.left_center() + vec2(13., 0.),
+                        "play.fill",
+                        11.,
+                        color,
+                    );
+                    left(
+                        ui,
+                        time.left_center() + vec2(24., 0.),
+                        &stamp(l.start),
+                        12.,
+                        false,
+                        color,
+                    );
+                    if hit.clicked() {
+                        play = Some((l.start, l.speaker == "我", l.end - l.start));
+                    }
                 }
             });
             let highlight = self
@@ -555,11 +688,9 @@ impl App {
                 .is_some_and(|(id, ts)| id == &l.id && ts.elapsed().as_secs() < 5);
             let row = ui.add(
                 egui::Label::new(
-                    label(&l.text, 15., false, INK).background_color(if highlight {
-                        PALE
-                    } else {
-                        CLEAR
-                    }),
+                    label(&l.text, 15., false, INK)
+                        .line_height(Some(23.))
+                        .background_color(if highlight { PALE } else { CLEAR }),
                 )
                 .wrap()
                 .selectable(true),
@@ -594,7 +725,7 @@ impl App {
                     ui.close_menu();
                 }
             });
-            ui.add_space(9.);
+            ui.add_space(5.);
         }
         if let Some(value) = rename {
             self.rename = Some(value);

@@ -4,6 +4,9 @@ use egui::{pos2, vec2, Align2, Id, Pos2, Rect};
 mod paint;
 pub(crate) use paint::install_fonts;
 use paint::*;
+#[path = "desktop/illustration.rs"]
+mod illustration;
+use illustration::*;
 #[path = "desktop/assistant.rs"]
 mod assistant;
 #[path = "desktop/completion.rs"]
@@ -18,22 +21,24 @@ mod meeting_view;
 mod panels;
 #[path = "desktop/settings.rs"]
 mod settings;
-const EDGE: Color32 = Color32::from_rgb(213, 216, 222);
-const CANVAS: Color32 = Color32::from_rgb(250, 250, 251);
-const SUBTLE: Color32 = Color32::from_rgb(244, 245, 247);
-const HOVER: Color32 = Color32::from_rgb(237, 239, 242);
-const PRESS: Color32 = Color32::from_rgb(26, 75, 181);
+const EDGE: Color32 = Color32::from_rgb(207, 219, 214);
+const CANVAS: Color32 = Color32::WHITE;
+const SUBTLE: Color32 = Color32::from_rgb(246, 249, 248);
+const HOVER: Color32 = Color32::from_rgb(237, 244, 241);
+const PRESS: Color32 = Color32::from_rgb(3, 80, 64);
+const SEA: Color32 = Color32::from_rgb(7, 94, 74);
+const MINT: Color32 = Color32::from_rgb(194, 226, 213);
 const CLEAR: Color32 = Color32::TRANSPARENT;
 const RAIL: f32 = 80.;
 const TOP: f32 = 56.;
 
 use egui::{Align, Button, Frame, Layout, Margin, Stroke, TextEdit, TextStyle, Ui};
 
-const BLUE: Color32 = Color32::from_rgb(37, 93, 210);
-const INK: Color32 = Color32::from_rgb(26, 29, 35);
-const MUTED: Color32 = Color32::from_rgb(99, 107, 120);
-const PALE: Color32 = Color32::from_rgb(235, 242, 255);
-const LINE: Color32 = Color32::from_rgb(228, 230, 234);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(6, 105, 81);
+pub(crate) const INK: Color32 = Color32::from_rgb(33, 41, 52);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(85, 101, 122);
+const PALE: Color32 = Color32::from_rgb(228, 244, 237);
+const LINE: Color32 = Color32::from_rgb(228, 235, 232);
 const WHITE: Color32 = Color32::WHITE;
 
 pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
@@ -42,22 +47,35 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     style.visuals.panel_fill = CANVAS;
     style.visuals.window_fill = WHITE;
     style.visuals.extreme_bg_color = WHITE;
-    style.visuals.hyperlink_color = BLUE;
+    style.visuals.hyperlink_color = ACCENT;
     style.visuals.override_text_color = None;
-    style.visuals.selection.bg_fill = PALE;
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, BLUE);
+    style.visuals.selection.bg_fill = MINT;
+    style.visuals.faint_bg_color = SUBTLE;
+    style.visuals.slider_trailing_fill = true;
+    style.visuals.window_stroke = Stroke::new(1.0_f32, EDGE);
+    style.visuals.text_cursor.stroke.color = ACCENT;
+    style.visuals.window_shadow.color = Color32::from_black_alpha(18);
+    style.visuals.popup_shadow.color = Color32::from_black_alpha(18);
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     let w = &mut style.visuals.widgets;
     w.inactive.fg_stroke.color = INK;
     w.noninteractive.fg_stroke.color = INK;
-    w.hovered.fg_stroke.color = BLUE;
+    w.hovered.fg_stroke.color = ACCENT;
     w.active.fg_stroke.color = INK;
     w.noninteractive.bg_fill = WHITE;
     w.inactive.weak_bg_fill = WHITE;
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, EDGE);
+    w.inactive.bg_fill = LINE;
+    w.open.weak_bg_fill = PALE;
+    w.open.bg_fill = PALE;
+    w.open.fg_stroke.color = ACCENT;
+    w.open.bg_stroke = Stroke::new(1.0_f32, MINT);
+    w.hovered.bg_fill = HOVER;
+    w.active.bg_fill = PALE;
     w.hovered.weak_bg_fill = SUBTLE;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(177, 185, 198));
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(133, 174, 158));
     w.active.weak_bg_fill = PALE;
-    w.active.bg_stroke = Stroke::new(1.0_f32, BLUE);
+    w.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
     for state in [
         &mut w.inactive,
@@ -66,7 +84,8 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
         &mut w.open,
         &mut w.noninteractive,
     ] {
-        state.corner_radius = 7.into();
+        state.corner_radius = 6.into();
+        state.expansion = 0.;
     }
     for (key, size) in [
         (TextStyle::Body, 14.),
@@ -81,7 +100,11 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     style.spacing.icon_width = 18.;
     style.spacing.item_spacing = Vec2::new(12., 12.);
     style.spacing.text_edit_width = 270.;
-    style.visuals.selection.bg_fill = Color32::from_rgb(188, 211, 253);
+    style.spacing.icon_spacing = 8.;
+}
+
+pub(crate) fn sheet() -> Frame {
+    Frame::new().fill(WHITE).inner_margin(19)
 }
 
 fn card() -> Frame {
@@ -92,9 +115,47 @@ fn card() -> Frame {
         .inner_margin(22)
 }
 
+/// Keep native checkbox semantics, including keyboard focus, and tint just the mark.
+pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, text: RichText) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_width = 15.;
+        ui.spacing_mut().icon_width_inner = 9.;
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.active,
+            &mut widgets.hovered,
+            &mut widgets.noninteractive,
+        ] {
+            state.corner_radius = 4.into();
+            if *checked {
+                state.bg_fill = ACCENT;
+                state.bg_stroke = Stroke::NONE;
+                state.fg_stroke = Stroke::new(1.7_f32, WHITE);
+            } else {
+                state.bg_fill = WHITE;
+                state.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(163, 184, 175));
+            }
+        }
+        let response = ui
+            .checkbox(checked, text)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.has_focus() {
+            ui.painter().rect_stroke(
+                response.rect.expand(2.),
+                5,
+                Stroke::new(1.0_f32, ACCENT),
+                egui::StrokeKind::Outside,
+            );
+        }
+        response
+    })
+    .inner
+}
+
 fn primary(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).size(14.).strong().color(WHITE))
-        .fill(BLUE)
+    Button::new(label(text, 14., true, WHITE))
+        .fill(ACCENT)
         .stroke(Stroke::NONE)
         .min_size(Vec2::new(128., 36.))
         .corner_radius(8)
@@ -298,8 +359,14 @@ impl App {
     fn notice(&mut self, ui: &mut Ui, area: Rect, y: f32) -> f32 {
         if let Some(hit) = self.watches.hits.front() {
             let r = box_at(area.left() + 18., y + 6., area.width() - 36., 38.);
-            tile(ui, r, 12, Color32::from_rgb(255, 241, 213), CLEAR);
-            icon(ui, r.left_center() + vec2(18., 0.), "bell.fill", 15., BLUE);
+            tile(ui, r, 12, Color32::from_rgb(255, 245, 222), CLEAR);
+            icon(
+                ui,
+                r.left_center() + vec2(18., 0.),
+                "bell.fill",
+                15.,
+                ACCENT,
+            );
             let message = format!("{}  ·  {}", hit.title(), hit.quote);
             let rect = box_at(r.left() + 35., r.top(), r.width() - 256., 38.);
             clipped(ui, rect, &message, 13., true, INK);
@@ -310,7 +377,7 @@ impl App {
                 (false, "结束提醒", 86., 84.),
             ] {
                 let b = box_at(r.right() - dx, r.top(), w, 38.);
-                center(ui, b.center(), label, 13., !resume, BLUE);
+                center(ui, b.center(), label, 13., !resume, ACCENT);
                 if target(ui, b, ("ack", resume)).clicked()
                     && !self.watches.acknowledge(resume, self.clock.elapsed())
                 {
@@ -346,7 +413,7 @@ impl App {
             r,
             12,
             if called {
-                Color32::from_rgb(255, 241, 213)
+                Color32::from_rgb(255, 245, 222)
             } else {
                 PALE
             },
@@ -357,7 +424,7 @@ impl App {
             r.left_center() + vec2(18., 0.),
             if called { "bell.fill" } else { "info.circle" },
             15.,
-            BLUE,
+            ACCENT,
         );
         let message_area = box_at(
             r.left() + 35.,
@@ -370,7 +437,7 @@ impl App {
             .on_hover_text(&message);
         if detail {
             let action = box_at(r.right() - 135., r.top(), 100., 38.);
-            center(ui, action.center(), "查看详情", 13., true, BLUE);
+            center(ui, action.center(), "查看详情", 13., true, ACCENT);
             if target(ui, action, "notice-detail").clicked() {
                 self.dialog(Dialog::Notice, message);
             }
@@ -386,18 +453,12 @@ impl App {
                 },
                 13.,
                 true,
-                BLUE,
+                ACCENT,
             );
             if target(ui, action, "notice-action").clicked() {
                 if called {
                     self.ui_state.assistant = true;
-                    if self.ask_meeting(
-                        format!(
-                            "有人提到我「{}」。请结合前后发言，给我一句可以直接说的回复。",
-                            self.alert
-                        ),
-                        None,
-                    ) {
+                    if self.ask_meeting(assistant::reply_prompt(&self.alert), None) {
                         self.alert.clear();
                     }
                 } else {
@@ -422,7 +483,7 @@ impl App {
         let bg = box_at(0., 0., RAIL, r.height());
         tile(ui, bg, 0, SUBTLE, CLEAR);
         line(ui, bg.right_top(), bg.right_bottom());
-        fish(ui, pos2(40., 74.), 48.);
+        fish(ui, pos2(40., 74.), 40.);
         let live = self.stop.is_some();
         let selected = if self.page == Page::Meeting {
             Page::Library
@@ -447,7 +508,7 @@ impl App {
                     ui,
                     box_at(14., y + 40., 52. * self.level, 4.),
                     2,
-                    BLUE,
+                    ACCENT,
                     CLEAR,
                 );
             }
@@ -481,7 +542,7 @@ impl App {
                         ui,
                         Rect::from_center_size(badge, vec2(if count > 9 { 24. } else { 17. }, 17.)),
                         9,
-                        BLUE,
+                        ACCENT,
                         CLEAR,
                     );
                     center(
@@ -542,11 +603,11 @@ impl App {
                 ui,
                 search,
                 8,
-                WHITE,
+                SUBTLE,
                 if ui.memory(|m| m.has_focus(key)) {
-                    BLUE
+                    ACCENT
                 } else {
-                    LINE
+                    CLEAR
                 },
             );
             icon(
@@ -604,9 +665,13 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
     let width = if long { RAIL } else { 62. };
     let r = box_at((RAIL - width) * 0.5, y, width, 60.);
     let res = target(ui, r, ("rail", title));
-    let c = if active { BLUE } else { MUTED };
+    let c = if active || res.hovered() {
+        ACCENT
+    } else {
+        MUTED
+    };
     if active {
-        tile(ui, r.shrink2(vec2(2., 2.)), 10, WHITE, LINE);
+        tile(ui, r.shrink2(vec2(3., 2.)), 9, PALE, CLEAR);
     } else if res.hovered() {
         tile(ui, r.shrink2(vec2(2., 2.)), 10, HOVER, CLEAR);
     }
@@ -620,8 +685,8 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
         ui,
         r.center() + vec2(0., 14.),
         title,
-        if long { 10.5 } else { 11.5 },
-        true,
+        if long { 11. } else { 12. },
+        active,
         c,
     );
     res.clicked()

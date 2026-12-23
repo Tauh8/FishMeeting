@@ -71,7 +71,7 @@ fn nav(ui: &mut Ui, r: Rect, current: Pane, invited: bool) -> Pane {
         if hit.clicked() {
             selected = part;
         }
-        let foreground = if selected == part { BLUE } else { INK };
+        let foreground = if selected == part { ACCENT } else { INK };
         if selected == part {
             tile(ui, row, 7, PALE, CLEAR);
         } else if hit.hovered() {
@@ -106,7 +106,7 @@ fn help(ui: &mut Ui, s: &str) {
     ui.label(label(s, 12.5, false, MUTED).line_height(Some(18.)));
 }
 fn panel(ui: &mut Ui, render: impl FnOnce(&mut Ui)) {
-    card().inner_margin(18).show(ui, |ui| {
+    sheet().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = vec2(9., 9.);
         render(ui);
@@ -114,7 +114,7 @@ fn panel(ui: &mut Ui, render: impl FnOnce(&mut Ui)) {
 }
 fn accent(text: &str) -> Button<'_> {
     Button::new(label(text, 13.5, true, WHITE))
-        .fill(BLUE)
+        .fill(ACCENT)
         .stroke(Stroke::NONE)
         .min_size(vec2(96., 34.))
         .corner_radius(7)
@@ -142,7 +142,7 @@ impl App {
                     ui,
                     box_at(x + 6., r.bottom() - 2., width - 12., 2.),
                     1,
-                    INK,
+                    ACCENT,
                     CLEAR,
                 );
             }
@@ -152,7 +152,11 @@ impl App {
                 name,
                 14.,
                 active,
-                if active || hit.hovered() { INK } else { MUTED },
+                if active || hit.hovered() {
+                    ACCENT
+                } else {
+                    MUTED
+                },
             );
             x += width + 12.;
         }
@@ -193,6 +197,8 @@ impl App {
                     self.invitation.focus()
                 }
             }
+            let divider = rows.right() + 9.;
+            line(ui, pos2(divider, body.top()), pos2(divider, body.bottom()));
             body.min.x = rows.right() + 18.;
         } else {
             body = body.shrink2(vec2(((body.width() - 800.) * 0.5).max(0.), 0.));
@@ -291,7 +297,7 @@ impl App {
                 for (i, name) in names.iter().enumerate() {
                     if ui
                         .add(
-                            Button::new(label(&format!("{name}   ×"), 13.5, true, BLUE))
+                            Button::new(label(&format!("{name}   ×"), 13.5, true, ACCENT))
                                 .fill(PALE)
                                 .stroke(Stroke::NONE)
                                 .corner_radius(14),
@@ -434,7 +440,7 @@ fn voice_settings(ui: &mut Ui, o: &mut crate::speech::VoiceOptions) {
                             name,
                             13.,
                             active,
-                            if active { BLUE } else { INK },
+                            if active { ACCENT } else { INK },
                         );
                         if hit.clicked() {
                             o.voice = (*voice).to_string();

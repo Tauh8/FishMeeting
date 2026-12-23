@@ -36,7 +36,13 @@ impl Dictionary {
         let r = r.shrink2(vec2(((r.width() - 790.) / 2.).max(0.), 10.));
         let x = r.left();
         let y = r.top();
-        icon(ui, pos2(x + 12., y + 18.), "person.wave.2.fill", 23., BLUE);
+        icon(
+            ui,
+            pos2(x + 12., y + 18.),
+            "person.wave.2.fill",
+            23.,
+            ACCENT,
+        );
         left(ui, pos2(x + 37., y + 18.), "本机声纹库", 20., true, INK);
         if !app.voices.is_empty() {
             left(
@@ -61,7 +67,7 @@ impl Dictionary {
         left(
             ui,
             pos2(x, y + 64.),
-            "添加单人录音，或在完整转写中点发言人姓名登记声纹。",
+            "可在完整转写中点发言人姓名登记声纹",
             14.,
             false,
             MUTED,
@@ -110,7 +116,7 @@ impl Dictionary {
             (names.len() as f32 * 78. + 8.).min(r.bottom() - top - 48.)
         };
         let area = box_at(x, top, r.width(), h);
-        tile(ui, area, 16, WHITE, LINE);
+        line(ui, area.left_top(), area.right_top());
         if names.is_empty() {
             if app.voices.is_empty() {
                 empty(
@@ -118,7 +124,7 @@ impl Dictionary {
                     area,
                     "waveform",
                     "还没有声纹",
-                    "添加一段单人录音，让下一场会议认出熟悉的声音。",
+                    "添加单人录音，下次开会时识别发言人",
                 );
             } else {
                 empty(
@@ -146,7 +152,7 @@ impl Dictionary {
                         &name.chars().take(1).collect::<String>(),
                         16.,
                         true,
-                        BLUE,
+                        ACCENT,
                     );
                     clipped(
                         ui,
@@ -181,7 +187,7 @@ impl Dictionary {
                                 if j == 0 { LINE } else { CLEAR },
                             );
                         }
-                        center(ui, b.center(), title, 13., true, [INK, BLUE, RED][j]);
+                        center(ui, b.center(), title, 13., true, [INK, ACCENT, RED][j]);
                         if hit.clicked() {
                             self.open(Sheet::Voice(match j {
                                 0 => Operation::Sample(name.clone()),
@@ -246,9 +252,9 @@ impl Dictionary {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 48.), egui::Sense::hover());
                 tile(ui, r, 11, PALE, CLEAR);
-                icon(ui, r.left_center() + vec2(23., 0.), "waveform", 18., BLUE);
-                clipped(ui, r.shrink2(vec2(44., 0.)), text, 14., true, BLUE);
-                icon(ui, r.right_center() - vec2(22., 0.), "folder", 16., BLUE);
+                icon(ui, r.left_center() + vec2(23., 0.), "waveform", 18., ACCENT);
+                clipped(ui, r.shrink2(vec2(44., 0.)), text, 14., true, ACCENT);
+                icon(ui, r.right_center() - vec2(22., 0.), "folder", 16., ACCENT);
                 if target(ui, r, "sample-picker").clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("单人录音", &["wav", "mp3", "m4a", "ogg", "flac"])
@@ -297,7 +303,7 @@ impl Dictionary {
                                         true,
                                         WHITE,
                                     ))
-                                    .fill(if delete { RED } else { BLUE })
+                                    .fill(if delete { RED } else { ACCENT })
                                     .min_size(vec2(84., 34.)),
                                 )
                                 .clicked());
