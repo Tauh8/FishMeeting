@@ -1,6 +1,6 @@
 use super::*;
 
-fn title(ui: &mut Ui, symbol: &str, title: &str) {
+pub(super) fn title(ui: &mut Ui, symbol: &str, title: &str) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
         tile(ui, r, 10, PALE, CLEAR);
@@ -8,7 +8,7 @@ fn title(ui: &mut Ui, symbol: &str, title: &str) {
         ui.label(label(title, 16., true, INK));
     });
 }
-fn setting(ui: &mut Ui, name: &str, value: &mut String, secret: bool, hint: &str) {
+pub(super) fn setting(ui: &mut Ui, name: &str, value: &mut String, secret: bool, hint: &str) {
     ui.horizontal(|ui| {
         ui.add_sized([126., 36.], egui::Label::new(label(name, 13.5, true, INK)));
         ui.add(
@@ -20,169 +20,64 @@ fn setting(ui: &mut Ui, name: &str, value: &mut String, secret: bool, hint: &str
         );
     });
 }
-fn address(ui: &mut Ui, base: &mut String, key: &mut String) {
+pub(super) fn address(ui: &mut Ui, base: &mut String, key: &mut String) {
     let old = base.clone();
     setting(ui, "服务地址", base, false, "OpenAI 兼容接口地址");
     if providers::changed_origin(&old, base) {
         key.clear();
     }
 }
-fn switch(ui: &mut Ui, name: &str, on: &mut bool) {
+pub(super) fn switch(ui: &mut Ui, name: &str, on: &mut bool) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), egui::Sense::hover());
     left(ui, r.left_center(), name, 14., false, INK);
     if toggle(ui, box_at(r.right() - 44., r.top(), 44., 36.), name, *on) {
         *on = !*on;
     }
 }
-fn wide_segments(ui: &mut Ui, key: &str, names: &[&str], index: &mut usize) {
+pub(super) fn wide_segments(ui: &mut Ui, key: &str, names: &[&str], index: &mut usize) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), egui::Sense::hover());
     segments(ui, r, key, names, index);
 }
 
 impl App {
-    pub(super) fn settings(&mut self, ui: &mut Ui) {
-        wide_segments(
-            ui,
-            "settings-tabs",
-            &["通用", "模型与服务", "点名提醒"],
-            &mut self.ui_state.settings,
-        );
-        ui.add_space(5.);
-        match self.ui_state.settings {
-            0 => {
-                card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "rectangle.on.rectangle", "会议检测");
-                    switch(ui, "检测会议窗口并提醒", &mut self.config.detect);
-                    ui.separator();
-                    title(ui, "arrow.triangle.2.circlepath", "软件更新");
-                    self.updater.settings(ui);
-                    ui.separator();
-                    title(ui, "folder", "本机存储");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("录音、截图与会议纪要");
-                        if ui.link("打开会议文件夹").clicked() {
-                            let dir = crate::library::directory();
-                            if let Err(e) = std::fs::create_dir_all(&dir)
-                                .and_then(|_| crate::platform::reveal(&dir))
-                            {
-                                self.status = e.to_string();
-                            }
-                        }
-                    });
-                    ui.separator();
-                    ui.label(label(
-                        concat!("FishMeeting   ·   ", env!("CARGO_PKG_VERSION")),
-                        13.,
-                        false,
-                        MUTED,
-                    ));
-                });
-            }
-            1 => {
-                self.invitation.panel(
-                    ui,
-                    &mut self.config,
-                    self.busy || self.stopping || self.stop.is_some(),
-                );
-                if self.invitation.active() {
-                    self.ui_state.model_draft = Config::default();
-                    return;
-                }
-                card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "waveform", "实时转写与录音导入");
-                    setting(
-                        ui,
-                        "豆包语音 API Key",
-                        &mut self.config.speech,
-                        true,
-                        "输入火山引擎语音密钥",
-                    );
-                    ui.label(label(
-                        "豆包流式语音识别 2.0  ·  录音文件识别 2.0",
-                        12.5,
-                        false,
-                        MUTED,
-                    ));
-                    asr_options(ui, &mut self.config);
-                    ui.collapsing("纪要朗读 · 豆包 TTS 3.0", |ui| {
-                        crate::speech::settings(ui, &mut self.config.tts)
-                    });
-                });
-                card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "sparkles", "会后纪要与默认模型");
-                    let c = &mut self.config;
-                    address(ui, &mut c.base, &mut c.key);
-                    setting(ui, "模型名称", &mut c.model, false, "输入模型 ID");
-                    setting(ui, "模型 API Key", &mut c.key, true, "输入模型服务密钥");
-                    switch(ui, "向纪要模型发送所选窗口的截图", &mut c.images);
-                    ui.add(
-                        TextEdit::multiline(&mut c.template)
-                            .hint_text("纪要偏好，例如按课程知识点和例题整理")
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(2)
-                            .margin(8.),
-                    );
-                    for (slot, title) in [
-                        ("fast", "会中快总结"),
-                        ("slow", "会中慢总结"),
-                        ("chat", "会议助手"),
-                    ] {
-                        ui.push_id(slot, |ui| {
-                            let mut separate = c.routes.contains_key(slot);
-                            switch(ui, &format!("{title}使用独立模型"), &mut separate);
-                            if separate {
-                                if !c.routes.contains_key(slot) {
-                                    let config = c.for_lane(slot);
-                                    c.routes.insert(
-                                        slot.into(),
-                                        providers::Route {
-                                            key: config.key,
-                                            model: config.model,
-                                            base: config.base,
-                                        },
-                                    );
-                                }
-                                let route = c.routes.get_mut(slot).unwrap();
-                                address(ui, &mut route.base, &mut route.key);
-                                setting(ui, "模型名称", &mut route.model, false, "输入模型 ID");
-                                setting(ui, "模型 API Key", &mut route.key, true, "输入模型密钥");
-                            } else {
-                                c.routes.remove(slot);
-                            }
-                        });
+    pub(super) fn general_settings(&mut self, ui: &mut Ui) {
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            title(ui, "globe", "纪要语言");
+            wide_segments(
+                ui,
+                "summary-language",
+                &["自动", "中文", "English"],
+                &mut self.config.summary_language,
+            );
+            ui.separator();
+            title(ui, "rectangle.on.rectangle", "会议检测");
+            switch(ui, "检测会议窗口并提醒", &mut self.config.detect);
+            ui.separator();
+            title(ui, "arrow.triangle.2.circlepath", "软件更新");
+            self.updater.settings(ui);
+            ui.separator();
+            title(ui, "folder", "本机存储");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("录音、截图与会议纪要");
+                if ui.link("打开会议文件夹").clicked() {
+                    let dir = crate::library::directory();
+                    if let Err(e) =
+                        std::fs::create_dir_all(&dir).and_then(|_| crate::platform::reveal(&dir))
+                    {
+                        self.status = e.to_string();
                     }
-                });
-            }
-            _ => {
-                card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    title(ui, "bell", "点名提醒");
-                    let mut enabled = !self.config.alerts_off;
-                    switch(ui, "听到名字时提醒我", &mut enabled);
-                    self.config.alerts_off = !enabled;
-                    setting(
-                        ui,
-                        "名字和昵称",
-                        &mut self.config.names,
-                        false,
-                        "多个名字用逗号分隔",
-                    );
-                    alert_modes(ui, &mut self.config);
-                });
-            }
-        }
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(primary("保存设置")).clicked() {
-                    self.save_config(true);
                 }
             });
+            ui.separator();
+            ui.label(label(
+                concat!("FishMeeting   ·   ", env!("CARGO_PKG_VERSION")),
+                13.,
+                false,
+                MUTED,
+            ));
         });
     }
-
     pub(super) fn tasks(&mut self, ui: &mut Ui) {
         let mut open = None;
         let pending = self
@@ -495,6 +390,7 @@ impl App {
                             if ui.button("配置录音识别").clicked() {
                                 self.go(Page::Settings);
                                 self.ui_state.settings = 1;
+                                self.ui_state.services.pane = settings::Pane::Files;
                                 close = true;
                             }
                         } else if ui
@@ -515,7 +411,7 @@ impl App {
         }
     }
 }
-fn alert_modes(ui: &mut Ui, c: &mut Config) {
+pub(super) fn alert_modes(ui: &mut Ui, c: &mut Config) {
     let mut mode = usize::from(c.strong_alert);
     ui.horizontal(|ui| {
         ui.label("提醒方式");
@@ -524,68 +420,76 @@ fn alert_modes(ui: &mut Ui, c: &mut Config) {
     c.strong_alert = mode == 1;
 }
 
-fn asr_options(ui: &mut Ui, c: &mut Config) {
-    ui.collapsing("实时转写参数", |ui| {
-        let live = &mut c.live_asr;
-        let mut choice = match live.delay.as_str() {
-            "low" => 0,
-            "medium" => 1,
-            _ => 2,
-        };
-        wide_segments(ui, "quality", &["低延迟", "均衡", "高精度"], &mut choice);
-        live.delay = ["low", "medium", "high"][choice].into();
-        let rates = [8000, 16000, 24000, 48000];
-        let mut index = rates.iter().position(|r| *r == live.rate).unwrap_or(1);
-        wide_segments(
-            ui,
-            "sample-rate",
-            &["8 kHz", "16 kHz", "24 kHz", "48 kHz"],
-            &mut index,
-        );
-        live.rate = rates[index];
-        ui.add(egui::Slider::new(&mut live.silence_ms, 100..=5000).text("静音断句（毫秒）"));
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled(
-                live.delay != "low",
-                egui::Checkbox::new(&mut live.text.speakers, "区分说话人"),
-            )
-            .on_disabled_hover_text("低延迟模式不支持说话人区分");
-            ui.checkbox(&mut live.text.punctuation, "自动标点");
-            ui.checkbox(&mut live.text.normalize_numbers, "数字规范化");
-            ui.checkbox(&mut live.text.remove_fillers, "去口头禅");
-            ui.checkbox(&mut live.word_timestamps, "字词时间戳");
-        });
+pub(super) fn live_options(ui: &mut Ui, c: &mut Config) {
+    let live = &mut c.live_asr;
+    let mut choice = match live.delay.as_str() {
+        "low" => 0,
+        "medium" => 1,
+        _ => 2,
+    };
+    wide_segments(ui, "quality", &["低延迟", "均衡", "高精度"], &mut choice);
+    live.delay = ["low", "medium", "high"][choice].into();
+    ui.label(label(
+        match live.delay.as_str() {
+            "low" => "low   ·   优先出字速度，暂停区分说话人",
+            "medium" => "medium   ·   兼顾速度与准确度",
+            _ => "high   ·   准确度优先",
+        },
+        12.,
+        false,
+        MUTED,
+    ));
+    let rates = [8000, 16000, 24000, 48000];
+    let mut index = rates.iter().position(|r| *r == live.rate).unwrap_or(1);
+    wide_segments(
+        ui,
+        "sample-rate",
+        &["8 kHz", "16 kHz", "24 kHz", "48 kHz"],
+        &mut index,
+    );
+    live.rate = rates[index];
+    ui.add(egui::Slider::new(&mut live.silence_ms, 100..=5000).text("静音断句（毫秒）"));
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled(
+            live.delay != "low",
+            egui::Checkbox::new(&mut live.text.speakers, "区分说话人"),
+        )
+        .on_disabled_hover_text("低延迟模式不支持说话人区分");
+        ui.checkbox(&mut live.text.punctuation, "自动标点");
+        ui.checkbox(&mut live.text.normalize_numbers, "数字规范化");
+        ui.checkbox(&mut live.text.remove_fillers, "去口头禅");
+        ui.checkbox(&mut live.word_timestamps, "字词时间戳");
     });
-    ui.collapsing("录音导入参数", |ui| {
-        let file = &mut c.file_asr;
-        switch(ui, "导入录音时使用流式识别", &mut file.streaming);
-        if file.streaming {
-            return;
-        }
-        setting(
-            ui,
-            "录音识别密钥",
-            &mut c.file_key,
-            true,
-            "留空沿用豆包语音密钥",
-        );
-        let mut choice = match file.speaker_mode.as_str() {
-            "200" => 1,
-            "300" => 2,
-            _ => 0,
-        };
-        wide_segments(ui, "speakers", &["自动", "对话", "多人会议"], &mut choice);
-        file.speaker_mode = ["automatic", "200", "300"][choice].into();
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut file.text.speakers, "区分说话人");
-            ui.checkbox(&mut file.text.punctuation, "自动标点");
-            ui.checkbox(&mut file.text.normalize_numbers, "数字规范化");
-            ui.checkbox(&mut file.text.remove_fillers, "去口头禅");
-            ui.checkbox(&mut file.detect_language, "自动判断语言");
-            ui.checkbox(&mut file.split_on_silence, "按静音断句");
-        });
-        if file.split_on_silence {
-            ui.add(egui::Slider::new(&mut file.silence_ms, 300..=5000).text("静音断句（毫秒）"));
-        }
+}
+pub(super) fn file_options(ui: &mut Ui, c: &mut Config) {
+    let file = &mut c.file_asr;
+    switch(ui, "导入录音时使用流式识别", &mut file.streaming);
+    if file.streaming {
+        return;
+    }
+    setting(
+        ui,
+        "录音识别密钥",
+        &mut c.file_key,
+        true,
+        "留空沿用豆包语音密钥",
+    );
+    let mut choice = match file.speaker_mode.as_str() {
+        "200" => 1,
+        "300" => 2,
+        _ => 0,
+    };
+    wide_segments(ui, "speakers", &["自动", "对话", "多人会议"], &mut choice);
+    file.speaker_mode = ["automatic", "200", "300"][choice].into();
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut file.text.speakers, "区分说话人");
+        ui.checkbox(&mut file.text.punctuation, "自动标点");
+        ui.checkbox(&mut file.text.normalize_numbers, "数字规范化");
+        ui.checkbox(&mut file.text.remove_fillers, "去口头禅");
+        ui.checkbox(&mut file.detect_language, "自动判断语言");
+        ui.checkbox(&mut file.split_on_silence, "按静音断句");
     });
+    if file.split_on_silence {
+        ui.add(egui::Slider::new(&mut file.silence_ms, 300..=5000).text("静音断句（毫秒）"));
+    }
 }

@@ -156,9 +156,6 @@ fn reject_unsafe_endpoints_and_incomplete_models() {
 }
 #[test]
 fn renders_invite_at_compact_and_regular_widths() {
-    if !Invitation::available() {
-        return;
-    }
     for width in [365., 650.] {
         let mut state = Invitation::default();
         let mut c = Config::default();
@@ -266,5 +263,79 @@ fn mac_cache_requires_separate_private_key_and_secure_permissions() -> Result<()
     cache::forget(&path)?;
     assert!(!path.exists() && !local.exists());
     fs::remove_dir_all(path.parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
+fn import_private_envelope_without_bundling_it() -> Result<()> {
+    let file = sandbox();
+    fs::create_dir_all(file.parent().unwrap())?;
+    let (bundle, code) = seal::generate(&publisher())?;
+    fs::write(&file, &bundle)?;
+    let parsed = Invitation::read_bundle(&file)?;
+    assert!(unlock(&parsed, &code).is_ok());
+    let mut state = Invitation::default();
+    state.selected = Some(parsed);
+    state.input = "FM2-invalid".into();
+    state.remember = true;
+    let mut c = Config {
+        key: "mine".into(),
+        ..Config::default()
+    };
+    assert!(state.submit(&mut c).is_err());
+    assert!(!state.active() && c.key == "mine");
+    fs::write(&file, "not a profile")?;
+    assert!(Invitation::read_bundle(&file).is_err());
+    fs::write(&file, vec![1; 128 * 1024 + 1])?;
+    assert!(Invitation::read_bundle(&file).is_err());
+    fs::remove_dir_all(file.parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
+fn invitation_input_retries_then_activates_without_changing_personal_models() -> Result<()> {
+    use eframe::egui::{self, Context, Event, Key, Modifiers, RawInput};
+    let ctx = Context::default();
+    let (envelope, code) = seal::generate(&publisher())?;
+    let mut state = Invitation::default();
+    state.selected = Some(envelope);
+    state.focus();
+    let mut c = Config {
+        key: "personal".into(),
+        ..Config::default()
+    };
+    let frame = |state: &mut Invitation, c: &mut Config, events| {
+        let _ = ctx.run(
+            RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| state.panel(ui, c, false));
+            },
+        );
+    };
+    let enter = || {
+        [true, false]
+            .map(|pressed| Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            })
+            .to_vec()
+    };
+    frame(&mut state, &mut c, vec![]);
+    frame(&mut state, &mut c, vec![Event::Text("invalid".into())]);
+    frame(&mut state, &mut c, enter());
+    assert!(state.has_error() && !state.active() && c.key == "personal");
+    frame(&mut state, &mut c, vec![]);
+    frame(&mut state, &mut c, vec![Event::Text(code.as_str().into())]);
+    frame(&mut state, &mut c, enter());
+    assert!(state.active() && state.input.is_empty() && c.key == "test-llm");
+    assert!(state.personal_config(&c).key == "personal");
+    state.leave(&mut c, &Invitation::file())?;
+    assert_eq!(c.key, "personal");
     Ok(())
 }

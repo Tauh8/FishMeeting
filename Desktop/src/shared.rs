@@ -13,6 +13,7 @@ use std::{
 pub(crate) mod dictionary;
 #[path = "shared/models.rs"]
 mod models;
+pub use models::Connection;
 
 pub fn support() -> PathBuf {
     #[cfg(test)]
@@ -69,9 +70,52 @@ fn private(mut v: Value) -> Value {
             o.remove(k);
         }
         o.insert("sharedVersion".into(), json!(1));
+        o.insert("personalPreferencesImported".into(), json!(true));
     }
     v
 }
+#[derive(Default)]
+pub struct Legacy {
+    pub names: Vec<String>,
+    pub projects: Vec<String>,
+    pub enabled: Option<bool>,
+    pub style: Option<String>,
+    pub language: Option<String>,
+}
+impl Legacy {
+    fn fill(self, c: &mut Config) {
+        if c.names.trim().is_empty() {
+            let mut names = Vec::new();
+            for name in self.names {
+                let name = name.trim().to_string();
+                if !name.is_empty() && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            c.names = names.join("，");
+            if !c.alerts_off && self.enabled == Some(false) {
+                c.alerts_off = true;
+            }
+            if self.style.as_deref() == Some("strong") {
+                c.strong_alert = true;
+            }
+        }
+        for project in self.projects {
+            let name = project.trim();
+            if !name.is_empty() && !c.projects.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                c.projects.push(name.to_owned());
+            }
+        }
+        if c.summary_language == 0 {
+            c.summary_language = match self.language.as_deref() {
+                Some("zh") => 1,
+                Some("en") => 2,
+                _ => 0,
+            };
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Preferences {
     state: Option<(Paths, models::Document)>,
@@ -106,6 +150,7 @@ impl Preferences {
             "请使用新版 FishMeeting"
         );
         let first = v["sharedVersion"].is_null();
+        let import_personal = v["personalPreferencesImported"] != true;
         let mut c: Config = serde_json::from_value(private(v.clone()))?;
         let d = models::suite(&paths.domain)?;
         let doc = models::Document::read(&d, &paths.keys(), &mut c)?;
@@ -133,8 +178,11 @@ impl Preferences {
                 status = format!("已单独保留 {n} 组同名声纹，请在声纹库确认")
             }
         }
+        if import_personal {
+            crate::platform::preferences::legacy(&d).fill(&mut c);
+        }
         prefs.state = Some((paths, doc));
-        if first {
+        if first || import_personal {
             prefs.save(&c)?;
         }
         Ok((prefs, c, status))
@@ -159,6 +207,11 @@ impl Preferences {
             "复查共享设置失败"
         );
         let voices = crate::voice::load()?.len();
+        println!(
+            "name_aliases={} created_projects={}",
+            crate::reminders::aliases(&b.names).count(),
+            b.projects.len()
+        );
         println!(
             "live={} file={} minutes={} fast={} chat={} tts={} words={} projects={} voices={}",
             !b.speech.is_empty(),

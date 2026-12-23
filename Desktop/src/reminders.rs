@@ -372,7 +372,7 @@ impl Reminders {
 fn eligible(l: &Line) -> bool {
     l.speaker != "我" && l.start.is_finite() && l.end.is_finite() && l.end >= l.start
 }
-fn aliases(names: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn aliases(names: &str) -> impl Iterator<Item = &str> {
     names
         .split([',', '，', '、', '\n', ';', '；'])
         .map(str::trim)

@@ -50,3 +50,7 @@ pub fn remove_test_domain(name: &str) {
         let _ = std::fs::remove_file(d.file);
     }
 }
+
+pub fn legacy(_: &Store) -> crate::shared::Legacy {
+    crate::shared::Legacy::default()
+}

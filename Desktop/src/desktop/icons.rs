@@ -63,6 +63,24 @@ pub(super) fn get(key: &str) -> Option<&'static [u8]> {
         "waveform.circle" => include_bytes!("../../assets/icons/circle-dot.png"),
         "xmark" => include_bytes!("../../assets/icons/x.png"),
         "xmark.circle.fill" => include_bytes!("../../assets/icons/circle-x.png"),
-        _ => return None,
+        _ => return key.strip_suffix(".fill").and_then(get),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn active_side_navigation_has_icons() {
+        for glyph in [
+            "house",
+            "tray",
+            "checkmark.circle",
+            "book",
+            "gearshape",
+            "doc.text",
+            "photo.on.rectangle",
+        ] {
+            assert!(super::get(&format!("{glyph}.fill")).is_some());
+        }
+    }
 }

@@ -49,6 +49,9 @@ fn service(reject: bool) -> (String, thread::JoinHandle<Vec<Value>>) {
                 );
                 thread::sleep(Duration::from_millis(10));
             };
+            // Accepted sockets can inherit the nonblocking listener on macOS.
+            // Read the complete request, even when it arrives after accept().
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(6)))
                 .unwrap();

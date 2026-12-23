@@ -15,7 +15,7 @@ mod seal;
 mod tests;
 
 const BUNDLE: &str = include_str!("invite/profile.fm");
-const INVALID: &str = "邀请码不匹配，请确认已复制完整，并使用对应的安装包。";
+const INVALID: &str = "邀请码不匹配，请检查是否复制完整，或选择对应的邀请文件。";
 
 // This allowlist deliberately excludes names, reminders, prompts, projects,
 // screenshot consent, dictionary, unselected accounts and personal preferences.
@@ -104,10 +104,60 @@ pub struct Invitation {
     error: String,
     remember: bool,
     focus: bool,
+    bundle: String,
+    selected: Option<String>,
 }
 impl Invitation {
-    pub fn available() -> bool {
-        !BUNDLE.trim().is_empty()
+    fn profile_file() -> std::path::PathBuf {
+        root().join("model-invite-profile.fm")
+    }
+
+    fn read_bundle(path: &Path) -> Result<String> {
+        use std::io::Read;
+        let info = fs::symlink_metadata(path)?;
+        ensure!(
+            info.is_file() && info.len() <= 128 * 1024,
+            "请选择有效的 .fm 邀请文件"
+        );
+        let mut text = String::new();
+        fs::File::open(path)?
+            .take(128 * 1024 + 1)
+            .read_to_string(&mut text)?;
+        Envelope::parse(&text)?;
+        Ok(text)
+    }
+
+    fn installed_bundle() -> Result<String> {
+        if !BUNDLE.trim().is_empty() {
+            return Ok(BUNDLE.to_owned());
+        }
+        let path = Self::profile_file();
+        if path.try_exists()? {
+            return Self::read_bundle(&path);
+        }
+        Ok(String::new())
+    }
+
+    fn submit(&mut self, c: &mut Config) -> Result<()> {
+        let text = self.selected.as_ref().unwrap_or(&self.bundle).clone();
+        ensure!(
+            !text.is_empty(),
+            "请先选择与邀请码一起收到的 profile.fm 文件"
+        );
+        let path = Self::file();
+        if self.selected.is_some() {
+            // Reject a mismatched file before touching a previously usable profile.
+            unlock(&text, &self.input)?;
+            if self.remember {
+                use std::io::Write;
+                crate::model::atomic_file(&Self::profile_file(), |w| {
+                    Ok(w.write_all(text.as_bytes())?)
+                })?;
+            }
+        }
+        self.redeem(c, &text, &path)?;
+        self.bundle = text;
+        Ok(())
     }
     pub fn active(&self) -> bool {
         self.personal.is_some()
@@ -121,16 +171,23 @@ impl Invitation {
     pub fn open(c: &mut Config) -> Self {
         let mut state = Self::default();
         if cfg!(test)
-            || !Self::available()
             || std::env::args_os()
                 .nth(1)
                 .is_some_and(|v| v == "--self-test")
         {
             return state;
         }
-        if state.restore(c, BUNDLE, &Self::file()).is_err() {
+        let bundle = match Self::installed_bundle() {
+            Ok(v) => v,
+            Err(_) => {
+                state.error = "无法读取邀请文件，请重新选择 profile.fm。".into();
+                return state;
+            }
+        };
+        if state.restore(c, &bundle, &Self::file()).is_err() {
             state.error = "邀请记录无法用于当前版本，请输入新版邀请码或清除记录。".into();
         }
+        state.bundle = bundle;
         state
     }
     fn restore(&mut self, c: &mut Config, bundle: &str, path: &Path) -> Result<()> {
@@ -151,6 +208,7 @@ impl Invitation {
     }
     pub fn clear(&mut self) {
         self.input.zeroize();
+        self.selected = None;
         self.error.clear();
         self.focus = false;
     }
@@ -211,7 +269,7 @@ pub fn prepare(dir: &Path, verify: bool) -> Result<()> {
     let code_path = dir.join("邀请码.txt");
     if verify {
         let code = Zeroizing::new(fs::read_to_string(&code_path)?);
-        let p = unlock(BUNDLE, &code)?;
+        let p = unlock(&Invitation::installed_bundle()?, &code)?;
         ensure!(
             Zeroizing::new(serde_json::to_vec(&p)?)
                 == Zeroizing::new(serde_json::to_vec(&Profile::from_config(&c))?),

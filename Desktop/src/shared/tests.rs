@@ -206,3 +206,74 @@ fn damaged_configuration_is_not_replaced() -> Result<()> {
     assert!(!f.paths().settings().exists());
     Ok(())
 }
+
+#[test]
+fn import_personal_preferences_once_preserves_edited_names_and_projects() -> Result<()> {
+    let legacy = || Legacy {
+        names: vec!["林夏".into(), "小夏".into(), " 小夏 ".into()],
+        enabled: Some(false),
+        style: Some("strong".into()),
+        language: Some("en".into()),
+        projects: vec!["Lab".into(), "课程".into()],
+    };
+    let mut c = Config {
+        projects: vec!["lab".into()],
+        ..Config::default()
+    };
+    legacy().fill(&mut c);
+    assert!(c.alerts_off && c.strong_alert && c.names == "林夏，小夏");
+    assert_eq!(c.projects, ["lab", "课程"]);
+    assert_eq!(c.summary_language, 2);
+    c.names = "我的设置".into();
+    c.alerts_off = false;
+    c.strong_alert = false;
+    c.summary_language = 1;
+    legacy().fill(&mut c);
+    assert!(c.names == "我的设置" && !c.alerts_off && !c.strong_alert && c.summary_language == 1);
+    let f = Fixture::new();
+    let (mut prefs, mut c, _) = Preferences::load(f.paths())?;
+    c.names.clear();
+    c.projects.clear();
+    prefs.save(&c)?;
+    let v: Value = serde_json::from_slice(&fs::read(f.paths().settings())?)?;
+    assert_eq!(v["personalPreferencesImported"], true);
+    assert!(Preferences::load(f.paths())?.1.names.is_empty());
+    Ok(())
+}
+
+#[test]
+fn provider_catalog_keeps_distinct_models_and_shared_assignments() -> Result<()> {
+    let f = Fixture::new();
+    let (mut pref, mut c, _) = Preferences::load(f.paths())?;
+    let mut entry = Connection {
+        name: "我的模型".into(),
+        base: "https://example.org/v1".into(),
+        vendor: "custom-openai-compatible".into(),
+        key: "local-only".into(),
+        ..Default::default()
+    };
+    entry.add("first");
+    entry.add("second");
+    entry.add("first");
+    pref.save_connection(&mut c, &entry, false)?;
+    assert!(pref.save_connection(&mut c, &entry, false).is_err());
+    c.base = entry.base.clone();
+    c.key = entry.key.clone();
+    c.model = "first".into();
+    c.routes.insert("chat".into(), entry.route("second"));
+    pref.save(&c)?;
+    let mut saved = pref.connections().remove(0);
+    assert_eq!(saved.models.len(), 2);
+    assert_eq!(saved.assigned.len(), 2);
+    assert!(pref.save_connection(&mut c, &saved, true).is_err());
+    saved.name = "新名称".into();
+    saved.key = "rotated".into();
+    pref.save_connection(&mut c, &saved, false)?;
+    let (p, reopened, _) = Preferences::load(f.paths())?;
+    assert_eq!(p.connections().len(), 1);
+    assert_eq!(p.connections()[0].name, "新名称");
+    assert!(reopened.key == "rotated" && reopened.for_lane("chat").key == "rotated");
+    assert!(!fs::read_to_string(f.paths().settings())?.contains("rotated"));
+    assert_eq!(reopened.for_lane("chat").model, "second");
+    Ok(())
+}

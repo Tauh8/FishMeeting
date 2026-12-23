@@ -319,6 +319,10 @@ impl Dictionary {
             }
         }
     }
+    pub(super) fn settings_voices(&mut self, app: &mut App, ui: &mut Ui, r: Rect) {
+        self.people(app, ui, r);
+        self.modal(app, ui.ctx());
+    }
     pub(super) fn show(&mut self, app: &mut App, ui: &mut Ui, r: Rect) {
         let margin: f32 = if r.width() < 850. { 18. } else { 32. };
         let r = r.shrink2(vec2(margin.max((r.width() - 1440.) * 0.5), 16.));

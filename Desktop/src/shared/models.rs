@@ -1,7 +1,10 @@
 use super::*;
+#[path = "connections.rs"]
+mod connections;
 pub use crate::platform::preferences::suite;
 use crate::platform::preferences::{self, object, put, Store};
 use crate::providers::{self, Route};
+pub use connections::Connection;
 const CHANNELS: &str = "provider-configuration";
 const LIVE: &str = "fishmeeting.doubao.live.v1";
 const FILE: &str = "fishmeeting.doubao.file.v1";
@@ -329,6 +332,9 @@ impl Document {
     pub fn save(&mut self, d: &Store, path: &Path, old: &Config, c: &Config) -> Result<()> {
         let mut next = self.clone();
         next.patch(old, c)?;
+        self.persist(d, path, next, c)
+    }
+    fn persist(&mut self, d: &Store, path: &Path, next: Self, c: &Config) -> Result<()> {
         if next == *self {
             return Ok(());
         }

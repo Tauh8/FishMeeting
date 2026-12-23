@@ -6,9 +6,6 @@ const MUTED: Color32 = Color32::from_rgb(88, 103, 139);
 
 impl Invitation {
     pub fn panel(&mut self, ui: &mut Ui, c: &mut Config, busy: bool) {
-        if !Self::available() {
-            return;
-        }
         let id = ui.make_persistent_id("fm-invite-code");
         let active = self.active();
         Frame::new()
@@ -60,6 +57,49 @@ impl Invitation {
                             .color(MUTED)
                             .size(13.5),
                     );
+                    if BUNDLE.trim().is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            let supplied = self.selected.is_some() || !self.bundle.is_empty();
+                            ui.label(
+                                RichText::new(if supplied {
+                                    "已载入邀请文件"
+                                } else {
+                                    "首次使用请载入 profile.fm"
+                                })
+                                .size(13.)
+                                .color(MUTED),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !busy,
+                                    egui::Button::new(if supplied {
+                                        "更换文件"
+                                    } else {
+                                        "选择邀请文件"
+                                    })
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                if let Some(file) = rfd::FileDialog::new()
+                                    .add_filter("FishMeeting", &["fm"])
+                                    .pick_file()
+                                {
+                                    match Self::read_bundle(&file) {
+                                        Ok(text) => {
+                                            self.selected = Some(text);
+                                            self.error.clear();
+                                            self.focus = true;
+                                        }
+                                        Err(_) => {
+                                            self.error =
+                                                "无法读取邀请文件，请选择有效的 profile.fm。".into()
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
                     let mut submit = false;
                     ui.horizontal(|ui| {
                         let w = (ui.available_width() - 103.).max(100.);
@@ -69,7 +109,7 @@ impl Invitation {
                                 .id(id)
                                 .char_limit(96)
                                 .password(true)
-                                .hint_text("粘贴邀请码")
+                                .hint_text("粘贴 FM2- 开头的邀请码")
                                 .margin(egui::Margin::symmetric(12, 9)),
                         );
                         if self.focus {
@@ -101,7 +141,7 @@ impl Invitation {
                         }
                     });
                     if submit {
-                        if let Err(e) = self.redeem(c, BUNDLE, &Self::file()) {
+                        if let Err(e) = self.submit(c) {
                             self.error = e.to_string();
                             self.input.zeroize();
                             self.focus = true;

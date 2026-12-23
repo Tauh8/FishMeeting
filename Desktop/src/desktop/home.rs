@@ -210,12 +210,9 @@ impl App {
             "medium" => "均衡",
             _ => "高精度",
         };
-        let message = if invite::Invitation::available()
-            && (self.config.speech.trim().is_empty() || self.invitation.has_error())
-        {
-            format!("{}   ·   配置实时转写", self.invitation.shortcut())
-        } else if self.config.speech.trim().is_empty() {
-            "仅本机录音   ·   配置实时转写".into()
+        let local_only = self.config.speech.trim().is_empty();
+        let message = if local_only {
+            "仅本机录音   ·   配置实时转写".to_owned()
         } else {
             format!(
                 "豆包 2.0  ·  {mode}    {}",
@@ -226,10 +223,33 @@ impl App {
                 }
             )
         };
-        let hover = target(ui, status, "services");
-        left(
+        let shortcut = local_only || self.invitation.active() || self.invitation.has_error();
+        let mut live = status;
+        if shortcut {
+            let invite = box_at(status.right() - 102., status.top(), 102., status.height());
+            live.max.x = invite.left() - 6.;
+            let link = target(ui, invite, "invite-shortcut");
+            text(
+                ui,
+                invite.right_center(),
+                Align2::RIGHT_CENTER,
+                self.invitation.shortcut(),
+                12.5,
+                true,
+                BLUE,
+            );
+            if link.clicked() {
+                self.go(Page::Settings);
+                self.ui_state.settings = 1;
+                self.ui_state.services.pane = settings::Pane::Invite;
+                self.invitation.focus();
+            }
+        }
+        let hover = target(ui, live, "services");
+        live.min.x += 21.;
+        clipped(
             ui,
-            status.left_center() + vec2(21., 0.),
+            live,
             &message,
             12.,
             false,
@@ -238,7 +258,11 @@ impl App {
         if hover.clicked() {
             self.go(Page::Settings);
             self.ui_state.settings = 1;
-            self.invitation.focus();
+            self.ui_state.services.pane = if self.invitation.active() {
+                settings::Pane::Invite
+            } else {
+                settings::Pane::Live
+            };
         }
         let start = box_at(x, y + 284., width, 44.);
         let hit = target(ui, start, "record");

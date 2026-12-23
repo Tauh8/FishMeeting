@@ -346,6 +346,17 @@ impl Reader {
         tx: &Sender<Event>,
         player: &mut Option<crate::audio::Playback>,
     ) {
+        self.play_button(ui, Some(n), c, tx, player)
+    }
+
+    pub fn play_button(
+        &mut self,
+        ui: &mut Ui,
+        note: Option<&Note>,
+        c: &Config,
+        tx: &Sender<Event>,
+        player: &mut Option<crate::audio::Playback>,
+    ) {
         if self
             .current
             .as_ref()
@@ -372,7 +383,14 @@ impl Reader {
             if ui.button("停止朗读").clicked() {
                 self.stop();
             }
-        } else if ui.button("朗读纪要").clicked() {
+        } else if ui
+            .button(if note.is_some() {
+                "朗读纪要"
+            } else {
+                "试听音色"
+            })
+            .clicked()
+        {
             let mut options = c.tts.clone();
             if options.key.trim().is_empty() {
                 options.key.clone_from(&c.speech);
@@ -383,17 +401,21 @@ impl Reader {
                 ));
                 return;
             }
-            let mut text = vec![n.title.as_str()];
-            for point in &n.points {
-                text.push(&point.text);
-                text.extend(point.caption.as_deref());
-                text.extend(point.after.as_deref());
-            }
-            if !n.tasks.is_empty() {
-                text.push("行动项");
-                text.extend(n.tasks.iter().map(|t| t.text.as_str()));
-            }
-            let chunks = paragraphs(&text.join("\n"));
+            let chunks = if let Some(n) = note {
+                let mut text = vec![n.title.as_str()];
+                for point in &n.points {
+                    text.push(&point.text);
+                    text.extend(point.caption.as_deref());
+                    text.extend(point.after.as_deref());
+                }
+                if !n.tasks.is_empty() {
+                    text.push("行动项");
+                    text.extend(n.tasks.iter().map(|t| t.text.as_str()));
+                }
+                paragraphs(&text.join("\n"))
+            } else {
+                vec!["你好，我是会议助手。今天的会议纪要已经整理好了。".to_owned()]
+            };
             if chunks.is_empty() {
                 return;
             }

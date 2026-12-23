@@ -53,3 +53,23 @@ pub fn remove_test_domain(name: &str) {
         d.removePersistentDomainForName(&NSString::from_str(name));
     }
 }
+
+pub fn legacy(d: &Store) -> crate::shared::Legacy {
+    let strings = |key: &NSString| {
+        d.stringArrayForKey(key)
+            .map(|a| a.iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default()
+    };
+    let enabled = ns_string!("fishmeeting.nameAlerts.remindersEnabled");
+    crate::shared::Legacy {
+        names: strings(ns_string!("fishmeeting.nameAlerts.aliases")),
+        projects: strings(ns_string!("FishMeeting.createdProjects")),
+        enabled: d.objectForKey(enabled).map(|_| d.boolForKey(enabled)),
+        style: d
+            .stringForKey(ns_string!("fishmeeting.nameAlerts.reminderStyle"))
+            .map(|v| v.to_string()),
+        language: d
+            .stringForKey(ns_string!("fishmeeting.meeting.language"))
+            .map(|v| v.to_string()),
+    }
+}

@@ -16,6 +16,8 @@ mod home_view;
 mod meeting_view;
 #[path = "desktop/panels.rs"]
 mod panels;
+#[path = "desktop/settings.rs"]
+mod settings;
 const EDGE: Color32 = Color32::from_rgb(201, 211, 232);
 const IRIS: Color32 = Color32::from_rgb(112, 66, 205);
 const CLEAR: Color32 = Color32::TRANSPARENT;
@@ -118,6 +120,7 @@ pub(super) struct State {
     filter: usize,
     project_filter: String,
     settings: usize,
+    services: settings::Services,
     model_draft: Config,
     pub(super) dict: dictionary::Dictionary,
     task_filter: usize,
@@ -137,6 +140,7 @@ impl Default for State {
             filter: 0,
             project_filter: String::new(),
             settings: 1,
+            services: Default::default(),
             model_draft: Default::default(),
             dict: Default::default(),
             task_filter: 0,
@@ -170,7 +174,18 @@ impl App {
             return;
         }
         self.flush();
-        self.invitation.clear();
+        let show_invite = self.invitation.active() || self.invitation.has_error();
+        if self.page == Page::Settings {
+            self.invitation.clear();
+        }
+        self.ui_state.services.reset_editor();
+        if page == Page::Settings {
+            self.ui_state.services.pane = if show_invite {
+                settings::Pane::Invite
+            } else {
+                settings::Pane::Models
+            };
+        }
         self.share = None;
         self.qr = None;
         self.player = None;
@@ -245,6 +260,10 @@ impl App {
                         return;
                     }
                     let r = r.shrink2(vec2(((r.width() - 1240.) * 0.5).max(0.), 0.));
+                    if self.page == Page::Settings {
+                        self.settings_view(ui, r);
+                        return;
+                    }
                     let mut content = child(ui, r, "workspace");
                     let pad = (r.width() * 0.042)
                         .clamp(18., 60.)
@@ -261,7 +280,7 @@ impl App {
                                     match self.page {
                                         Page::Home => self.home(ui),
                                         Page::Library => self.library(ui, false),
-                                        Page::Settings => self.settings(ui),
+                                        Page::Settings => unreachable!(),
                                         Page::Dictionary => unreachable!(),
                                         Page::Tasks => self.tasks(ui),
                                         Page::Meeting => {}
@@ -643,6 +662,89 @@ mod tests {
             modifiers,
         }
     }
+    #[test]
+    fn settings_tabs_and_invite_work_at_both_window_sizes() {
+        use settings::Pane;
+        for (width, height) in [(820., 600.), (1240., 800.)] {
+            let ctx = Context::default();
+            let mut app = App::new(&ctx);
+            app.config = Config::default();
+            app.go(Page::Settings);
+            let draw = |app: &mut App, events| {
+                ctx.run(
+                    RawInput {
+                        screen_rect: Some(box_at(0., 0., width, height)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.desktop(ctx),
+                )
+            };
+            let find = |app: &mut App, text: &str| {
+                draw(app, vec![]);
+                let frame = draw(app, vec![]);
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|shape| {
+                        if let egui::epaint::Shape::Text(t) = &shape.shape {
+                            let pt = t.visual_bounding_rect().center();
+                            if t.galley.job.text == text
+                                && shape.clip_rect.contains(pt)
+                                && pt.x < width
+                                && pt.y < height
+                            {
+                                return Some(pt);
+                            }
+                        }
+                        None
+                    })
+                    .unwrap_or_else(|| panic!("missing {text} at width {width}"))
+            };
+            let hit = |app: &mut App, text: &str| {
+                let pos = find(app, text);
+                draw(app, vec![Input::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    draw(
+                        app,
+                        vec![Input::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        }],
+                    );
+                }
+                draw(app, vec![]);
+            };
+            hit(&mut app, "通用");
+            find(&mut app, "纪要语言");
+            hit(&mut app, "模型与服务");
+            assert_eq!(app.ui_state.settings, 1);
+            find(&mut app, "管理服务商");
+            for (name, part, detail) in [
+                ("服务商", Pane::Providers, "添加服务商"),
+                ("实时转写", Pane::Live, "豆包语音 API Key"),
+                ("录音导入", Pane::Files, "导入录音时使用流式识别"),
+                ("纪要朗读", Pane::Voice, "音色列表 ↗"),
+                ("使用邀请码", Pane::Invite, "启用"),
+            ] {
+                hit(&mut app, name);
+                assert!(app.ui_state.services.pane == part);
+                find(&mut app, detail);
+                if part == Pane::Providers {
+                    hit(&mut app, "添加服务商");
+                    find(&mut app, "服务商名称");
+                }
+            }
+            assert!(ctx.memory(|m| m.focused().is_some()));
+            hit(&mut app, "点名提醒");
+            find(&mut app, "名字和昵称");
+            hit(&mut app, "声纹库");
+            assert_eq!(app.ui_state.settings, 3);
+        }
+    }
+
     #[test]
     fn dictionary_search_and_actions() {
         let ctx = Context::default();

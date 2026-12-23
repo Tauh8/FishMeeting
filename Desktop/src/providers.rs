@@ -25,7 +25,12 @@ pub fn compatible(p: &Value) -> bool {
 
 // Older Swift channels may still reference an account scoped by role, service
 // and endpoint. Don't carry those secrets over to a changed endpoint.
-fn channel_key<'a>(store: &'a Value, channel: &Value, slot: &str, reference: &str) -> &'a str {
+pub(crate) fn channel_key<'a>(
+    store: &'a Value,
+    channel: &Value,
+    slot: &str,
+    reference: &str,
+) -> &'a str {
     use sha2::{Digest, Sha256};
     let value = |k: &str| store["values"][k].as_str();
     let primary = format!("{reference}.apiKey");
