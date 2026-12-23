@@ -102,6 +102,7 @@ fn primary(text: &str) -> Button<'_> {
 
 #[derive(Clone, Copy)]
 pub(super) enum Dialog {
+    Setup,
     Project(Option<usize>),
     Window,
     Names,
@@ -469,7 +470,7 @@ impl App {
                 (Page::Home, 111., "首页", "house"),
                 (Page::Library, 179., "会议库", "tray"),
                 (Page::Tasks, 247., "待办", "checkmark.circle"),
-                (Page::Dictionary, r.bottom() - 142., "词典", "book"),
+                (Page::Dictionary, r.bottom() - 142., "词典和声纹库", "book"),
                 (Page::Settings, r.bottom() - 74., "设置", "gearshape"),
             ] {
                 let clicked = rail_button(ui, y, name, symbol, selected == p);
@@ -509,7 +510,7 @@ impl App {
             Page::Home => "FishMeeting",
             Page::Library => "会议库",
             Page::Tasks => "待办",
-            Page::Dictionary => "词典",
+            Page::Dictionary => "词典和声纹库",
             _ => "设置",
         };
         tile(ui, r, 0, WHITE, CLEAR);
@@ -518,7 +519,7 @@ impl App {
         if self.page == Page::Dictionary {
             self.ui_state
                 .dict
-                .tabs(ui, box_at(area.right() - 251., 11., 227., 34.));
+                .tabs(ui, box_at(area.right() - 288., 8., 264., 40.));
         }
         if self.page == Page::Home || self.page == Page::Library {
             if self.page == Page::Home {
@@ -599,7 +600,9 @@ impl App {
     }
 }
 fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> bool {
-    let r = box_at(9., y, 62., 60.);
+    let long = title.chars().count() > 4;
+    let width = if long { RAIL } else { 62. };
+    let r = box_at((RAIL - width) * 0.5, y, width, 60.);
     let res = target(ui, r, ("rail", title));
     let c = if active { BLUE } else { MUTED };
     if active {
@@ -613,7 +616,14 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
         symbol.into()
     };
     icon(ui, r.center() - vec2(0., 9.), &symbol, 21., c);
-    center(ui, r.center() + vec2(0., 14.), title, 11.5, true, c);
+    center(
+        ui,
+        r.center() + vec2(0., 14.),
+        title,
+        if long { 10.5 } else { 11.5 },
+        true,
+        c,
+    );
     res.clicked()
 }
 
@@ -671,8 +681,6 @@ mod tests {
         for (width, height) in [(820., 600.), (1240., 800.)] {
             let ctx = Context::default();
             let mut app = App::new(&ctx);
-            app.config = Config::default();
-            app.go(Page::Settings);
             let draw = |app: &mut App, events| {
                 ctx.run(
                     RawInput {
@@ -720,6 +728,76 @@ mod tests {
                 }
                 draw(app, vec![]);
             };
+            for (name, pane) in [
+                ("输入邀请码", Some(Pane::Invite)),
+                ("自己配置模型", Some(Pane::Providers)),
+                ("稍后设置", None),
+            ] {
+                let load = shared::fresh_settings();
+                app.go(Page::Home);
+                (app.preferences, app.config) = load();
+                app.offer_setup();
+                assert!(matches!(app.ui_state.dialog, Some(Dialog::Setup)));
+                hit(&mut app, name);
+                assert!(app.ui_state.dialog.is_none());
+                if let Some(pane) = pane {
+                    assert!(app.page == Page::Settings && app.ui_state.services.pane == pane);
+                    if pane == Pane::Invite {
+                        find(&mut app, "启用");
+                        assert!(ctx.memory(|m| m.focused().is_some()));
+                    } else {
+                        find(&mut app, "添加服务商");
+                    }
+                } else {
+                    assert!(app.page == Page::Home);
+                }
+                app.go(Page::Home);
+                (app.preferences, app.config) = load();
+                assert!(app.config.setup_seen);
+                app.offer_setup();
+                assert!(app.ui_state.dialog.is_none());
+            }
+            let load = shared::fresh_settings();
+            (app.preferences, app.config) = load();
+            let source = shared::Connection {
+                name: "DeepSeek".into(),
+                vendor: "deepseek".into(),
+                base: "https://example.org/v1".into(),
+                key: "test".into(),
+                models: vec!["flash".into(), "reasoner".into()],
+                ..Default::default()
+            };
+            app.preferences
+                .save_connection(&mut app.config, &source, false)
+                .unwrap();
+            app.offer_setup();
+            assert!(app.ui_state.dialog.is_none());
+            app.config.model = "flash".into();
+            app.config.key = source.key;
+            app.config.base = source.base;
+            app.save_config(false);
+            app.go(Page::Settings);
+            let output = draw(&mut app, vec![]);
+            let model_labels = output.shapes.iter().filter(|shape| {
+                matches!(&shape.shape, egui::epaint::Shape::Text(t) if t.galley.job.text.contains("flash"))
+            });
+            assert_eq!(model_labels.count(), 1);
+            assert!(!output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::epaint::Shape::Text(t) if t.galley.job.text == "声纹库")
+            }));
+            hit(&mut app, "即时摘要");
+            hit(&mut app, "DeepSeek    reasoner");
+            (app.preferences, app.config) = load();
+            assert_eq!(app.config.for_lane("fast").model, "reasoner");
+            assert_eq!(app.config.for_lane("slow").model, "flash");
+            assert_eq!(app.config.for_lane("chat").model, "flash");
+            assert_eq!(app.config.model, "flash");
+            hit(&mut app, "更换这组");
+            hit(&mut app, "DeepSeek    reasoner");
+            (app.preferences, app.config) = load();
+            assert_eq!(app.config.for_lane("chat").model, "reasoner");
+            assert_eq!(app.config.model, "reasoner");
+            find(&mut app, "统一更换");
             hit(&mut app, "通用");
             find(&mut app, "纪要语言");
             hit(&mut app, "模型与服务");
@@ -743,8 +821,13 @@ mod tests {
             assert!(ctx.memory(|m| m.focused().is_some()));
             hit(&mut app, "点名提醒");
             find(&mut app, "名字和昵称");
+            hit(&mut app, "词典和声纹库");
+            assert!(app.page == Page::Dictionary);
             hit(&mut app, "声纹库");
-            assert_eq!(app.ui_state.settings, 3);
+            assert_eq!(app.ui_state.dict.tab, 1);
+            find(&mut app, "本机声纹库");
+            hit(&mut app, "词典");
+            assert_eq!(app.ui_state.dict.tab, 0);
         }
     }
 

@@ -19,7 +19,7 @@ pub(super) enum Pane {
 pub(super) struct Services {
     pub(super) pane: Pane,
     confirm_all: bool,
-    picked: Option<&'static str>,
+    picked: Option<catalog::Scope>,
     filter: String,
     edit: Option<catalog::Editor>,
     alias: String,
@@ -127,14 +127,9 @@ impl App {
         let old = self.ui_state.settings;
         line(ui, tabs.left_bottom(), tabs.right_bottom());
         let mut x = tabs.left();
-        for (i, (name, width)) in [
-            ("通用", 60.),
-            ("模型与服务", 104.),
-            ("点名提醒", 88.),
-            ("声纹库", 74.),
-        ]
-        .into_iter()
-        .enumerate()
+        for (i, (name, width)) in [("通用", 60.), ("模型与服务", 104.), ("点名提醒", 88.)]
+            .into_iter()
+            .enumerate()
         {
             let r = box_at(x, tabs.top(), width, tabs.height());
             let hit = target(ui, r, ("settings-tabs", i));
@@ -171,12 +166,6 @@ impl App {
             bounds.right_bottom(),
         );
         let section = self.ui_state.settings;
-        if section == 3 {
-            let mut dict = std::mem::take(&mut self.ui_state.dict);
-            dict.settings_voices(self, ui, body);
-            self.ui_state.dict = dict;
-            return;
-        }
         if section == 1 {
             let side = if body.width() < 790. { 151. } else { 180. };
             let invited = self.invitation.active();
@@ -258,17 +247,7 @@ impl App {
                         if self.invitation.active() {
                             panel(ui, |ui| {
                                 title(ui, "sparkles", "当前模型");
-                                for (key, name, _, _) in catalog::LANES {
-                                    let model = self
-                                        .config
-                                        .route(key)
-                                        .map(|v| &v.model)
-                                        .unwrap_or(&self.config.model);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(label(name, 13.5, true, INK));
-                                        ui.label(model);
-                                    });
-                                }
+                                self.invited_models(ui);
                             });
                         }
                     }

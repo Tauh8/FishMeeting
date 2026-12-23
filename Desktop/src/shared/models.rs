@@ -220,18 +220,21 @@ impl Document {
                         .is_some_and(|a| a.iter().any(|r| r == role))
             }
         };
-        // Never change another lane's key when detaching a shared channel.
+        // Switching accounts at one endpoint must select the matching connection
+        // before considering a key change on the currently selected connection.
         let existing = channels
             .iter()
             .enumerate()
             .filter(|(_, v)| usable(v))
-            .filter(|(_, v)| {
-                let account = format!("channel.{}.apiKey", v["id"].as_str().unwrap());
-                (v["id"] == sel["channelID"] && !shared)
-                    || (!route.key.is_empty() && self.store["values"][account] == route.key)
+            .filter_map(|(i, v)| {
+                let reference = v["secretReference"].as_str()?;
+                let current = v["id"] == sel["channelID"];
+                let matches = !route.key.is_empty()
+                    && providers::channel_key(&self.store, v, slot, reference) == route.key;
+                (matches || (current && !shared)).then_some((!matches, !current, i))
             })
-            .min_by_key(|(_, v)| v["id"] != sel["channelID"])
-            .map(|(i, _)| i);
+            .min()
+            .map(|(_, _, i)| i);
         let index=existing.unwrap_or_else(||{
             let id=crate::model::id();
             channels.push(json!({"id":id,"name":name,"providerID":provider,"baseURL":route.base,"appID":"","secretReference":format!("channel.{id}"),"availableModels":[route.model],"supportedRoles":roles}));

@@ -2,7 +2,8 @@ use super::*;
 use crate::providers::Route;
 use std::{sync::mpsc, time::Duration};
 
-pub(super) const LANES: [(&str, &str, &str, &str); 4] = [
+type Lane = (&'static str, &'static str, &'static str, &'static str);
+const LANES: [Lane; 4] = [
     ("fast", "即时摘要", "约每 40 秒更新", "bolt"),
     ("slow", "话题整理", "约每 150 秒更新", "text.alignleft"),
     ("minutes", "会后纪要", "提炼结论和待办", "doc.text"),
@@ -236,14 +237,125 @@ fn choose(c: &mut Config, lane: &str, route: Route) {
         c.routes.insert(lane.into(), route);
     }
 }
-fn apply_all(c: &mut Config, slot: &str) {
-    let selected = c.route(slot).cloned().unwrap_or_else(|| Route {
+fn effective(c: &Config, lane: &str) -> Route {
+    c.route(lane).cloned().unwrap_or_else(|| Route {
         base: c.base.clone(),
         key: c.key.clone(),
         model: c.model.clone(),
-    });
-    for (lane, ..) in LANES {
-        choose(c, lane, selected.clone());
+    })
+}
+
+struct Assignment {
+    route: Route,
+    tasks: Vec<Lane>,
+}
+
+fn assignments(c: &Config) -> Vec<Assignment> {
+    let mut groups: Vec<Assignment> = Vec::new();
+    for task in LANES {
+        let route = effective(c, task.0);
+        if let Some(group) = groups.iter_mut().find(|g| g.route == route) {
+            group.tasks.push(task);
+        } else {
+            groups.push(Assignment {
+                route,
+                tasks: vec![task],
+            });
+        }
+    }
+    groups
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Scope {
+    Group(&'static str),
+    Task(&'static str),
+}
+
+// Inherited routes form a chain. Pin only the unrelated tasks whose model
+// would otherwise change, in fallback order (fast, slow, chat).
+fn assign(c: &mut Config, tasks: &[Lane], selected: Option<Route>) {
+    let before = LANES.map(|(key, ..)| effective(c, key));
+    for &(key, ..) in tasks {
+        if let Some(route) = &selected {
+            choose(c, key, route.clone());
+        } else {
+            c.routes.remove(key);
+        }
+    }
+    for ((key, ..), previous) in LANES.into_iter().zip(before) {
+        if !tasks.iter().any(|t| t.0 == key) && effective(c, key) != previous {
+            choose(c, key, previous);
+        }
+    }
+}
+
+fn apply_all(c: &mut Config, slot: &str) {
+    let selected = effective(c, slot);
+    assign(c, &LANES, Some(selected));
+}
+
+impl Services {
+    fn model_button(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        scope: Scope,
+        text: &str,
+        glyph: &str,
+        hint: &str,
+    ) {
+        let response = target(ui, r, ("model-scope", scope));
+        let selected = self.picked == Some(scope);
+        let hot = response.hovered() || response.has_focus();
+        let color = if selected || hot { BLUE } else { INK };
+        tile(
+            ui,
+            r,
+            7,
+            if selected {
+                PALE
+            } else if hot {
+                SUBTLE
+            } else {
+                WHITE
+            },
+            if selected { BLUE } else { LINE },
+        );
+        let mid = r.center();
+        if !glyph.is_empty() {
+            icon(
+                ui,
+                mid - vec2(39., 0.),
+                glyph,
+                15.,
+                if selected || hot { BLUE } else { MUTED },
+            );
+        }
+        center(
+            ui,
+            mid + vec2(if glyph.is_empty() { -8. } else { 1. }, 0.),
+            text,
+            13.,
+            selected,
+            color,
+        );
+        icon(
+            ui,
+            mid + vec2(if glyph.is_empty() { 31. } else { 40. }, 0.),
+            if selected {
+                "chevron.up"
+            } else {
+                "chevron.down"
+            },
+            12.,
+            MUTED,
+        );
+        if response.on_hover_text(hint).clicked() {
+            self.picked = (!selected).then_some(scope);
+            self.filter.clear();
+            self.confirm_all = false;
+        }
     }
 }
 
@@ -255,102 +367,14 @@ impl App {
                 title(ui, "sparkles", "默认模型");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.link("管理服务商").clicked() {
+                        self.ui_state.services.reset_editor();
                         self.ui_state.services.pane = Pane::Providers;
                     }
                 });
             });
-            for (lane, name, hint, glyph) in LANES {
+            for group in assignments(&self.config) {
                 ui.separator();
-                let route = self.config.route(lane);
-                let (base, model, key) = route.map(|r| (&r.base, &r.model, &r.key)).unwrap_or((
-                    &self.config.base,
-                    &self.config.model,
-                    &self.config.key,
-                ));
-                let provider = sources.iter().find(|s| &s.base == base && &s.key == key);
-                let selected = self.ui_state.services.picked == Some(lane);
-                let (r, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 49.), egui::Sense::hover());
-                let icon_at = pos2(r.left() + 12., r.center().y);
-                icon(ui, icon_at, glyph, 17., MUTED);
-                left(
-                    ui,
-                    pos2(r.left() + 33., r.top() + 13.),
-                    name,
-                    14.,
-                    true,
-                    INK,
-                );
-                left(
-                    ui,
-                    pos2(r.left() + 33., r.top() + 36.),
-                    hint,
-                    12.,
-                    false,
-                    MUTED,
-                );
-                let rect = box_at(
-                    r.left() + r.width().min(420.) * 0.435,
-                    r.top() + 4.,
-                    r.width() - r.width().min(420.) * 0.435,
-                    41.,
-                );
-                let click = target(ui, rect, ("lane", lane));
-                tile(
-                    ui,
-                    rect,
-                    7,
-                    if selected || click.hovered() {
-                        PALE
-                    } else {
-                        WHITE
-                    },
-                    LINE,
-                );
-                let desc = if key.is_empty() {
-                    "选择模型".into()
-                } else {
-                    format!(
-                        "{}    {}",
-                        provider.map(|s| s.name.as_str()).unwrap_or("自定义服务"),
-                        model
-                    )
-                };
-                let offset = if let Some(source) = provider.filter(|_| !key.is_empty()) {
-                    provider_logo(ui, &source.vendor, rect.left_center() + vec2(22., 0.), 20.);
-                    41.
-                } else {
-                    12.
-                };
-                clipped(
-                    ui,
-                    Rect::from_min_max(rect.min + vec2(offset, 0.), rect.max - vec2(32., 0.)),
-                    &desc,
-                    13.,
-                    false,
-                    if key.is_empty() { MUTED } else { INK },
-                );
-                icon(
-                    ui,
-                    rect.right_center() - vec2(16., 0.),
-                    if selected {
-                        "chevron.up"
-                    } else {
-                        "chevron.down"
-                    },
-                    14.,
-                    MUTED,
-                );
-                if click.on_hover_text(&desc).clicked() {
-                    self.ui_state.services.picked = if selected { None } else { Some(lane) };
-                    self.ui_state.services.filter.clear();
-                    self.ui_state.services.confirm_all = false;
-                }
-                if selected {
-                    ui.push_id(lane, |ui| {
-                        self.choose_model(ui, &sources, lane);
-                    });
-                }
+                self.model_group(ui, &sources, &group);
             }
         });
         panel(ui, |ui| {
@@ -365,7 +389,117 @@ impl App {
             );
         });
     }
-    fn choose_model(&mut self, ui: &mut Ui, sources: &[Connection], lane: &'static str) {
+    pub(super) fn invited_models(&self, ui: &mut Ui) {
+        for group in assignments(&self.config) {
+            ui.separator();
+            ui.label(label(&group.route.model, 14., true, INK));
+            help(
+                ui,
+                &group
+                    .tasks
+                    .iter()
+                    .map(|t| t.1)
+                    .collect::<Vec<_>>()
+                    .join("  ·  "),
+            );
+        }
+    }
+
+    fn model_group(&mut self, ui: &mut Ui, sources: &[Connection], group: &Assignment) {
+        let route = &group.route;
+        let tasks = &group.tasks;
+        let (first, name, hint, glyph) = tasks[0];
+        let provider = sources
+            .iter()
+            .find(|s| s.base == route.base && s.key == route.key);
+        let (head, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 42.), egui::Sense::hover());
+        let action = box_at(head.right() - 112., head.top() + 4., 112., 34.);
+        let mut at = head.left_center();
+        let configured = !route.key.is_empty();
+        let title = if configured {
+            provider_logo(
+                ui,
+                provider.map_or("", |p| &p.vendor),
+                at + vec2(17., 0.),
+                30.,
+            );
+            at.x += 44.;
+            format!(
+                "{}   /   {}",
+                provider.map_or("自定义服务", |p| &p.name),
+                route.model
+            )
+        } else {
+            "尚未选择模型".to_owned()
+        };
+        let desc = Rect::from_min_max(
+            pos2(at.x, head.top()),
+            pos2(action.left() - 10., head.bottom()),
+        );
+        clipped(ui, desc, &title, 15., true, INK);
+        ui.interact(
+            desc,
+            ui.id().with(("assignment", first)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(&title);
+        let s = &mut self.ui_state.services;
+        if tasks.len() == 1 {
+            s.model_button(ui, action, Scope::Task(first), name, glyph, hint);
+        } else {
+            s.model_button(
+                ui,
+                action,
+                Scope::Group(first),
+                if !configured {
+                    "选择模型"
+                } else if tasks.len() == LANES.len() {
+                    "统一更换"
+                } else {
+                    "更换这组"
+                },
+                "",
+                "同时设置下方用途的模型",
+            );
+            let (row, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 36.), egui::Sense::hover());
+            let step = (row.width() + 8.) / tasks.len() as f32;
+            for (i, &(key, name, hint, glyph)) in tasks.iter().enumerate() {
+                let r = box_at(
+                    row.left() + i as f32 * step,
+                    row.top(),
+                    step - 8.,
+                    row.height(),
+                );
+                s.model_button(
+                    ui,
+                    r,
+                    Scope::Task(key),
+                    name,
+                    glyph,
+                    &format!("{hint}，单独设置模型"),
+                );
+            }
+        }
+        let Some(scope) = s.picked else {
+            return;
+        };
+        let selected = match scope {
+            Scope::Group(key) if key == first => tasks.as_slice(),
+            Scope::Task(key) => {
+                let Some(task) = tasks.iter().find(|t| t.0 == key) else {
+                    return;
+                };
+                std::slice::from_ref(task)
+            }
+            _ => return,
+        };
+        ui.push_id(scope, |ui| self.choose_model(ui, sources, selected));
+    }
+
+    fn choose_model(&mut self, ui: &mut Ui, sources: &[Connection], tasks: &[Lane]) {
+        let lane = tasks[0].0;
         let s = &mut self.ui_state.services;
         ui.add(
             TextEdit::singleline(&mut s.filter)
@@ -374,7 +508,7 @@ impl App {
                 .margin(8.),
         );
         let filter = s.filter.to_lowercase();
-        let active = self.config.for_lane(lane);
+        let active = effective(&self.config, lane);
         let mut picked = None;
         let mut changed = false;
         egui::ScrollArea::vertical()
@@ -407,11 +541,12 @@ impl App {
                 s.pane = Pane::Providers;
                 s.picked = None;
             }
-            if lane != "minutes"
+            if tasks.len() == 1
+                && lane != "minutes"
                 && self.config.routes.contains_key(lane)
                 && ui.link("跟随默认设置").clicked()
             {
-                self.config.routes.remove(lane);
+                assign(&mut self.config, tasks, None);
                 changed = true;
                 s.picked = None;
             }
@@ -424,12 +559,15 @@ impl App {
                 if ui.link("取消").clicked() {
                     s.confirm_all = false;
                 }
-            } else if !active.key.is_empty() && ui.link("应用到所有用途").clicked() {
+            } else if tasks.len() < LANES.len()
+                && !active.key.is_empty()
+                && ui.link("应用到所有用途").clicked()
+            {
                 s.confirm_all = true;
             }
         });
         if let Some(route) = picked {
-            choose(&mut self.config, lane, route);
+            assign(&mut self.config, tasks, Some(route));
             s.picked = None;
             changed = true;
         }
@@ -717,6 +855,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_one_inherited_task_keeps_other_assignments() {
+        for task in LANES {
+            let mut c = Config {
+                key: "fixture".into(),
+                ..Default::default()
+            };
+            let before = effective(&c, "minutes");
+            let mut new = before.clone();
+            new.model = "reasoner".into();
+            assert_eq!(assignments(&c).len(), 1);
+            assign(&mut c, &[task], Some(new.clone()));
+            let groups = assignments(&c);
+            assert_eq!(groups.len(), 2);
+            let remaining = groups.iter().find(|g| g.route == before).unwrap();
+            assert_eq!(remaining.tasks.len(), 3);
+            assert!(effective(&c, task.0) == new);
+            let mut other = new.clone();
+            other.key = "another account".into();
+            assign(&mut c, &remaining.tasks, Some(other));
+            assert_eq!(assignments(&c).len(), 2);
+            assert!(effective(&c, task.0) == new);
+            apply_all(&mut c, task.0);
+            assert_eq!(assignments(&c).len(), 1);
+            assert!(LANES.iter().all(|t| effective(&c, t.0) == new));
+        }
+    }
+
+    #[test]
+    fn reset_only_affects_the_selected_task() {
+        let mut c = Config::default();
+        choose(
+            &mut c,
+            "fast",
+            Route {
+                model: "quick".into(),
+                ..Default::default()
+            },
+        );
+        assign(&mut c, &LANES[..1], None);
+        assert!(c.route("fast").is_none());
+        assert_eq!(effective(&c, "slow").model, "quick");
+        assert_eq!(effective(&c, "chat").model, "quick");
+    }
 
     #[test]
     fn change_one_lane_then_apply_to_all() {

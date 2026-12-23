@@ -147,11 +147,34 @@ impl App {
         }
     }
 
+    pub(crate) fn offer_setup(&mut self) {
+        let c = &self.config;
+        if c.setup_seen
+            || !self.notes.is_empty()
+            || !self.status.is_empty()
+            || self.invitation.active()
+            || self.invitation.has_error()
+            || [&c.speech, &c.file_key, &c.tts.key, &c.key]
+                .iter()
+                .any(|key| !key.is_empty())
+            || c.routes.values().any(|r| !r.key.is_empty())
+            || self
+                .preferences
+                .connections()
+                .iter()
+                .any(|s| !s.key.is_empty())
+        {
+            return;
+        }
+        self.ui_state.dialog = Some(Dialog::Setup);
+    }
+
     pub(super) fn show_dialog(&mut self, ctx: &egui::Context) {
         let Some(kind) = self.ui_state.dialog else {
             return;
         };
         let mut close = false;
+        let mut setup_choice = None;
         let modal = egui::Modal::new(Id::new("choose"))
             .frame(card().shadow(egui::epaint::Shadow {
                 offset: [0, 8],
@@ -163,8 +186,13 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(414.);
                 ui.horizontal(|ui| {
+                    if matches!(kind, Dialog::Setup) {
+                        let (r, _) = ui.allocate_exact_size(vec2(51., 48.), egui::Sense::hover());
+                        fish(ui, r.center(), 60.);
+                    }
                     ui.label(label(
                         match kind {
+                            Dialog::Setup => "欢迎使用 FishMeeting",
                             Dialog::Notice => "异常详情",
                             Dialog::Model => "模型与服务",
                             Dialog::Names => "点名提醒",
@@ -179,12 +207,60 @@ impl App {
                         INK,
                     ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("关闭").clicked() {
+                        if matches!(kind, Dialog::Setup) {
+                            close = ui.link("稍后设置").clicked();
+                        } else if ui.button("关闭").clicked() {
                             close = true;
                         }
                     });
                 });
                 match kind {
+                    Dialog::Setup => {
+                        ui.label(label("选择模型配置方式", 14., false, MUTED));
+                        for (pane, glyph, name, detail) in [
+                            (
+                                settings::Pane::Invite,
+                                "lock",
+                                "输入邀请码",
+                                "使用邀请人共享的模型和语音服务",
+                            ),
+                            (
+                                settings::Pane::Providers,
+                                "globe",
+                                "自己配置模型",
+                                "选择服务商，填写自己的 API Key",
+                            ),
+                        ] {
+                            let (r, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 76.),
+                                egui::Sense::hover(),
+                            );
+                            let response = target(ui, r, ("setup", pane));
+                            let hot = response.hovered() || response.has_focus();
+                            tile(
+                                ui,
+                                r,
+                                10,
+                                if hot { PALE } else { WHITE },
+                                if hot { BLUE } else { EDGE },
+                            );
+                            let at = r.left_center();
+                            icon(ui, at + vec2(30., 0.), glyph, 22., BLUE);
+                            left(ui, at + vec2(57., -11.), name, 15., true, INK);
+                            left(ui, at + vec2(57., 12.), detail, 13., false, MUTED);
+                            icon(
+                                ui,
+                                r.right_center() - vec2(23., 0.),
+                                "chevron.right",
+                                14.,
+                                if hot { BLUE } else { MUTED },
+                            );
+                            if response.clicked() {
+                                setup_choice = Some(pane);
+                                close = true;
+                            }
+                        }
+                    }
                     Dialog::Notice => {
                         ui.add_space(8.);
                         ui.add(
@@ -411,6 +487,18 @@ impl App {
             });
         if close || modal.should_close() {
             self.ui_state.dialog = None;
+            if matches!(kind, Dialog::Setup) {
+                if let Some(pane) = setup_choice {
+                    self.go(Page::Settings);
+                    self.ui_state.settings = 1;
+                    self.ui_state.services.pane = pane;
+                    if pane == settings::Pane::Invite {
+                        self.invitation.focus();
+                    }
+                }
+                self.config.setup_seen = true;
+                self.save_config(false);
+            }
         }
     }
 }

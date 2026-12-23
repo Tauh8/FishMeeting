@@ -152,6 +152,11 @@ impl Preferences {
         let first = v["sharedVersion"].is_null();
         let import_personal = v["personalPreferencesImported"] != true;
         let mut c: Config = serde_json::from_value(private(v.clone()))?;
+        // Older installations predate the welcome screen. A fresh settings file
+        // explicitly stores false, even if prepared before the first UI launch.
+        if raw.is_some() && v.get("setup_seen").is_none() {
+            c.setup_seen = true;
+        }
         let d = models::suite(&paths.domain)?;
         let doc = models::Document::read(&d, &paths.keys(), &mut c)?;
         dictionary::read(&paths.home, &mut c)?;
@@ -239,3 +244,6 @@ pub fn selected_models() -> Result<Config> {
     models::Document::read(&d, &paths.keys(), &mut config)?;
     Ok(config)
 }
+
+#[cfg(test)]
+pub(crate) use tests::fresh_settings;

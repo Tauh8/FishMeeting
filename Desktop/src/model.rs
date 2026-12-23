@@ -155,6 +155,7 @@ impl Note {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
+    pub setup_seen: bool,
     pub speech: String,
     pub tts: crate::speech::VoiceOptions,
     pub file_key: String,
@@ -178,6 +179,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            setup_seen: false,
             speech: String::new(),
             tts: Default::default(),
             file_key: String::new(),

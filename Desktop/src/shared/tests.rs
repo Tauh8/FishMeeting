@@ -277,3 +277,52 @@ fn provider_catalog_keeps_distinct_models_and_shared_assignments() -> Result<()>
     assert_eq!(reopened.for_lane("chat").model, "second");
     Ok(())
 }
+
+pub(crate) fn fresh_settings() -> impl Fn() -> (Preferences, Config) {
+    let fixture = Fixture::new();
+    move || {
+        let (p, c, _) = Preferences::load(fixture.paths()).unwrap();
+        (p, c)
+    }
+}
+
+#[test]
+fn upgrading_a_previous_install_skips_setup() -> Result<()> {
+    let f = Fixture::new();
+    write(
+        &f.paths().settings(),
+        &json!({"sharedVersion":1, "personalPreferencesImported":true}),
+    )?;
+    let (_, c, _) = Preferences::load(f.paths())?;
+    assert!(c.setup_seen);
+    Ok(())
+}
+
+#[test]
+fn selecting_another_account_does_not_replace_the_previous_one() -> Result<()> {
+    let load = fresh_settings();
+    let (mut pref, mut c) = load();
+    let mut source = Connection {
+        base: "https://example.org/v1".into(),
+        vendor: "custom-openai-compatible".into(),
+        models: vec!["common".into()],
+        ..Default::default()
+    };
+    for account in ["first", "second"] {
+        source.name = account.into();
+        source.key = account.into();
+        pref.save_connection(&mut c, &source, false)?;
+    }
+    c.base = source.base;
+    c.model = "common".into();
+    c.key = "first".into();
+    pref.save(&c)?;
+    c.key = "second".into();
+    pref.save(&c)?;
+    let (pref, c) = load();
+    assert!(c.key == "second");
+    let channels = pref.connections();
+    assert_eq!(channels.len(), 2);
+    assert!(channels.iter().all(|ch| ch.name == ch.key));
+    Ok(())
+}

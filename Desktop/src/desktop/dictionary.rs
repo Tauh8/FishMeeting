@@ -242,13 +242,44 @@ impl Dictionary {
         self.index.boxes.values().map(|v| v.frequent.len()).sum()
     }
     pub(super) fn tabs(&mut self, ui: &mut Ui, r: Rect) {
-        segments(
-            ui,
-            r,
-            "dictionary-tabs",
-            &["词条与热词", "声纹库"],
-            &mut self.tab,
-        );
+        tile(ui, r, 10, SUBTLE, LINE);
+        let width = (r.width() - 6.) / 2.;
+        for (idx, (name, glyph)) in [("词典", "book"), ("声纹库", "waveform")]
+            .into_iter()
+            .enumerate()
+        {
+            let rect = box_at(
+                r.left() + 3. + width * idx as f32,
+                r.top() + 3.,
+                width,
+                r.height() - 6.,
+            );
+            let hit = target(ui, rect, ("dictionary-tabs", idx));
+            if hit.clicked() {
+                self.tab = idx;
+            }
+            let selected = idx == self.tab;
+            let color = if selected { WHITE } else { INK };
+            if selected || hit.hovered() {
+                tile(ui, rect, 8, if selected { BLUE } else { HOVER }, CLEAR);
+            }
+            let half_text = name.chars().count() as f32 * 7.;
+            icon(
+                ui,
+                rect.center() - vec2(half_text + 4., 0.),
+                glyph,
+                17.,
+                color,
+            );
+            center(
+                ui,
+                rect.center() + vec2(12., 0.),
+                name,
+                14.,
+                selected,
+                color,
+            );
+        }
     }
     fn switch(&mut self, scope: String) {
         self.scope = scope;
@@ -318,10 +349,6 @@ impl Dictionary {
                 self.draft.error = e.to_string();
             }
         }
-    }
-    pub(super) fn settings_voices(&mut self, app: &mut App, ui: &mut Ui, r: Rect) {
-        self.people(app, ui, r);
-        self.modal(app, ui.ctx());
     }
     pub(super) fn show(&mut self, app: &mut App, ui: &mut Ui, r: Rect) {
         let margin: f32 = if r.width() < 850. { 18. } else { 32. };

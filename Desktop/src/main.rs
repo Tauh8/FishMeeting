@@ -800,6 +800,7 @@ impl eframe::App for App {
                         self.status = loaded.notice;
                     }
                     self.library_loading = None;
+                    self.offer_setup();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     egui::CentralPanel::default().show(ctx, |ui| {
