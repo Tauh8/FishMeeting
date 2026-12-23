@@ -904,7 +904,7 @@ fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
                     stamp(l.start),
                     l.text
                 ));
-                tile(ui, cell, 6, if hit.hovered() { MINT } else { WHITE }, CLEAR);
+                tile(ui, cell, 6, if hit.hovered() { TINT } else { WHITE }, CLEAR);
                 icon(
                     ui,
                     cell.left_center() + vec2(14., 0.),

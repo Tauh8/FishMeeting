@@ -268,7 +268,7 @@ impl App {
         } else if hit.is_pointer_button_down_on() {
             PRESS
         } else if hit.hovered() {
-            SEA
+            ACCENT_HOVER
         } else {
             ACCENT
         };

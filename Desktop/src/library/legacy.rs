@@ -223,7 +223,64 @@ pub(super) fn filter(n: &mut Note, dir: &Path, m: &Value) -> Result<()> {
                     .any(|s| s == &l.speaker || n.names.get(&l.speaker).is_some_and(|v| s == v))
             })
     });
+    if n.points
+        .iter()
+        .any(|p| p.id.starts_with("md-") && p.anchor.is_none())
+    {
+        let structured = bytes(&dir.join("minutes.json"))
+            .ok()
+            .flatten()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .unwrap_or_default();
+        restore_anchors(n, &structured);
+    }
     Ok(())
+}
+
+// Older Markdown kept the prose, while the corresponding JSON held the
+// source times. Resolve only unambiguous matches against the visible transcript.
+fn restore_anchors(n: &mut Note, data: &Value) {
+    let discussions = data["keyDiscussions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| {
+            let time = seconds(d["anchor"]["timecode"].as_str()?)?;
+            let text = field(d, "text").replace("**", "");
+            (!text.is_empty()).then(|| (text, field(&d["insight"], "section"), time))
+        })
+        .collect::<Vec<_>>();
+    let mut seen_ranges = HashSet::new();
+    for p in n.points.iter_mut().filter(|p| p.id.starts_with("md-")) {
+        let first_in_range = p.section.contains('–') && seen_ranges.insert(p.section.as_str());
+        if p.anchor.is_some() {
+            continue;
+        }
+
+        let mut matches = discussions.iter().filter(|(text, title, _)| {
+            (title.is_empty() || *title == p.section)
+                && (p.text == *text
+                    || p.text
+                        .strip_prefix(text)
+                        .is_some_and(|r| r.starts_with(" · ")))
+        });
+        let time = match (matches.next(), matches.next()) {
+            (Some((_, _, time)), None) => Some(*time),
+            (None, None) if first_in_range => p
+                .section
+                .split_once('–')
+                .and_then(|(a, _)| seconds(a.trim())),
+            _ => None,
+        };
+        if let Some(t) = time {
+            p.anchor = n
+                .lines
+                .iter()
+                .filter(|l| (l.start - t).abs() <= 2. || (l.start <= t && t <= l.end))
+                .min_by(|a, b| (a.start - t).abs().total_cmp(&(b.start - t).abs()))
+                .map(|l| l.id.clone());
+        }
+    }
 }
 pub(super) fn read(dir: &Path, meta: &Value) -> Result<Note> {
     let names: BTreeMap<String, String> = bytes(&dir.join("live-speaker-names.json"))?
@@ -269,4 +326,31 @@ pub(super) fn read(dir: &Path, meta: &Value) -> Result<Note> {
         }
     }
     Ok(n)
+}
+#[test]
+fn restore_markdown_discussion_times_only_when_unambiguous() {
+    let mut n = Note::new("旧会议", "");
+    n.lines.push(Line {
+        id: "line".into(),
+        start: 77.,
+        end: 81.,
+        speaker: "A".into(),
+        text: "核对名单".into(),
+        words: Default::default(),
+    });
+    n.points.push(Point {
+        id: "md-0".into(),
+        section: "报名".into(),
+        text: "周四核对 · 负责".into(),
+        ..Default::default()
+    });
+    let record = json!({"text":"**周四**核对","anchor":{"timecode":"00:01:17"},"insight":{"section":"报名"}});
+    restore_anchors(&mut n, &json!({"keyDiscussions":[record,record]}));
+    assert!(n.points[0].anchor.is_none());
+    restore_anchors(&mut n, &json!({"keyDiscussions":[record]}));
+    assert_eq!(n.points[0].anchor.as_deref(), Some("line"));
+    n.lines.clear();
+    n.points[0].anchor = None;
+    restore_anchors(&mut n, &json!({"keyDiscussions":[record]}));
+    assert!(n.points[0].anchor.is_none());
 }

@@ -21,13 +21,6 @@ fn action(ui: &mut Ui, r: Rect, symbol: &str, title: &str, selected: bool) -> bo
     );
     hit.clicked()
 }
-fn heading(ui: &mut Ui, symbol: &str, name: &str) {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(22., 28.), egui::Sense::hover());
-        icon(ui, r.center(), symbol, 18., ACCENT);
-        ui.label(label(name, 18., true, INK));
-    });
-}
 impl App {
     pub(super) fn detail(&mut self, ui: &mut Ui, area: Rect) {
         let i = self.selected;
@@ -35,6 +28,11 @@ impl App {
         let x = area.left() + 23.;
         let right = area.right() - 20.;
         let tight = area.width() < 925.;
+        let side = self.tab == 0
+            && !self.ui_state.assistant
+            && area.width() >= 1040.
+            && self.notes[i].points.len() >= 3;
+        let page_width = if side { 1110. } else { 900. };
         if self.player.as_ref().is_some_and(|p| p.finished()) {
             self.player = None;
         }
@@ -271,7 +269,7 @@ impl App {
             } else if self.ui_state.assistant {
                 32.
             } else {
-                ((area.width() - 900.) * 0.5).max(32.)
+                ((area.width() - page_width) * 0.5).max(32.)
             };
             let mut title = child(
                 ui,
@@ -327,7 +325,7 @@ impl App {
         let pad = if tight {
             18.
         } else {
-            ((right_edge - area.left() - 900.) * 0.5).max(32.)
+            ((right_edge - area.left() - page_width) * 0.5).max(32.)
         };
         let body_x = area.left() + pad;
         let width = right_edge - pad - body_x;
@@ -403,26 +401,28 @@ impl App {
                 let content = if self.tab == 1 {
                     n.transcript()
                 } else {
-                    let mut result = n.title.clone();
-                    for p in &n.points {
-                        result.push_str(&format!(
-                            "\n\n{}\n{}",
-                            p.text,
-                            p.after.as_deref().unwrap_or_default()
-                        ));
-                    }
-                    for t in &n.tasks {
-                        result.push_str(&format!("\n- {}", t.text));
-                    }
-                    result
+                    format!("# {}\n{}", n.title, minutes::document::markdown(n))
                 };
                 ui.ctx().copy_text(content);
                 self.status = "已复制".into();
             }
         }
+        let height = (body.height() - 48.).max(1.);
+        let mut sidebar = side.then(|| {
+            child(
+                ui,
+                box_at(body_x + width - 226., top + 46., 226., height),
+                "meeting-outline",
+            )
+        });
         let mut doc = child(
             ui,
-            box_at(body_x, top + 46., width, (body.height() - 48.).max(1.)),
+            box_at(
+                body_x,
+                top + 46.,
+                if side { width - 260. } else { width },
+                height,
+            ),
             "document",
         );
         egui::ScrollArea::vertical()
@@ -450,10 +450,13 @@ impl App {
                                 },
                             );
                         }
-                        for p in self.notes[i].photos.iter().rev() {
-                            ui.label(label(&stamp(p.time), 13., true, ACCENT));
-                            draw_photo(ui, p, &mut self.images);
-                        }
+                        let photos = &self.notes[i].photos;
+                        let indices = if live {
+                            (0..photos.len()).rev().collect::<Vec<_>>()
+                        } else {
+                            (0..photos.len()).collect()
+                        };
+                        self.images.grid(ui, photos, &indices, false);
                     }
                     _ => {
                         let n = &mut self.notes[i];
@@ -485,113 +488,14 @@ impl App {
                             if n.tasks.is_empty() {
                                 placeholder(ui, Art::Notes, title, hint);
                             }
-                        } else {
-                            heading(ui, "flag", "会议结论");
                         }
-                        let mut section = "";
-                        for p in &n.points {
-                            if !p.section.is_empty() && p.section != section {
-                                section = &p.section;
-                                heading(ui, "text.alignleft", section);
-                            }
-                            ui.horizontal_top(|ui| {
-                                let (dot, _) =
-                                    ui.allocate_exact_size(vec2(7., 22.), egui::Sense::hover());
-                                ui.painter().circle_filled(dot.center(), 2.5, ACCENT);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 6.;
-                                    let paragraph = ui.add(
-                                        egui::Label::new(
-                                            label(&p.text, 15.5, true, INK).line_height(Some(23.)),
-                                        )
-                                        .wrap()
-                                        .selectable(true),
-                                    );
-                                    paragraph.context_menu(|ui| {
-                                        if ui.button("引用并提问").clicked() {
-                                            self.ui_state.chat.quote =
-                                                Some(format!("会议纪要 · {}", p.text));
-                                            self.ui_state.chat.focus = true;
-                                            self.ui_state.assistant = true;
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("复制结论").clicked() {
-                                            ui.ctx().copy_text(p.text.clone());
-                                            ui.close_menu();
-                                        }
-                                    });
-                                    if p.anchor.is_some() || !p.tags.is_empty() {
-                                        ui.horizontal_wrapped(|ui| {
-                                            if let Some(line) = n
-                                                .lines
-                                                .iter()
-                                                .find(|l| Some(&l.id) == p.anchor.as_ref())
-                                            {
-                                                if ui
-                                                    .link(label(
-                                                        &stamp(line.start),
-                                                        12.,
-                                                        false,
-                                                        ACCENT,
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    self.tab = 1;
-                                                    self.ui_state.chat.jump = Some(line.id.clone());
-                                                }
-                                            }
-                                            for tag in &p.tags {
-                                                ui.label(label(tag, 12., false, MUTED));
-                                            }
-                                        });
-                                    }
-                                    if let Some(photo) = n
-                                        .photos
-                                        .iter()
-                                        .find(|photo| Some(&photo.id) == p.photo.as_ref())
-                                    {
-                                        draw_photo(ui, photo, &mut self.images);
-                                        if let Some(caption) = &p.caption {
-                                            ui.colored_label(MUTED, caption);
-                                        }
-                                    }
-                                    if let Some(after) = &p.after {
-                                        ui.add(
-                                            egui::Label::new(
-                                                label(after, 14.5, false, MUTED)
-                                                    .line_height(Some(23.)),
-                                            )
-                                            .wrap()
-                                            .selectable(true),
-                                        );
-                                    }
-                                });
-                            });
-                            ui.add_space(7.);
-                        }
-                        if !n.tasks.is_empty() {
-                            if !n.points.is_empty() {
-                                ui.separator();
-                            }
-                            heading(ui, "checkmark.circle", "行动项");
-                            for t in &mut n.tasks {
-                                ui.horizontal_wrapped(|ui| {
-                                    let text = label(
-                                        &t.text,
-                                        14.,
-                                        false,
-                                        if t.done { MUTED } else { INK },
-                                    );
-                                    self.dirty |= checkbox(ui, &mut t.done, text).changed();
-                                    for detail in [&t.owner, &t.deadline].into_iter().flatten() {
-                                        ui.label(label(detail, 12., false, MUTED));
-                                    }
-                                });
-                            }
+                        if !n.points.is_empty() || !n.tasks.is_empty() || !n.photos.is_empty() {
+                            self.minutes_document(ui, i, sidebar.as_mut());
                         }
                     }
                 }
             });
+        self.images.preview(ui.ctx(), &self.notes[i].photos);
     }
 
     fn transcribe_button(&mut self, ui: &mut Ui, i: usize) {

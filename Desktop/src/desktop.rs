@@ -13,32 +13,37 @@ mod assistant;
 mod completion;
 #[path = "desktop/dictionary.rs"]
 mod dictionary;
+#[path = "desktop/gallery.rs"]
+mod gallery;
 #[path = "desktop/home.rs"]
 mod home_view;
+pub(crate) use gallery::Gallery;
+#[path = "desktop/document.rs"]
+mod document;
 #[path = "desktop/meeting.rs"]
 mod meeting_view;
 #[path = "desktop/panels.rs"]
 mod panels;
 #[path = "desktop/settings.rs"]
 mod settings;
-const EDGE: Color32 = Color32::from_rgb(207, 219, 214);
+const EDGE: Color32 = Color32::from_rgb(211, 219, 233);
 const CANVAS: Color32 = Color32::WHITE;
-const SUBTLE: Color32 = Color32::from_rgb(246, 249, 248);
-const HOVER: Color32 = Color32::from_rgb(237, 244, 241);
-const PRESS: Color32 = Color32::from_rgb(3, 80, 64);
-const SEA: Color32 = Color32::from_rgb(7, 94, 74);
-const MINT: Color32 = Color32::from_rgb(194, 226, 213);
+const SUBTLE: Color32 = Color32::from_rgb(246, 248, 252);
+const HOVER: Color32 = Color32::from_rgb(238, 243, 251);
+const PRESS: Color32 = Color32::from_rgb(26, 75, 181);
+const ACCENT_HOVER: Color32 = Color32::from_rgb(31, 83, 191);
+const TINT: Color32 = Color32::from_rgb(192, 213, 252);
 const CLEAR: Color32 = Color32::TRANSPARENT;
 const RAIL: f32 = 80.;
 const TOP: f32 = 56.;
 
 use egui::{Align, Button, Frame, Layout, Margin, Stroke, TextEdit, TextStyle, Ui};
 
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(6, 105, 81);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(37, 93, 210);
 pub(crate) const INK: Color32 = Color32::from_rgb(33, 41, 52);
 pub(crate) const MUTED: Color32 = Color32::from_rgb(85, 101, 122);
-const PALE: Color32 = Color32::from_rgb(228, 244, 237);
-const LINE: Color32 = Color32::from_rgb(228, 235, 232);
+const PALE: Color32 = Color32::from_rgb(234, 242, 255);
+const LINE: Color32 = Color32::from_rgb(228, 233, 243);
 const WHITE: Color32 = Color32::WHITE;
 
 pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
@@ -49,7 +54,7 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     style.visuals.extreme_bg_color = WHITE;
     style.visuals.hyperlink_color = ACCENT;
     style.visuals.override_text_color = None;
-    style.visuals.selection.bg_fill = MINT;
+    style.visuals.selection.bg_fill = TINT;
     style.visuals.faint_bg_color = SUBTLE;
     style.visuals.slider_trailing_fill = true;
     style.visuals.window_stroke = Stroke::new(1.0_f32, EDGE);
@@ -69,11 +74,11 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
     w.open.weak_bg_fill = PALE;
     w.open.bg_fill = PALE;
     w.open.fg_stroke.color = ACCENT;
-    w.open.bg_stroke = Stroke::new(1.0_f32, MINT);
+    w.open.bg_stroke = Stroke::new(1.0_f32, TINT);
     w.hovered.bg_fill = HOVER;
     w.active.bg_fill = PALE;
     w.hovered.weak_bg_fill = SUBTLE;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(133, 174, 158));
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(143, 167, 212));
     w.active.weak_bg_fill = PALE;
     w.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
@@ -134,7 +139,7 @@ pub(crate) fn checkbox(ui: &mut Ui, checked: &mut bool, text: RichText) -> egui:
                 state.fg_stroke = Stroke::new(1.7_f32, WHITE);
             } else {
                 state.bg_fill = WHITE;
-                state.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(163, 184, 175));
+                state.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(160, 176, 205));
             }
         }
         let response = ui
@@ -958,6 +963,84 @@ mod tests {
         assert!(app.page == Page::Dictionary);
         assert_eq!(app.ui_state.dict.scope, "一期");
     }
+    #[test]
+    fn minutes_timestamp_opens_its_transcript_utterance() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        let mut n = Note::new("评审", "");
+        n.lines.push(Line {
+            id: "speech".into(),
+            start: 15.,
+            end: 20.,
+            text: "进展".into(),
+            speaker: "A".into(),
+            words: Default::default(),
+        });
+        n.points.push(Point {
+            id: "point".into(),
+            section: "汇报".into(),
+            text: "测试".into(),
+            anchor: Some("speech".into()),
+            ..Default::default()
+        });
+        app.notes = vec![n];
+        app.open(0);
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 275., 299.);
+        assert_eq!(app.tab, 1);
+        assert_eq!(
+            app.ui_state
+                .chat
+                .highlight
+                .as_ref()
+                .map(|(id, _)| id.as_str()),
+            Some("speech")
+        );
+    }
+    #[test]
+    fn minutes_gallery_and_chapter_navigation() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        let mut n = Note::new("测试会议", "");
+        n.active = false;
+        for i in 0..10 {
+            n.photos.push(Photo {
+                id: format!("pic-{i}"),
+                time: 60. * i as f64,
+                jpeg: "bad".into(),
+            });
+            n.points.push(Point {
+                id: format!("item-{i}"),
+                section: format!("话题 {i}"),
+                text: "讲解数据".into(),
+                photo: Some(format!("pic-{i}")),
+                ..Default::default()
+            });
+        }
+        let key = Id::new(("reading", &n.id));
+        app.notes = vec![n];
+        app.open(0);
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 272., 398.);
+        assert_eq!(app.images.current(), Some(0));
+        frame(
+            &ctx,
+            &mut app,
+            vec![press(Key::ArrowRight, Modifiers::NONE)],
+        );
+        assert_eq!(app.images.current(), Some(1));
+        frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
+        assert_eq!(app.images.current(), None);
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 1060., 349.);
+        for _ in 0..45 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(ctx.data(|d| d.get_temp::<usize>(key)), Some(2));
+        click(&ctx, &mut app, 1060., 637.);
+        assert_eq!(app.tab, 4);
+    }
+
     #[test]
     fn desktop_interactions() {
         let ctx = Context::default();

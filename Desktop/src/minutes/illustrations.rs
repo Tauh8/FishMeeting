@@ -18,13 +18,21 @@ pub(super) fn time(value: &str) -> Option<String> {
 pub(super) fn rows(data: &Value) -> Vec<(String, &str, &Value)> {
     let mut out = Vec::new();
     for (name, prefix, title) in [
-        ("coreConclusions", "C", ""),
+        ("coreConclusions", "C", "会议概览"),
         ("points", "P", ""),
         ("keyDiscussions", "D", "讨论要点"),
-        ("openQuestions", "Q", "待确认"),
     ] {
         for (i, row) in data[name].as_array().into_iter().flatten().enumerate() {
-            out.push((format!("{prefix}{}", i + 1), title, row));
+            let section = if prefix == "C" {
+                title
+            } else {
+                row["section"]
+                    .as_str()
+                    .or_else(|| row["insight"]["section"].as_str())
+                    .filter(|x| !x.trim().is_empty())
+                    .unwrap_or(title)
+            };
+            out.push((format!("{prefix}{}", i + 1), section, row));
         }
     }
     for (i, block) in data["blocks"].as_array().into_iter().flatten().enumerate() {
@@ -40,6 +48,14 @@ pub(super) fn rows(data: &Value) -> Vec<(String, &str, &Value)> {
                 row,
             ));
         }
+    }
+    for (i, row) in data["openQuestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        out.push((format!("Q{}", i + 1), "待确认", row));
     }
     out
 }

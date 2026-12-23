@@ -8,6 +8,8 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
+#[path = "minutes/document.rs"]
+pub(crate) mod document;
 #[path = "minutes/illustrations.rs"]
 mod illustrations;
 #[path = "minutes/slides.rs"]
@@ -323,13 +325,14 @@ fn generate(n: &Note, c: &Config, lane: Lane, batch: &reminders::Batch) -> Resul
             context.push_str(&format!("一次性提醒条件 {}\n", json!(batch.rules)));
         }
     } else {
-        system.push_str(r#"按议题组织，结论、依据和未决问题分开。输出 {"coreConclusions":[{"text":"结论","anchor":"HH:MM:SS","insight":{"tags":[]}}],"keyDiscussions":[{"text":"讨论及依据","anchor":"HH:MM:SS","insight":{"tags":[]}}],"actionItems":[{"text":"明确承诺的事","owner":"负责人","deadline":"原话时限","id":"仅复用已有事项时传"}],"openQuestions":[{"text":"..."}]}。标签按需生成，优先复用，最多两个。行动项不推断责任人或期限，引用此前同一项请保留 id。没有内容的数组留空。"#);
+        system.push_str(r#"按议题组织成图文纪要。输出 {"coreConclusions":[{"text":"一句话概括结果","anchor":"HH:MM:SS"}],"blocks":[{"title":"具体议题","bullets":[{"text":"本段要点","after":"依据、对比、数字或例子","anchor":"HH:MM:SS","insight":{"tags":[]}}]}],"actionItems":[{"text":"明确承诺的事","owner":"负责人","deadline":"原话时限","id":"仅复用已有事项时传"}],"openQuestions":[{"text":"待确认的问题","anchor":"HH:MM:SS"}]}。
+概览写最重要的结果或学习要点，不照抄正文。blocks 按议题首次出现的顺序组织章节，标题简洁具体，不加序号。同一议题归在一起，每章一至四段。text 是简明要点，after 是有事实支撑的解释，可省略。培训按知识点、原理和案例展开，评审写方案比较、取舍理由和结论。不用 Markdown 标题或列表。anchor 照抄对应发言起始时间。标签按需生成，优先复用，最多两个。行动项不推断责任人或期限，复用同一项时保留 id。没有内容的数组留空。"#);
         let prior = n
             .points
             .iter()
             .rev()
             .take(50)
-            .map(|p| json!({"id":p.id,"text":p.text,"tags":p.tags}))
+            .map(|p| json!({"id":p.id,"section":p.section,"text":p.text,"after":p.after,"tags":p.tags}))
             .collect::<Vec<_>>();
         let tasks = n
             .tasks
@@ -344,10 +347,12 @@ fn generate(n: &Note, c: &Config, lane: Lane, batch: &reminders::Batch) -> Resul
         if lane == Lane::Final {
             system.push_str("基于全部发言输出完整文档，核心结论至多3条。行动项是最终完整名单。顶层另给 suggestedTitle（具体主题，不超过20字，无日期，避免会议纪要等空词）、unknownProperNouns 数组（最多24个新专名，每项 text 和原话 variants 数组）。");
         } else {
-            system.push_str("仅输出本段新增或修订内容。修订时复用原要点 id。");
+            system.push_str(
+                "仅输出本段新增或修订内容。延续之前的讨论时复用章节标题。修订时复用原要点 id，并保留仍然有效的解释。会议概览至多三条，已有概览时只修订原条目，不逐轮追加。",
+            );
         }
         if !n.photos.is_empty() {
-            system.push_str(r#"重要段落可在 text 的具体句子后插入 ![图注](slide:00:01:25)，仅用本次索引时间，图后可继续解释。优先选讲者指着 PPT、屏幕、图表讲解的内容，每段至多一张，每图全篇一次。没有适合的图则返回 illustrations:[]。"#);
+            system.push_str(r#"遇到图表、课件、演示讲解时，优先在对应章节的段落中增加 "slide":"00:01:25","caption":"结合发言说明图中要看什么" 两个字段，图片位于 text 与 after 之间。只用本次截图时间索引。图文必须直接对应，每段至多一图，每图全篇一次。无关的画面不放入正文。没有适合的图则返回 illustrations:[]。"#);
             if !c.images {
                 system.push_str(
                     "只有截图时刻，看不到图片。仅在发言明确讲解画面时引用。图注只能概括原话。",
@@ -481,6 +486,12 @@ pub(crate) fn apply(
         .iter()
         .filter_map(|p| p.photo.clone())
         .collect::<HashSet<_>>();
+    let anchors: std::collections::HashMap<_, _> = n
+        .lines
+        .iter()
+        .rev()
+        .map(|l| (stamp(l.start), l.id.as_str()))
+        .collect();
     let mut changed = false;
     for (target, title, row) in illustrations::rows(data) {
         let Some(raw) = field(&row["text"]).or_else(|| field(row)) else {
@@ -488,7 +499,7 @@ pub(crate) fn apply(
         };
         let mut p = Point {
             id: id(),
-            section: title.into(),
+            section: title.trim().chars().take(120).collect(),
             ..Default::default()
         };
         let slide = IMAGE.captures_iter(&raw).find_map(|m| {
@@ -500,7 +511,8 @@ pub(crate) fn apply(
         });
         if let Some((range, photo, caption)) = slide {
             p.text = IMAGE.replace_all(&raw[..range.start], "").trim().to_owned();
-            p.after = field(&json!(IMAGE.replace_all(&raw[range.end..], "").as_ref()));
+            p.after = field(&json!(IMAGE.replace_all(&raw[range.end..], "").as_ref()))
+                .or_else(|| field(&row["after"]));
             p.caption = Some(caption);
             used.insert(photo.clone());
             p.photo = Some(photo);
@@ -527,11 +539,11 @@ pub(crate) fn apply(
         if p.text.is_empty() {
             continue;
         }
-        p.anchor = n
-            .lines
-            .iter()
-            .find(|l| row["anchor"] == stamp(l.start))
-            .map(|l| l.id.clone());
+        p.anchor = row["anchor"]
+            .as_str()
+            .or_else(|| row["anchor"]["timecode"].as_str())
+            .and_then(illustrations::time)
+            .and_then(|time| anchors.get(&time).map(|id| (*id).to_owned()));
         p.tags = row["insight"]["tags"]
             .as_array()
             .into_iter()
@@ -545,6 +557,15 @@ pub(crate) fn apply(
             .find(|x| x.id == row["id"] || x.text == p.text)
         {
             p.id = old.id.clone();
+            if live {
+                if p.anchor.is_none() {
+                    p.anchor.clone_from(&old.anchor);
+                }
+                if p.photo.is_none() && p.anchor == old.anchor {
+                    p.photo.clone_from(&old.photo);
+                    p.caption.clone_from(&old.caption);
+                }
+            }
             *old = p;
         } else {
             points.push(p)

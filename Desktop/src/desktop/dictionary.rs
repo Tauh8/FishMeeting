@@ -82,7 +82,7 @@ fn button(ui: &mut Ui, r: Rect, key: impl Hash, name: &str, primary: bool, enabl
     let (bg, fg, border) = if !enabled {
         (WHITE, Color32::from_rgb(161, 172, 193), LINE)
     } else if primary {
-        (if hovered { SEA } else { ACCENT }, WHITE, CLEAR)
+        (if hovered { ACCENT_HOVER } else { ACCENT }, WHITE, CLEAR)
     } else {
         (
             if hovered { PALE } else { WHITE },
@@ -247,7 +247,7 @@ impl Dictionary {
                     rect,
                     7,
                     if selected { PALE } else { HOVER },
-                    if selected { MINT } else { CLEAR },
+                    if selected { TINT } else { CLEAR },
                 );
             }
             let half_text = name.chars().count() as f32 * 7.;

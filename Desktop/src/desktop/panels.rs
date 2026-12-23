@@ -186,7 +186,7 @@ impl App {
                 spread: 1,
                 color: Color32::from_black_alpha(25),
             }))
-            .backdrop_color(Color32::from_rgba_unmultiplied(27, 43, 39, 46))
+            .backdrop_color(Color32::from_rgba_unmultiplied(24, 36, 58, 46))
             .show(ctx, |ui| {
                 ui.set_width(414.);
                 ui.horizontal(|ui| {

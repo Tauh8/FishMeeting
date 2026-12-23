@@ -27,7 +27,7 @@ impl Dictionary {
                 spread: 1,
                 color: Color32::from_black_alpha(26),
             }))
-            .backdrop_color(Color32::from_rgba_unmultiplied(27, 43, 39, 46))
+            .backdrop_color(Color32::from_rgba_unmultiplied(24, 36, 58, 46))
             .show(ctx, |ui| {
                 ui.set_width(436.);
                 ui.spacing_mut().item_spacing.y = 12.;

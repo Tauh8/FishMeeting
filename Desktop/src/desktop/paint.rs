@@ -261,7 +261,7 @@ pub(super) fn toggle(ui: &mut Ui, r: Rect, key: &str, current: bool) -> bool {
         ui,
         track,
         12,
-        mix(Color32::from_rgb(194, 206, 201), ACCENT, v),
+        mix(Color32::from_rgb(198, 207, 221), ACCENT, v),
         CLEAR,
     );
     let at = track.left_center() + vec2(10. + v * 15., 0.);
@@ -285,7 +285,7 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
         }
         let on = *selected == i;
         if on {
-            tile(ui, cell, 6, WHITE, MINT);
+            tile(ui, cell, 6, WHITE, TINT);
         } else if response.hovered() {
             tile(ui, cell, 6, HOVER, CLEAR);
         }

@@ -27,7 +27,6 @@ mod speech;
 mod vocabulary;
 mod voice;
 mod window;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use eframe::egui::{self, Color32, RichText, TextureHandle, Vec2};
 use model::*;
 use std::{
@@ -106,7 +105,7 @@ struct App {
     share: Option<link::Share>,
     with_audio: bool,
     qr: Option<TextureHandle>,
-    images: HashMap<String, TextureHandle>,
+    images: desktop::Gallery,
     reader: speech::Reader,
     player: Option<audio::Playback>,
     rename: Option<(String, String, Line)>,
@@ -282,7 +281,7 @@ impl App {
             share: None,
             with_audio: false,
             qr: None,
-            images: HashMap::new(),
+            images: Default::default(),
             reader: Default::default(),
             player: None,
             rename: None,
@@ -746,48 +745,6 @@ impl App {
 fn can_register(n: &Note, l: &Line) -> bool {
     let track = library::track(&folder(&n.id), false);
     l.end - l.start >= 2. && l.speaker != "我" && track.is_file()
-}
-fn draw_photo(ui: &mut egui::Ui, p: &Photo, images: &mut HashMap<String, TextureHandle>) {
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width().min(430.), 245.),
-        egui::Sense::hover(),
-    );
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    if !images.contains_key(&p.id) {
-        if let Some(img) = STANDARD
-            .decode(p.jpeg.as_bytes())
-            .ok()
-            .and_then(|b| image::load_from_memory(&b).ok())
-        {
-            let rgb = img.thumbnail(860, 490).to_rgb8();
-            if images.len() >= 12 {
-                images.clear();
-            }
-            images.insert(
-                p.id.clone(),
-                ui.ctx().load_texture(
-                    p.id.clone(),
-                    egui::ColorImage::from_rgb(
-                        [rgb.width() as usize, rgb.height() as usize],
-                        rgb.as_raw(),
-                    ),
-                    egui::TextureOptions::LINEAR,
-                ),
-            );
-        }
-    }
-    if let Some(tex) = images.get(&p.id) {
-        let size = tex.size_vec2();
-        let scale = (rect.width() / size.x).min(rect.height() / size.y);
-        ui.painter().image(
-            tex.id(),
-            egui::Rect::from_min_size(rect.min, size * scale),
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            Color32::WHITE,
-        );
-    }
 }
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

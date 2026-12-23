@@ -406,21 +406,7 @@ pub fn save(n: &Note) -> Result<()> {
             || (own && previous.tasks != fingerprint(&n.tasks)?))
             && !n.points.is_empty()
         {
-            let mut text = String::new();
-            let mut section = "";
-            for p in &n.points {
-                if !p.section.is_empty() && p.section != section {
-                    section = &p.section;
-                    text += &format!("\n## {section}\n\n")
-                };
-                text += &format!("- {}\n", p.text);
-            }
-            if !n.tasks.is_empty() {
-                text += "\n## 行动项\n";
-                for t in &n.tasks {
-                    text += &format!("- [{}] {}\n", if t.done { "x" } else { " " }, t.text);
-                }
-            }
+            let text = crate::minutes::document::markdown(n);
             publish(dir, "minutes.md", &text, &files.minutes)?;
             files.minutes = digest(text.as_bytes());
         }
@@ -571,7 +557,7 @@ mod tests {
     #[ignore = "explicit local read-only compatibility check"]
     fn existing_archive() {
         let archive = PathBuf::from(std::env::var_os("HOME").unwrap()).join("FishMeeting/meetings");
-        let mut stats = [0_usize; 7];
+        let mut stats = [0_usize; 9];
         for path in dirs(&archive).unwrap() {
             let m: Value = serde_json::from_slice(&fs::read(path.join(META)).unwrap()).unwrap();
             let n = read(&path, &m).unwrap();
@@ -580,6 +566,14 @@ mod tests {
             stats[2] += n.points.len();
             stats[3] += n.tasks.len();
             stats[4] += n.photos.len();
+            let doc = crate::minutes::document::outline(&n.points, &n.lines, &n.photos, &n.tasks);
+            stats[7] += doc
+                .chapters
+                .iter()
+                .flat_map(|c| &c.paragraphs)
+                .filter(|p| p.source.is_some())
+                .count();
+            stats[8] += n.photos.len() - doc.remaining.len();
             stats[5] += n.chat.len() / 2;
             if path.join("transcript.md").is_file() {
                 assert!(!n.lines.is_empty())

@@ -16,10 +16,10 @@ pub(super) enum Art {
     Services,
 }
 
-const OUTLINE: Color32 = Color32::from_rgb(190, 215, 204);
-const RULE: Color32 = Color32::from_rgb(189, 207, 199);
-const HIGHLIGHT: Color32 = Color32::from_rgb(196, 233, 217);
-const PEN: Color32 = Color32::from_rgb(46, 129, 105);
+const OUTLINE: Color32 = Color32::from_rgb(188, 207, 240);
+const RULE: Color32 = Color32::from_rgb(184, 202, 232);
+const HIGHLIGHT: Color32 = Color32::from_rgb(198, 219, 255);
+const PEN: Color32 = Color32::from_rgb(52, 104, 205);
 
 impl Art {
     pub(super) fn draw(self, ui: &Ui, at: Pos2, width: f32) {
