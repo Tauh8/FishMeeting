@@ -9,27 +9,53 @@
   <a href="README.md">中文说明</a>
 </p>
 
-**One meeting assistant for Mac and Windows.** Both platforms share the interface, transcription, minutes, dictionary and voice matching. Meetings and settings stay on each device. [Upgrade guide](Desktop/README.md) · [Retired clients and tests](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)
+[Preview the new home screen](docs/desktop-home.png) · [Upgrade guide](Desktop/README.md) · [Retired clients and tests](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)
 
-## Follow the discussion
+## Follow the discussion as it happens
 
-Start a recording from a meeting prompt, choose a project dictionary and watch the current topic and action items take shape. The microphone starts off. Give speakers names, replay individual lines and register local voice profiles with consent.
+Choose a project on the home screen and start recording. See what people are discussing now, then check the action items for owners and deadlines. System audio and microphone audio use separate tracks. The microphone starts off.
 
-![Live summaries and action items](docs/meeting-highlights.gif)
+![Start a recording from the home screen and watch the discussion turn into decisions and assigned tasks](docs/meeting-highlights.gif)
 
-## Catch your name and your next cue
+*These demos use fictional meetings and classes to preview the new desktop interface. Some changes are not yet in the [current release](https://github.com/Tauh8/FishMeeting/releases/latest).*
 
-Ask the assistant to alert you when class ends, or use your name alert to prepare a reply. A false alarm can be dismissed while keeping the reminder active.
+## “Xia, which option would you pick?”
 
-![Answer suggestions after a name alert](docs/name-alerts.gif)
+When someone says your name, FishMeeting highlights the question. Click to draft a reply based on the discussion, then ask a follow-up about the numbers behind it.
 
-## Go back to the evidence
+![A name alert leads to a suggested reply and a follow-up about activation rates](docs/name-alerts.gif)
 
-Ask when an assignment is due and jump to the relevant line. Select a presentation window to capture slide changes. With image sharing enabled, a vision model can place charts alongside the discussion in your minutes.
+You can also ask the assistant to alert you when class ends. If someone just mentions the end time, mark it as a false alarm to keep listening.
 
-![Meeting questions with references](docs/meeting-qa.gif)
+## What time on Friday is the assignment due?
 
-Demos use fictional meetings and an earlier interface. See the [desktop guide](Desktop/README.md) for current controls.
+Ask the assistant, then click a timestamp in the answer to jump to the instructor’s exact words. Check the deadline, file format and submission instructions in context.
+
+![Ask about a deadline and jump from the answer to the highlighted transcript line](docs/meeting-qa.gif)
+
+## What did the blue bar mean?
+
+Select the presentation window on the home screen. FishMeeting captures a slide once the picture settles. With image sharing enabled and a vision model selected, your minutes can include the chart next to the conclusion, even if nobody read out the numbers.
+
+![The captured chart appears in the relevant paragraph, showing 48% activation against a 60% target](docs/slide-notes.gif)
+
+## Several speakers, one meeting account
+
+Click a timestamp to replay a line. Select the speaker label, enter a name and apply it to every line with that speaker ID in this meeting.
+
+![Replay a line and rename the same speaker throughout the transcript](docs/speaker-names.gif)
+
+## Remember the project vocabulary and familiar voices
+
+Add names, products and acronyms to a project dictionary. Pick that project before recording to prioritize those terms in live transcription. With consent, switch to the voice library to register a single-speaker sample for future recognition on this device.
+
+![Review project terms and switch to the local voice library](docs/project-voices.gif)
+
+## Use one model for all four tasks or choose them individually
+
+The new welcome screen lets you enter an invitation code, configure your own provider or set up later. Change the model for all four tasks at once, or switch just the assistant and keep the same model for minutes.
+
+![Choose a setup method, browse providers and assign models to summaries, topics, minutes and chat](docs/model-setup.gif)
 
 ## Install on Windows
 
