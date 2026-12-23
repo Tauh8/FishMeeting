@@ -73,6 +73,7 @@ fn no_overwrite_or_credential_leak_when_saving_preferences() -> Result<()> {
         key: "private".into(),
         speech: "personal".into(),
         names: "me".into(),
+        images: false,
         ..Config::default()
     };
     let mut invite = Invitation::default();

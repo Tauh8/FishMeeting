@@ -66,7 +66,7 @@ impl LiveOptions {
         };
         let mut asr = json!({"model":"seed-asr-realtime-2.0","delay":delay});
         if !words.is_empty() {
-            asr["keywords"] = json!(&words[..words.len().min(5000)]);
+            asr["keywords"] = json!(&words[..words.len().min(crate::vocabulary::LIMIT)]);
         }
         let mut request = self.text.request();
         request["enable_speaker_info"] = json!(self.speakers());
@@ -121,7 +121,7 @@ impl FileOptions {
         if !words.is_empty() {
             let terms = words
                 .iter()
-                .take(5000)
+                .take(crate::vocabulary::LIMIT)
                 .map(|w| json!({"word":w}))
                 .collect::<Vec<_>>();
             request["corpus"] = json!({"context":json!({"hotwords":terms}).to_string()});

@@ -193,7 +193,7 @@ impl Default for Config {
             names: String::new(),
             words: BTreeMap::new(),
             ignored: BTreeMap::new(),
-            images: false,
+            images: true,
             detect: true,
             alerts_off: false,
             strong_alert: false,
@@ -203,12 +203,11 @@ impl Default for Config {
     }
 }
 impl Config {
-    pub fn terms(&self, project: &str) -> Vec<String> {
+    pub fn vocabulary(&self, project: &str) -> crate::vocabulary::Vocabulary {
         crate::vocabulary::Vocabulary::new(self, project)
-            .terms
-            .into_iter()
-            .map(|t| t.word)
-            .collect()
+    }
+    pub fn terms(&self, project: &str) -> Vec<String> {
+        self.vocabulary(project).into_words()
     }
 }
 
@@ -252,6 +251,16 @@ pub fn atomic_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_minutes_default_on_but_respect_explicit_opt_out() {
+        assert!(Config::default().images);
+        let mut old: Config = serde_json::from_str("{}").unwrap();
+        assert!(old.images);
+        old.images = false;
+        let restored: Config = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert!(!restored.images);
+    }
 
     #[test]
     fn meeting_round_trip_preserves_project_speakers_and_timing() {

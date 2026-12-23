@@ -311,11 +311,7 @@ fn generate(n: &Note, c: &Config, lane: Lane, batch: &reminders::Batch) -> Resul
         2 => "Write in English.",
         _ => "使用会议主要语言。",
     });
-    let glossary = vocabulary::Vocabulary::new(c, &n.project).roster();
-    let mut context = format!(
-        "本场词典（标准写法和别名）\n{}\n",
-        glossary.chars().take(8000).collect::<String>()
-    );
+    let mut context = c.vocabulary(&n.project).model_context();
     if lane == Lane::Fast {
         system.push_str(
             r#"根据最近90秒发言用一到两句话说明当前话题和最新进展。{"currentTopic":"..."}"#,
@@ -353,7 +349,9 @@ fn generate(n: &Note, c: &Config, lane: Lane, batch: &reminders::Batch) -> Resul
         }
         if !n.photos.is_empty() {
             system.push_str(r#"遇到图表、课件、演示讲解时，优先在对应章节的段落中增加 "slide":"00:01:25","caption":"结合发言说明图中要看什么" 两个字段，图片位于 text 与 after 之间。只用本次截图时间索引。图文必须直接对应，每段至多一图，每图全篇一次。无关的画面不放入正文。没有适合的图则返回 illustrations:[]。"#);
-            if !c.images {
+            if c.images {
+                system.push_str("逐格查看共享画面，按提供的时间索引把有用的图表、流程或示例放到讲解它的段落。对比图表时核对列名、单位和比较基准。看不清的数字不要推测。跳过重复页、空屏、参会人列表和无关界面。图注说明这张图如何支持本段要点。");
+            } else {
                 system.push_str(
                     "只有截图时刻，看不到图片。仅在发言明确讲解画面时引用。图注只能概括原话。",
                 );

@@ -41,7 +41,7 @@ pub(crate) struct Dictionary {
 enum Sheet {
     NewProject,
     Projects,
-    Hotwords,
+    EffectiveTerms,
     Add,
     Edit(usize),
     Correct(Suggestion),
@@ -216,7 +216,7 @@ impl Dictionary {
                 .map(|s| (s.clone(), vocab::entries(c, s)))
                 .collect(),
             boxes: vocab::inboxes(notes, c),
-            vocabulary: Vocabulary::new(c, &self.scope),
+            vocabulary: c.vocabulary(&self.scope),
         });
     }
     pub(super) fn pending(&self) -> usize {
@@ -436,42 +436,60 @@ impl Dictionary {
         ) {
             self.open(Sheet::NewProject);
         }
-        let hot = box_at(r.left(), at + 44., 134., 29.);
-        let hit = target(ui, hot, "hotwords");
-        tile(ui, hot, 15, PALE, if hit.hovered() { EDGE } else { CLEAR });
+        let preview = box_at(r.left(), at + 44., 108., 29.);
+        let hit = target(ui, preview, "effective-terms");
+        tile(
+            ui,
+            preview,
+            8,
+            PALE,
+            if hit.hovered() { TINT } else { CLEAR },
+        );
         icon(
             ui,
-            hot.left_center() + vec2(17., 0.),
-            "waveform",
+            preview.left_center() + vec2(16., 0.),
+            "book",
             14.,
             ACCENT,
         );
         left(
             ui,
-            hot.left_center() + vec2(31., 0.),
-            &format!("转写热词  {}", self.index.vocabulary.terms.len()),
+            preview.left_center() + vec2(30., 0.),
+            "生效词表",
             12.5,
             true,
             ACCENT,
         );
         icon(
             ui,
-            hot.right_center() - vec2(13., 0.),
+            preview.right_center() - vec2(13., 0.),
             "chevron.right",
-            9.,
+            10.,
             ACCENT,
         );
         if hit.clicked() {
-            self.open(Sheet::Hotwords);
+            self.open(Sheet::EffectiveTerms);
         }
-        left(
+        let v = &self.index.vocabulary;
+        let scope = if self.scope.is_empty() {
+            ""
+        } else {
+            "项目优先，含通用词条　"
+        };
+        let summary = format!(
+            "{scope}{} 个词条、{} 个别名　·　实时转写、录音导入、纪要和助手共用",
+            v.rows.len(),
+            v.alias_count
+        );
+        clipped(
             ui,
-            hot.right_center() + vec2(11., 0.),
-            if self.scope.is_empty() {
-                "通用词条和别名自动用于豆包实时转写和录音导入。"
-            } else {
-                "豆包转写优先使用项目热词，同时使用通用词。"
-            },
+            box_at(
+                preview.right() + 12.,
+                preview.top(),
+                r.width() - 120.,
+                preview.height(),
+            ),
+            &summary,
             12.5,
             false,
             MUTED,

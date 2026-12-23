@@ -15,7 +15,7 @@ impl Dictionary {
             Sheet::Delete(s) => format!("删除 {} 个词条？", s.len()),
             Sheet::Accept(s) => format!("采纳 {} 个候选词？", s.len()),
             Sheet::Ignore(s) => format!("忽略全部 {} 个候选词？", s.len()),
-            Sheet::Hotwords => "转写热词".into(),
+            Sheet::EffectiveTerms => "生效词表".into(),
             Sheet::Projects => "全部词典".into(),
             Sheet::NewProject => "新建项目".into(),
             Sheet::Voice(v) => v.title().to_string(),
@@ -283,9 +283,9 @@ impl Dictionary {
                     submit = "采纳所选";
                 }
             }
-            Sheet::Projects | Sheet::Hotwords | Sheet::Move(_) | Sheet::Merge(_) => {
+            Sheet::Projects | Sheet::EffectiveTerms | Sheet::Move(_) | Sheet::Merge(_) => {
                 let scope = scope_name(&self.scope);
-                let hot = matches!(sheet, Sheet::Hotwords);
+                let preview = matches!(sheet, Sheet::EffectiveTerms);
                 let merge = matches!(sheet, Sheet::Merge(_));
                 if let Sheet::Merge(s) = sheet {
                     ui.add(
@@ -297,10 +297,15 @@ impl Dictionary {
                         ))
                         .truncate(),
                     );
-                } else if hot {
+                } else if preview {
                     ui.add(
                         egui::Label::new(label(
-                            &format!("{}   ·   {} 个热词", scope, index.vocabulary.terms.len()),
+                            &format!(
+                                "{}   ·   {} 个词条、{} 个别名",
+                                scope,
+                                index.vocabulary.rows.len(),
+                                index.vocabulary.alias_count
+                            ),
                             13.5,
                             true,
                             ACCENT,
@@ -314,7 +319,7 @@ impl Dictionary {
                 let response = edit(
                     ui,
                     &mut d.name,
-                    if hot || merge {
+                    if preview || merge {
                         "搜索词条或别名"
                     } else {
                         "搜索项目"
@@ -331,22 +336,19 @@ impl Dictionary {
                 }
                 let query = d.name.trim().to_lowercase();
                 let mut choices = Vec::new();
-                if hot {
-                    for t in &index.vocabulary.terms {
-                        if !t.word.to_lowercase().contains(&query)
-                            && !t
-                                .alias_of
-                                .as_ref()
-                                .is_some_and(|s| s.to_lowercase().contains(&query))
-                        {
+                if preview {
+                    for row in &index.vocabulary.rows {
+                        let entry = &row.entry;
+                        if !entry.matches(&query) {
                             continue;
                         }
-                        let area = if t.project { "项目" } else { "通用" };
-                        let detail = t
-                            .alias_of
-                            .as_ref()
-                            .map_or(area.into(), |s| format!("{s} 的别名  ·  {area}"));
-                        choices.push((t.word.clone(), detail));
+                        let area = if row.project { "项目" } else { "通用" };
+                        let detail = if entry.aliases.is_empty() {
+                            area.into()
+                        } else {
+                            format!("{area}  ·  别名 {}", entry.aliases.join("、"))
+                        };
+                        choices.push((entry.name.clone(), detail));
                     }
                 } else if merge {
                     for e in rows.iter().filter(|v| v.matches(&query)) {
@@ -369,13 +371,13 @@ impl Dictionary {
                 let mut change = None;
                 ui.spacing_mut().item_spacing.y = 0.;
                 egui::ScrollArea::vertical()
-                    .id_salt(("choices", hot, merge, &query))
+                    .id_salt(("choices", preview, merge, &query))
                     .auto_shrink([false, false])
                     .max_height(249.)
                     .show_rows(ui, 41., choices.len(), |ui, range| {
                         if choices.is_empty() {
-                            ui.label(if hot && query.is_empty() {
-                                "还没有转写热词"
+                            ui.label(if preview && query.is_empty() {
+                                "还没有生效的词条"
                             } else {
                                 "没有找到匹配项"
                             });
@@ -391,7 +393,7 @@ impl Dictionary {
                             } else {
                                 d.selected.as_ref() == Some(key)
                             };
-                            let selectable = !hot && (browse || merge || key != &self.scope);
+                            let selectable = !preview && (browse || merge || key != &self.scope);
                             if active || (selectable && ui.rect_contains_pointer(r)) {
                                 tile(ui, r.shrink(1.), 8, PALE, CLEAR);
                             }
@@ -416,6 +418,14 @@ impl Dictionary {
                                 false,
                                 MUTED,
                             );
+                            if preview {
+                                ui.interact(
+                                    r,
+                                    ui.id().with(("effective", i)),
+                                    egui::Sense::hover(),
+                                )
+                                .on_hover_text(format!("{key}  ·  {info}"));
+                            }
                             if selectable && target(ui, r, ("choice", i)).clicked() {
                                 if browse {
                                     change = Some(key.clone());
@@ -431,7 +441,7 @@ impl Dictionary {
                     self.switch(p);
                     return Ok(true);
                 }
-                if hot || browse {
+                if preview || browse {
                     submit = "";
                     cancel = "完成";
                 } else {
@@ -514,7 +524,7 @@ impl Dictionary {
                 }
                 Ok(())
             })?,
-            Sheet::Projects | Sheet::Hotwords | Sheet::Voice(_) => {}
+            Sheet::Projects | Sheet::EffectiveTerms | Sheet::Voice(_) => {}
             _ => {
                 let batch = d.batch == 1;
                 if let Sheet::Accept(items) = sheet {
