@@ -28,11 +28,6 @@ impl App {
         let x = area.left() + 23.;
         let right = area.right() - 20.;
         let tight = area.width() < 925.;
-        let side = self.tab == 0
-            && !self.ui_state.assistant
-            && area.width() >= 1040.
-            && self.notes[i].points.len() >= 3;
-        let page_width = if side { 1110. } else { 900. };
         if self.player.as_ref().is_some_and(|p| p.finished()) {
             self.player = None;
         }
@@ -203,7 +198,29 @@ impl App {
             self.ai(String::new());
         }
         let y = TOP + self.notice(ui, area, TOP);
-        let mut top = y;
+        // The outline lives inside the document. Switching tabs must not
+        // recenter the title, tab targets, or trailing actions.
+        let top = y + if live { 137. } else { 104. };
+        let assistant_width = if !self.ui_state.assistant {
+            0.
+        } else if self.ui_state.chat.expanded {
+            (area.width() * 0.53).clamp(370., 740.)
+        } else if tight {
+            326.
+        } else {
+            (area.width() * 0.339).clamp(350., 430.)
+        };
+        let right_edge = area.right() - assistant_width;
+        let has_outline =
+            !self.ui_state.assistant && area.width() >= 1040. && self.notes[i].points.len() >= 3;
+        let page_width = if has_outline { 1110. } else { 900. };
+        let inset = if tight {
+            18.
+        } else {
+            ((right_edge - area.left() - page_width) * 0.5).max(32.)
+        };
+        let body_x = area.left() + inset;
+        let width = right_edge - inset - body_x;
         if live {
             let hero = box_at(area.left(), y, area.width(), 137.);
             tile(ui, hero, 0, SUBTLE, CLEAR);
@@ -262,23 +279,10 @@ impl App {
                     .truncate(),
                 );
             }
-            top += 137.;
         } else {
-            let inset = if tight {
-                18.
-            } else if self.ui_state.assistant {
-                32.
-            } else {
-                ((area.width() - page_width) * 0.5).max(32.)
-            };
             let mut title = child(
                 ui,
-                box_at(
-                    area.left() + inset,
-                    y + 19.,
-                    area.width() - inset * 2.,
-                    106.,
-                ),
+                box_at(body_x, y + 19., area.width() - inset * 2., 106.),
                 "meeting-title",
             );
             let response =
@@ -298,7 +302,7 @@ impl App {
                 .map(|l| n.speaker(&l.speaker))
                 .collect::<std::collections::HashSet<_>>()
                 .len();
-            let mut pos = area.left() + inset;
+            let mut pos = body_x;
             for (symbol, value) in [
                 ("calendar", date(n.started, "MM-dd  HH:mm")),
                 ("person.2", format!("{people} 位发言人")),
@@ -307,28 +311,11 @@ impl App {
                 icon(ui, pos2(pos + 8., info_y), symbol, 14., MUTED);
                 pos = left(ui, pos2(pos + 22., info_y), &value, 13., false, MUTED).right() + 22.;
             }
-            top += 104.;
         }
         let body = Rect::from_min_max(pos2(area.left(), top), area.max);
-        let mut right_edge = area.right();
-        if self.ui_state.assistant {
-            let width = if self.ui_state.chat.expanded {
-                (area.width() * 0.53).clamp(370., 740.)
-            } else if tight {
-                326.
-            } else {
-                (area.width() * 0.339).clamp(350., 430.)
-            };
-            right_edge -= width;
-            self.assistant_panel(ui, box_at(right_edge, top, width, body.height()));
+        if assistant_width > 0. {
+            self.assistant_panel(ui, box_at(right_edge, top, assistant_width, body.height()));
         }
-        let pad = if tight {
-            18.
-        } else {
-            ((right_edge - area.left() - page_width) * 0.5).max(32.)
-        };
-        let body_x = area.left() + pad;
-        let width = right_edge - pad - body_x;
         let mut tx = body_x;
         for (index, name) in [(0, "会议纪要"), (1, "完整转写"), (4, "会议画面")] {
             let rect = box_at(tx, top, 62., 43.);
@@ -408,6 +395,7 @@ impl App {
             }
         }
         let height = (body.height() - 48.).max(1.);
+        let side = has_outline && self.tab == 0;
         let mut sidebar = side.then(|| {
             child(
                 ui,

@@ -998,6 +998,57 @@ mod tests {
         );
     }
     #[test]
+    fn meeting_header_stays_in_place_across_tabs() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        let mut n = Note::new("导航定位测试", "");
+        n.active = false;
+        for i in 0..4 {
+            n.points.push(Point {
+                id: id(),
+                section: format!("章节 {i}"),
+                text: format!("段落 {i}"),
+                ..Default::default()
+            });
+        }
+        app.notes = vec![n];
+        app.open(0);
+        for (width, assistant) in [(820., false), (1240., false), (1600., false), (1600., true)] {
+            app.ui_state.assistant = assistant;
+            let positions = |app: &mut App, tab| {
+                app.tab = tab;
+                let output = ctx.run(
+                    RawInput {
+                        screen_rect: Some(box_at(0., 0., width, 800.)),
+                        ..Default::default()
+                    },
+                    |ctx| app.desktop(ctx),
+                );
+                ["导航定位测试", "会议纪要", "完整转写", "会议画面"].map(|name| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::epaint::Shape::Text(t) if t.galley.job.text == name => {
+                                Some(t.pos + t.galley.size() * 0.5)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {name} on tab {tab}"))
+                })
+            };
+            let start = positions(&mut app, 0);
+            for tab in [1, 4, 0] {
+                for (before, after) in start.into_iter().zip(positions(&mut app, tab)) {
+                    assert!(
+                        before.distance(after) <= 1.,
+                        "width {width}, tab {tab}: {before:?} -> {after:?}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn minutes_gallery_and_chapter_navigation() {
         let ctx = Context::default();
         let mut app = App::new(&ctx);
