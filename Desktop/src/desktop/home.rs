@@ -286,14 +286,9 @@ impl App {
         if hit.clicked() && !self.busy {
             self.start();
         }
-        let at = pos2(right + side * 0.5, y + 100.);
-        fish(ui, at, (side * 0.52).clamp(122., 166.));
-        let panel = box_at(right, y + 188., side, 140.);
-        line(
-            ui,
-            pos2(right + 50., y + 258.),
-            pos2(panel.right() - 10., y + 258.),
-        );
+        let row_height = if compact { 76. } else { 84. };
+        let mid = r.center().y;
+        line(ui, pos2(right + 48., mid), pos2(r.right() - pad - 10., mid));
         let drop = ui.input(|i| !i.raw.hovered_files.is_empty());
         let chosen = self.window.as_ref().map(|w| w.title.clone());
         for (i, (title, detail, symbol, color)) in [
@@ -312,7 +307,12 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let cell = box_at(right, panel.top() + 70. * i as f32, side, 70.);
+            let cell = box_at(
+                right,
+                mid - row_height + row_height * i as f32,
+                side,
+                row_height,
+            );
             let hit = target(ui, cell, ("quick", i));
             if hit.hovered() || (drop && i == 0) {
                 tile(
