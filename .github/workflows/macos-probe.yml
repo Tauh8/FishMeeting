@@ -11,8 +11,8 @@ jobs:
     name: Sign and notarize verified FishMeeting build
     if: >-
       github.repository == 'Tauh8/FishMeeting' && github.actor == github.repository_owner &&
-      github.ref == 'refs/heads/main' && github.event.before == 'b658e927c6d3c5a9a870d51657b7441a48aad684'
-    runs-on: macos-15
+      github.ref == 'refs/heads/main' && github.event.before == 'c57c31a5f36c4df09f684a27a435257039a5a01f'
+    runs-on: macos-latest
     environment: macos-release
     timeout-minutes: 115
     concurrency: macos-sign-${{ github.ref }}
