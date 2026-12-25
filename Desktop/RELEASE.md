@@ -16,6 +16,6 @@
 | Apple 芯片 Mac，macOS 15 及以上 | `FishMeeting-1.26.0-arm64.dmg` | 打开后拖入「应用程序」，已有支持 Sparkle 的版本可在应用内更新 |
 | Windows 11 x64 | `FishMeeting-1.26.0-windows-x64.zip` | 完整解压到新目录，运行 `fishmeeting.exe` |
 
-Mac 版使用本地签名，未经 Apple 公证。Windows 版检查到更新后可前往发布页下载。两端的校验文件分别为 `SHA256SUMS` 和 `SHA256SUMS-windows`。
+Mac 版的签名与公证状态请以对应发布页为准。Windows 版检查到更新后可前往发布页下载。两端的校验文件分别为 `SHA256SUMS` 和 `SHA256SUMS-windows`。
 
 [安装指引](https://github.com/Tauh8/FishMeeting#在-mac-上安装) · [使用指南](https://github.com/Tauh8/FishMeeting/blob/main/Desktop/README.md) · [反馈问题](https://github.com/Tauh8/FishMeeting/issues)

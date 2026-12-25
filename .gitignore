@@ -24,6 +24,11 @@ __pycache__/
 *.pem
 *.key
 *.p12
+*.p12.b64
+*.p8
+*.pfx
+*.keychain-db
+*.certSigningRequest
 *.mobileprovision
 *.cer
 *.crt
