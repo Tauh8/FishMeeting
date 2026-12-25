@@ -12,6 +12,7 @@ const NAME: &str = "FishMeeting";
 mod audio;
 mod detection;
 mod echo;
+mod export;
 mod invite;
 mod library;
 mod link;
@@ -57,6 +58,7 @@ enum Event {
     Imported(Result<Box<Note>, String>),
     Windows(Vec<window::Window>, detection::Snapshot),
     SavedError(String),
+    Exported(Result<std::path::PathBuf, String>),
 }
 #[derive(PartialEq, Copy, Clone)]
 enum Page {
@@ -533,6 +535,19 @@ impl App {
                     if let Some(n) = self.notes.first_mut().filter(|n| n.active) {
                         n.names.entry(label).or_insert(name);
                         self.dirty = true;
+                    }
+                }
+                Event::Exported(result) => {
+                    self.ui_state.exporting = false;
+                    match result {
+                        Ok(path) => {
+                            self.status = format!(
+                                "已导出 {}",
+                                path.file_name().unwrap_or_default().to_string_lossy()
+                            );
+                            self.ui_state.exported = Some(path);
+                        }
+                        Err(error) => self.status = format!("导出失败，{error}"),
                     }
                 }
                 Event::Notice(s) | Event::SavedError(s) => self.status = s,

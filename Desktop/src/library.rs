@@ -553,6 +553,25 @@ mod tests {
         fs::remove_dir_all(all).unwrap()
     }
     #[test]
+    #[ignore = "explicit archive and empty output directory required"]
+    fn export_existing_archive() {
+        use crate::export::{save, Content, Format};
+        let source = PathBuf::from(std::env::var_os("FISHMEETING_ARCHIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("FISHMEETING_EXPORT_DIR").unwrap());
+        crate::platform::private_dir().create(&out).unwrap();
+        let metadata = fs::read(source.join(META)).unwrap();
+        let note = read(&source, &serde_json::from_slice(&metadata).unwrap()).unwrap();
+        for content in [Content::Minutes, Content::Transcript] {
+            for format in [Format::Markdown, Format::Word] {
+                let path = out.join(content.filename(&note.title, format));
+                save(&note, content, format, &path).unwrap();
+                assert!(path.metadata().unwrap().len() > 0);
+            }
+        }
+        assert_eq!(metadata, fs::read(source.join(META)).unwrap());
+    }
+
+    #[test]
     #[cfg(target_os = "macos")]
     #[ignore = "explicit local read-only compatibility check"]
     fn existing_archive() {

@@ -22,6 +22,8 @@ pub(crate) use gallery::Gallery;
 mod document;
 #[path = "desktop/excerpt.rs"]
 mod excerpt;
+#[path = "desktop/export.rs"]
+mod export_view;
 #[path = "desktop/meeting.rs"]
 mod meeting_view;
 #[path = "desktop/panels.rs"]
@@ -182,6 +184,8 @@ pub(super) enum Dialog {
 }
 pub(super) struct State {
     pub previous: Page,
+    pub exporting: bool,
+    pub exported: Option<std::path::PathBuf>,
     pub tracks: Vec<recording::Track>,
     pub last_hits: usize,
     pub assistant: bool,
@@ -203,6 +207,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             previous: Page::Home,
+            exporting: false,
+            exported: None,
             tracks: Vec::new(),
             last_hits: 0,
             assistant: false,
@@ -411,7 +417,10 @@ impl App {
             self.status.clone()
         };
         let active = called || (self.status.contains("录音") && self.status.contains("权限"));
-        let detail = !active
+        let exported =
+            !called && self.ui_state.exported.is_some() && self.status.starts_with("已导出 ");
+        let detail = !exported
+            && !active
             && (message.starts_with("豆包实时转写")
                 || message.contains("失败")
                 || message.contains("异常")
@@ -439,13 +448,28 @@ impl App {
         let message_area = box_at(
             r.left() + 35.,
             r.top(),
-            r.width() - if active || detail { 176. } else { 78. },
+            r.width()
+                - if active || detail || exported {
+                    176.
+                } else {
+                    78.
+                },
             38.,
         );
         clipped(ui, message_area, &message, 13., false, INK);
         ui.interact(message_area, Id::new("notice"), egui::Sense::hover())
             .on_hover_text(&message);
-        if detail {
+        if exported {
+            let action = box_at(r.right() - 135., r.top(), 100., 38.);
+            center(ui, action.center(), "显示文件", 13., true, ACCENT);
+            if target(ui, action, "notice-export").clicked() {
+                if let Some(path) = &self.ui_state.exported {
+                    if let Err(e) = crate::platform::reveal(path) {
+                        self.status = format!("打开保存位置失败，{e}");
+                    }
+                }
+            }
+        } else if detail {
             let action = box_at(r.right() - 135., r.top(), 100., 38.);
             center(ui, action.center(), "查看详情", 13., true, ACCENT);
             if target(ui, action, "notice-detail").clicked() {
@@ -970,6 +994,80 @@ mod tests {
         assert!(app.page == Page::Dictionary);
         assert_eq!(app.ui_state.dict.scope, "一期");
     }
+    #[test]
+    fn export_menu_follows_document_tab_and_fits_beside_the_assistant() {
+        for (width, assistant) in [(1240., false), (820., true)] {
+            let ctx = Context::default();
+            let mut app = App::new(&ctx);
+            let mut note = Note::new("演示", "");
+            note.points.push(Point {
+                text: "示例要点".into(),
+                ..Default::default()
+            });
+            note.lines.push(Line {
+                id: id(),
+                start: 5.,
+                end: 10.,
+                speaker: "1".into(),
+                text: "示例原文".into(),
+                words: Default::default(),
+            });
+            app.notes = vec![note];
+            app.open(0);
+            app.ui_state.assistant = assistant;
+            app.ui_state.chat.expanded = assistant;
+            let draw = |app: &mut App, events| {
+                ctx.run(
+                    RawInput {
+                        screen_rect: Some(box_at(0., 0., width, 650.)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.desktop(ctx),
+                )
+                .shapes
+                .into_iter()
+                .filter_map(|s| {
+                    let egui::epaint::Shape::Text(t) = s.shape else {
+                        return None;
+                    };
+                    let r = t.visual_bounding_rect();
+                    (s.clip_rect.contains(r.center()) && r.right() <= width)
+                        .then(|| (t.galley.job.text.trim().to_string(), r))
+                })
+                .collect::<HashMap<_, _>>()
+            };
+            for (tab, header) in [(0, "导出会议纪要"), (1, "导出完整转写")] {
+                app.tab = tab;
+                draw(&mut app, vec![]);
+                let labels = draw(&mut app, vec![]);
+                let r = labels["导出"];
+                assert!(labels["会议画面"].right() < r.left());
+                let pos = r.center();
+                draw(&mut app, vec![Input::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    draw(
+                        &mut app,
+                        vec![Input::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        }],
+                    );
+                }
+                draw(&mut app, vec![]);
+                let menu = draw(&mut app, vec![]);
+                for text in [header, "Word 文档", ".docx", "Markdown", ".md"] {
+                    assert!(menu.contains_key(text), "missing {text} at {width}");
+                }
+                ctx.memory_mut(|m| m.close_popup());
+            }
+            app.tab = 4;
+            assert!(!draw(&mut app, vec![]).contains_key("导出"));
+        }
+    }
+
     #[test]
     fn minutes_timestamp_previews_on_click_and_locates_on_right_click() {
         let ctx = Context::default();

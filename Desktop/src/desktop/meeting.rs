@@ -322,6 +322,7 @@ impl App {
         if assistant_width > 0. {
             self.assistant_panel(ui, box_at(right_edge, top, assistant_width, body.height()));
         }
+        let compact = width < 475.;
         let mut tx = body_x;
         for (index, name) in [(0, "会议纪要"), (1, "完整转写"), (4, "会议画面")] {
             let rect = box_at(tx, top, 62., 43.);
@@ -345,16 +346,32 @@ impl App {
             if active {
                 tile(ui, box_at(tx + 3., top + 41., 56., 2.), 1, ACCENT, CLEAR);
             }
-            tx += if tight { 78. } else { 92. };
+            tx += if compact {
+                65.
+            } else if tight {
+                78.
+            } else {
+                92.
+            };
         }
         line(
             ui,
             pos2(area.left(), top + 44.),
             pos2(right_edge, top + 44.),
         );
+        let content = match self.tab {
+            0 => Some(crate::export::Content::Minutes),
+            1 => Some(crate::export::Content::Transcript),
+            _ => None,
+        }
+        .filter(|kind| kind.available(&self.notes[i]));
+        let show_export = !live && content.is_some();
+        let end = body_x + width;
+        let export_width = if show_export { 80. } else { 0. };
+        let copy_right = end - export_width;
         let show_tools = !live && width >= 625.;
         if show_tools && self.tab != 4 {
-            let tools = box_at(body_x + width - 355., top + 4., 255., 34.);
+            let tools = box_at(copy_right - 340., top + 4., 240., 34.);
             let mut controls = child(ui, tools, "document-actions");
             controls.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().button_padding = vec2(9., 6.);
@@ -372,31 +389,41 @@ impl App {
                 }
             });
         }
-        let can_copy = match self.tab {
-            0 => !self.notes[i].points.is_empty() || !self.notes[i].tasks.is_empty(),
-            1 => !self.notes[i].lines.is_empty(),
-            _ => false,
-        };
-        if width > 340. && can_copy {
-            let copy = box_at(body_x + width - 90., top + 4., 90., 34.);
-            if action(
-                ui,
-                copy,
-                "doc.on.doc",
-                if self.tab == 0 {
-                    "复制纪要"
-                } else {
-                    "复制原文"
-                },
-                false,
-            ) {
+        if let Some(content) = content {
+            if show_export {
+                self.export_menu(ui, box_at(end - 76., top + 4., 76., 34.), i, content);
+            }
+            let copy_text = if self.tab == 0 {
+                "复制纪要"
+            } else {
+                "复制原文"
+            };
+            let copy = if compact {
+                width >= 308.
+                    && glyph(
+                        ui,
+                        pos2(copy_right - 17., top + 21.),
+                        "doc.on.doc",
+                        copy_text,
+                        false,
+                    )
+            } else {
+                action(
+                    ui,
+                    box_at(copy_right - 90., top + 4., 90., 34.),
+                    "doc.on.doc",
+                    copy_text,
+                    false,
+                )
+            };
+            if copy {
                 let n = &self.notes[i];
-                let content = if self.tab == 1 {
+                let text = if self.tab == 1 {
                     n.transcript()
                 } else {
                     format!("# {}\n{}", n.title, minutes::document::markdown(n))
                 };
-                ui.ctx().copy_text(content);
+                ui.ctx().copy_text(text);
                 self.status = "已复制".into();
             }
         }

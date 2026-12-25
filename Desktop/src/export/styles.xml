@@ -1,0 +1,43 @@
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/><w:qFormat/>
+    <w:pPr><w:widowControl/><w:spacing w:after="100" w:line="340" w:lineRule="exact"/></w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="宋体" w:cs="Times New Roman"/>
+      <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Title">
+    <w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Metadata"/><w:qFormat/>
+    <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:line="500" w:lineRule="exact"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="36"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Metadata">
+    <w:name w:val="Metadata"/><w:basedOn w:val="Normal"/>
+    <w:pPr><w:keepNext/><w:spacing w:after="100"/></w:pPr>
+    <w:rPr><w:color w:val="526886"/><w:sz w:val="21"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+    <w:pPr><w:keepNext/><w:keepLines/><w:spacing w:line="420" w:lineRule="exact" w:before="190" w:after="100"/><w:outlineLvl w:val="0"/></w:pPr>
+    <w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="30"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Figure">
+    <w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Caption"/>
+    <w:pPr><w:keepNext/><w:spacing w:after="60" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Caption">
+    <w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>
+    <w:pPr><w:keepLines/><w:spacing w:after="160" w:line="315" w:lineRule="exact"/></w:pPr>
+    <w:rPr><w:color w:val="455B76"/><w:sz w:val="21"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Detail">
+    <w:name w:val="Detail"/><w:basedOn w:val="Normal"/>
+    <w:pPr><w:spacing w:after="140"/></w:pPr><w:rPr><w:color w:val="26364A"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Footer">
+    <w:name w:val="footer"/><w:basedOn w:val="Normal"/>
+    <w:pPr><w:jc w:val="center"/></w:pPr>
+    <w:rPr><w:color w:val="526886"/><w:sz w:val="20"/></w:rPr>
+  </w:style>
+</w:styles>
