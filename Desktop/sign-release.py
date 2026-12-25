@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign exactly the tested Mac Rust DMG, keeping the private key in Keychain."""
+"""Sign exactly the tested Mac Rust DMG, using Keychain locally or Sparkle stdin on CI."""
 from pathlib import Path
 import argparse
 import email.utils
@@ -10,6 +10,8 @@ import plistlib
 import re
 import subprocess
 import xml.etree.ElementTree as ET
+
+import macos_sign
 
 os.chdir(Path(__file__).resolve().parents[1])
 repo = "Tauh8/FishMeeting"
@@ -31,7 +33,12 @@ def output(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true", help="Publish to the existing tag using gh")
+    parser.add_argument("--ci", action="store_true", help="Use the existing Sparkle key via stdin")
+    parser.add_argument("--probe", action="store_true", help="Test signing without emitting a feed")
     args = parser.parse_args()
+    if (args.publish and args.ci) or (args.probe and not args.ci):
+        parser.error("CI never publishes. --probe requires --ci.")
+    key = macos_sign.required("SPARKLE_PRIVATE_KEY").strip() if args.ci else None
     info = plistlib.loads(Path("Desktop/Info.plist").read_bytes())
     build, version = info["CFBundleVersion"], info["CFBundleShortVersionString"]
     if not re.fullmatch(r"[0-9]+(\.[0-9]+){2}(-beta\.[0-9]+)?", version) or not build.isdigit():
@@ -43,19 +50,26 @@ def main():
     checksum = dest / "SHA256SUMS"
     if checksum.read_text().split() != [hashlib.sha256(dmg.read_bytes()).hexdigest(), dmg.name]:
         raise SystemExit("DMG checksum mismatch")
-    # This is the local signing identity, not the identifier of the installed app.
+    macos_sign.validate(dmg)
     account = "local.fishmeeting.meeting-companion"
-    if output(tools / "generate_keys", "--account", account, "-p") != info["SUPublicEDKey"]:
+    if not args.ci and output(tools / "generate_keys", "--account", account, "-p") != info["SUPublicEDKey"]:
         raise SystemExit("Release public key mismatch")
-    sign = (tools / "sign_update", "--account", account)
-    previous = []
-    if feed.exists():
-        run(*sign, "--verify", feed)
-        previous = ET.parse(feed).findall("channel/item")
-        if any(int(item.findtext(ns + "version")) >= int(build) for item in previous):
-            raise SystemExit("Build must increase")
-    signature = output(*sign, "-p", dmg)
-    run(*sign, "--verify", dmg, signature)
+
+    def sign(*params):
+        if args.ci and not key:
+            raise SystemExit("Empty Sparkle key")
+        source = ("--ed-key-file", "-") if args.ci else ("--account", account)
+        return subprocess.check_output(
+            [tools / "sign_update", *source, *params], text=True, input=key + "\n" if key else None
+        ).strip()
+
+    sign("--verify", feed)
+    previous = ET.parse(feed).findall("channel/item")
+    if not args.probe and any(int(item.findtext(ns + "version")) >= int(build) for item in previous):
+        raise SystemExit("Build must increase")
+    signature = sign("-p", dmg)
+    sign("--verify", dmg, signature)
+    run("swift", "Desktop/verify-update.swift", info["SUPublicEDKey"], dmg, signature)
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "FishMeeting"
@@ -76,9 +90,17 @@ def main():
     for old in [i for i in previous if i.find(ns+"channel") is None][:2]:
         channel.append(old)
     ET.indent(rss)
-    ET.ElementTree(rss).write(manifest, encoding="utf-8", xml_declaration=True)
-    run(*sign, manifest)
-    run(*sign, "--verify", manifest)
+    pending = dest / ".pending.xml"
+    try:
+        ET.ElementTree(rss).write(pending, encoding="utf-8", xml_declaration=True)
+        sign(pending)
+        sign("--verify", pending)
+        if args.probe:
+            print("Sparkle signing probe passed. No update feed generated for publication.")
+            return
+        pending.replace(manifest)
+    finally:
+        pending.unlink(missing_ok=True)
     if args.publish:
         draft = json.loads(output("gh", "release", "view", tag, "--repo", repo, "--json", "isDraft,assets"))
         windows = {f"FishMeeting-{version}-windows-x64.zip", "SHA256SUMS-windows"}

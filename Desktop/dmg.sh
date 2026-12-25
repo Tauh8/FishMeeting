@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+mode=${1:-preview}
+case "$mode" in
+    preview|--distribution|--verify-release) ;;
+    *) echo "Usage: $0 [--distribution|--verify-release]" >&2; exit 2 ;;
+esac
 app="$root/build/macos-rust/FishMeeting.app"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Desktop/Info.plist)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
@@ -21,18 +26,39 @@ trap cleanup EXIT
 cd "$work"
 mkdir -p build Support mount
 ln -s "$root/Support/Brand" Support/Brand
-cp "$root/Support/安装说明.txt" Support/
-ditto "$app" build/FishMeeting.app
-swift "$root/Scripts/dmg-background.swift" build
-dmgbuild -s "$root/Scripts/dmg-settings.py" FishMeeting "$name"
+if [[ "$mode" == --verify-release ]]; then
+    python3 "$root/Desktop/macos_sign.py" validate dmg
+    name="$out/$name"
+else
+    if [[ "$mode" == --distribution ]]; then
+        python3 "$root/Desktop/macos_sign.py" validate app
+        cp "$root/Support/安装说明-正式版.txt" Support/安装说明.txt
+    else
+        cp "$root/Support/安装说明.txt" Support/
+    fi
+    ditto "$app" build/FishMeeting.app
+    swift "$root/Scripts/dmg-background.swift" build "$mode"
+    dmgbuild -s "$root/Scripts/dmg-settings.py" FishMeeting "$name"
+fi
 hdiutil verify -quiet "$name"
 hdiutil attach -readonly -nobrowse -quiet -mountpoint "$work/mount" "$name"
 test -L mount/Applications
 test -f "mount/安装说明.txt"
 codesign --verify --deep --strict mount/FishMeeting.app
 cmp "$root/Desktop/Info.plist" mount/FishMeeting.app/Contents/Info.plist
+if [[ "$mode" == --verify-release ]]; then
+    cmp "$root/Support/安装说明-正式版.txt" mount/安装说明.txt
+    xcrun stapler validate mount/FishMeeting.app
+    spctl --assess --type execute --verbose=2 mount/FishMeeting.app
+fi
 mount/FishMeeting.app/Contents/MacOS/fishmeeting-rust --self-test
 hdiutil detach "$work/mount" -quiet
-shasum -a 256 "$name" > SHA256SUMS
-mv "$name" SHA256SUMS "$out/"
-echo "$out/$name"
+if [[ "$mode" != --verify-release ]]; then mv "$name" "$out/"; fi
+cd "$out"
+# Stapling changes the image bytes. Never publish a pre-notarization checksum.
+if [[ "$mode" == --distribution ]]; then
+    rm -f SHA256SUMS macos-rust.xml
+else
+    shasum -a 256 "$(basename "$name")" > SHA256SUMS
+fi
+echo "$out/$(basename "$name")"

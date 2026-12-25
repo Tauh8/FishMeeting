@@ -6,9 +6,17 @@ on:
     paths: ['Desktop/**', 'Support/**', '.github/workflows/desktop.yml', 'Scripts/dmg-*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      test_macos_signing:
+        description: Test Developer ID, Apple notarization and Sparkle on main without creating a release
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
+  SIGN_MACOS: >-
+    ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.test_macos_signing) }}
   CARGO_INCREMENTAL: 0
   MACOSX_DEPLOYMENT_TARGET: "15.0"
   CARGO_TERM_COLOR: never
@@ -29,10 +37,11 @@ jobs:
       run:
         working-directory: Desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/cache@v4
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: env.SIGN_MACOS != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -42,13 +51,18 @@ jobs:
           restore-keys: |
             desktop-v2-${{ matrix.asset }}-${{ hashFiles('Desktop/Cargo.lock') }}-
             desktop-v2-${{ matrix.asset }}-
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Check public build and version
+        env:
+          REQUESTED: ${{ inputs.test_macos_signing }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$REQUESTED" == true && "$SIGN_MACOS" != true ]]; then
+            echo "::error::Run the signing test on main only"; exit 1
+          fi
           test ! -s src/invite/profile.fm
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -66,14 +80,17 @@ jobs:
         shell: pwsh
         run: |
           try { .\prepare.ps1; .\package.ps1 } catch { Write-Host "::error::$_"; throw }
-      - name: Build and test mounted DMG
+      - name: Build Mac app and test packaging
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install 'dmgbuild==2.0.0'
           RUSTUP_TOOLCHAIN=stable ./package.sh
-          ./dmg.sh
+          python -m unittest discover -s tests -p 'test_macos*.py'
+          if [[ "$SIGN_MACOS" != true ]]; then
+            python -m pip install 'dmgbuild==2.0.0'
+            ./dmg.sh
+          fi
       - name: Collect verified assets
         shell: bash
         run: |
@@ -81,46 +98,141 @@ jobs:
           mkdir -p ../artifacts
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cp target/dist/* ../artifacts/
+          elif [[ "$SIGN_MACOS" == true ]]; then
+            ditto -c -k --keepParent ../build/macos-rust/FishMeeting.app ../artifacts/input.zip
+            exit 0
           else
             cp ../build/releases/desktop-v*/*.dmg ../build/releases/desktop-v*/SHA256SUMS ../artifacts/
           fi
           cd ../artifacts
           shasum -a 256 -c SHA256SUMS || sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.asset }}
           path: artifacts/
           if-no-files-found: error
           retention-days: 7
+
+  sign:
+    name: Sign and notarize macOS
+    needs: verify
+    if: >-
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.test_macos_signing))
+    environment: macos-release
+    runs-on: macos-15
+    timeout-minutes: 115
+    concurrency: macos-sign-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-arm64
+          path: incoming
+      - name: Verify release source and input
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          test ! -s Desktop/src/invite/profile.fm
+          mkdir -p build/macos-rust
+          ditto -x -k incoming/input.zip build/macos-rust
+          app=build/macos-rust/FishMeeting.app
+          cmp Desktop/Info.plist "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          Desktop/prepare-sparkle.sh
+          python -m pip install 'dmgbuild==2.0.0'
+      - name: Sign app, Sparkle helpers and native libraries
+        env: &developer-id
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: python3 Desktop/macos_sign.py sign app
+      - name: Test hardened app before submission
+        run: build/macos-rust/FishMeeting.app/Contents/MacOS/fishmeeting-rust --self-test
+      - name: Notarize and staple app
+        env: &notary
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: python3 Desktop/macos_sign.py notarize app
+      - name: Package stapled app
+        run: Desktop/dmg.sh --distribution
+      - name: Sign DMG
+        env: *developer-id
+        run: python3 Desktop/macos_sign.py sign dmg
+      - name: Notarize and staple DMG
+        env: *notary
+        run: python3 Desktop/macos_sign.py notarize dmg
+      - name: Verify Gatekeeper, mount and test the final DMG
+        run: Desktop/dmg.sh --verify-release
+      - name: Sign and verify Sparkle archive and appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 Desktop/sign-release.py --ci --probe
+          else
+            python3 Desktop/sign-release.py --ci
+          fi
+      - name: Collect only verified release files
+        run: |
+          set -euo pipefail
+          mkdir signed
+          cp build/releases/desktop-v*/*.dmg build/releases/desktop-v*/SHA256SUMS signed/
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            cp build/releases/desktop-v*/macos-rust.xml signed/
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-signed
+          path: signed/
+          if-no-files-found: error
+          retention-days: 7
+
   stage:
     name: Prepare one draft for both systems
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: verify
+    needs: [verify, sign]
     runs-on: ubuntu-latest
+    concurrency: draft-${{ github.ref }}
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          path: artifacts
-      - name: Validate both packages and stage the portable ZIP
+          name: windows-x64
+          path: windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-signed
+          path: mac
+      - name: Validate and upload both packages to a draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           v="${GITHUB_REF_NAME#desktop-v}"
-          test -s "artifacts/macos-arm64/FishMeeting-$v-arm64.dmg"
-          (cd artifacts/macos-arm64 && sha256sum -c SHA256SUMS)
-          (cd artifacts/windows-x64 && sha256sum -c SHA256SUMS)
-          zip="artifacts/windows-x64/FishMeeting-$v-windows-x64.zip"
+          dmg="mac/FishMeeting-$v-arm64.dmg"
+          zip="windows/FishMeeting-$v-windows-x64.zip"
+          test -s "$dmg"
+          test -s mac/macos-rust.xml
+          (cd mac && sha256sum -c SHA256SUMS)
+          (cd windows && sha256sum -c SHA256SUMS)
           unzip -tq "$zip"
-          cp artifacts/windows-x64/SHA256SUMS SHA256SUMS-windows
+          cp windows/SHA256SUMS SHA256SUMS-windows
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "FishMeeting $v · macOS & Windows" --notes-file Desktop/RELEASE.md
+            sed 's/Mac 版的签名与公证状态请以对应发布页为准。/Mac 版使用 Apple Developer ID 签名并通过 Apple 公证。/' Desktop/RELEASE.md > notes.md
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "FishMeeting $v · macOS & Windows" --notes-file notes.md
           fi
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
-          gh release upload "$GITHUB_REF_NAME" "$zip" SHA256SUMS-windows --clobber
-          # The Mac owner signs the locally tested DMG and appcast before publication.
+          gh release upload "$GITHUB_REF_NAME" "$zip" SHA256SUMS-windows "$dmg" mac/SHA256SUMS mac/macos-rust.xml --clobber

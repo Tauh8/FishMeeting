@@ -13,15 +13,7 @@ version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.pl
 model=../.build/speaker-model/redimnet2_plus_fp32.onnx
 runtime=../.build/artifacts/onnxruntime-libs/OnnxruntimeMacOSShared/onnxruntime.xcframework/macos-arm64_x86_64/onnxruntime.framework/onnxruntime
 mkdir -p target/assets
-verified_asset() {
-    local url="$1" path="$2" hash="$3"
-    if [[ ! -f "$path" ]]; then
-        curl --fail --location --retry 3 --max-time 300 --output "$path.part" "$url"
-        echo "$hash  $path.part" | shasum -a 256 -c -
-        mv "$path.part" "$path"
-    fi
-    echo "$hash  $path" | shasum -a 256 -c -
-}
+. ./prepare-sparkle.sh
 if [[ ! -f "$model" ]]; then model=target/assets/redimnet2_plus_fp32.onnx; fi
 verified_asset "https://huggingface.co/suprim/redimnet2-plus-onnx/resolve/9a2023b6956223baf85591b2db7ee62ae63c3603/speaker/redimnet2_plus_fp32.onnx" \
     "$model" 567e20568262b39b1d78fb34d0b783759ce33a8033fb6fdc0436a6bd315e17ec
@@ -32,11 +24,6 @@ if [[ ! -f "$runtime" ]]; then
     runtime=$(find target/assets -type f -path "*/macos-arm64_x86_64/onnxruntime.framework/Versions/A/onnxruntime" -print -quit)
 fi
 echo "9a66b369e4d1ff1a91b5d106b754858077095da4c6a6e8fe0bdfdbf01e454db8  $runtime" | shasum -a 256 -c -
-sparkle=target/assets/Sparkle
-verified_asset "https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-for-Swift-Package-Manager.zip" \
-    target/assets/Sparkle.zip 17e28312b8e18ab7cdbbe09a6fb28cc55a5479ec6c371dbc07cdecd2a14fd959
-mkdir -p "$sparkle"
-ditto -x -k target/assets/Sparkle.zip "$sparkle"
 framework="$sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 codesign --verify --deep --strict "$framework"
 cargo test --locked --release

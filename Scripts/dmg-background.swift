@@ -95,6 +95,21 @@ func draw() {
 
   // The route is a conditional illustration, not an extra installer or a command.
   tile(rect(24, 308, 712, 185), 23, .white.withAlphaComponent(0.94), border: .white)
+  if CommandLine.arguments.contains("--distribution") {
+    label("开始第一场会议", 48, 337, .systemFont(ofSize: 17, weight: .semibold), ink)
+    label("首次打开时，根据提示选择模型和语音服务。", 48, 366, .systemFont(ofSize: 14), secondary)
+    tile(rect(46, 387, 531, 50), 12, blue.withAlphaComponent(0.058))
+    symbol("waveform", x: 71, y: 412, size: 18, color: blue)
+    label("电脑声音", 90, 412, .systemFont(ofSize: 14, weight: .medium), ink)
+    symbol("mic", x: 222, y: 412, size: 16, color: blue)
+    label("麦克风", 242, 412, .systemFont(ofSize: 14, weight: .medium), ink)
+    symbol("macwindow", x: 375, y: 412, size: 16, color: blue)
+    label("会议画面", 396, 412, .systemFont(ofSize: 14, weight: .medium), ink)
+    label("使用录音或窗口采集时，按系统提示允许访问。", 48, 463, .systemFont(ofSize: 13), secondary)
+    secondary.withAlphaComponent(0.15).setFill()
+    rect(599, 333, 1, 135).fill()
+    return
+  }
   label("首次打开时，如果提示无法验证开发者", 48, 337, .systemFont(ofSize: 17, weight: .semibold), ink)
   label("本版未使用 Apple Developer ID 签名，未经公证。请先确认安装包来自项目发布页。", 48, 365,
         .systemFont(ofSize: 13), secondary)
