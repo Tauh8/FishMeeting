@@ -16,6 +16,10 @@ on:
         type: choice
         options: [macos-15, macos-26]
         default: macos-15
+      verified_run:
+        description: "Optional signing test on Intel using an already verified main push run ID (arm64 build)"
+        type: string
+        default: ''
 permissions:
   contents: read
 env:
@@ -27,6 +31,7 @@ env:
   CARGO_TERM_COLOR: never
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || !inputs.test_macos_signing || !inputs.verified_run || github.ref != 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -121,11 +126,21 @@ jobs:
   sign:
     name: Sign and notarize macOS
     needs: verify
+    permissions:
+      contents: read
+      actions: read
     if: >-
+      !cancelled() &&
+      (needs.verify.result == 'success' ||
+        (needs.verify.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.verified_run)) &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.test_macos_signing))
     environment: macos-release
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run && 'macos-15-intel' ||
+          github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+    env:
+      VERIFY_EXISTING_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run != '' }}
     timeout-minutes: 115
     concurrency: macos-sign-${{ github.ref }}
     steps:
@@ -137,7 +152,33 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.VERIFY_EXISTING_BUILD != 'true'
         with:
+          name: macos-arm64
+          path: incoming
+      - name: Check source of verified main build
+        if: env.VERIFY_EXISTING_BUILD == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.verified_run }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/build-run.json"
+          source_sha=$(jq -er --arg repo "$GITHUB_REPOSITORY" '
+            select(.event == "push" and .head_branch == "main" and .conclusion == "success"
+              and .head_repository.full_name == $repo and .path == ".github/workflows/desktop.yml")
+            | .head_sha' "$RUNNER_TEMP/build-run.json")
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$source_sha" HEAD
+          # Only the workflow and final image packaging can change between checks.
+          git diff --exit-code --quiet "$source_sha" HEAD -- . ':(exclude).github/workflows/desktop.yml' ':(exclude)Desktop/dmg.sh'
+          echo "Verified build $SOURCE_RUN at $source_sha"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.VERIFY_EXISTING_BUILD == 'true'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verified_run }}
           name: macos-arm64
           path: incoming
       - name: Verify release source and input
@@ -146,7 +187,18 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           test ! -s Desktop/src/invite/profile.fm
           mkdir -p build/macos-rust
-          ditto -x -k incoming/input.zip build/macos-rust
+          if [[ "$VERIFY_EXISTING_BUILD" == true ]]; then
+            v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Desktop/Info.plist)
+            dmg="FishMeeting-$v-arm64.dmg"
+            (cd incoming && shasum -a 256 -c SHA256SUMS)
+            hdiutil verify -quiet "incoming/$dmg"
+            src=$(mktemp -d)
+            hdiutil attach -readonly -nobrowse -quiet -mountpoint "$src" "incoming/$dmg"
+            trap 'hdiutil detach -quiet "$src"' EXIT
+            ditto "$src/FishMeeting.app" build/macos-rust/FishMeeting.app
+          else
+            ditto -x -k incoming/input.zip build/macos-rust
+          fi
           app=build/macos-rust/FishMeeting.app
           cmp Desktop/Info.plist "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
@@ -159,6 +211,7 @@ jobs:
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: python3 Desktop/macos_sign.py sign app
       - name: Test hardened app before submission
+        if: env.VERIFY_EXISTING_BUILD != 'true'
         run: build/macos-rust/FishMeeting.app/Contents/MacOS/fishmeeting-rust --self-test
       - name: Notarize and staple app
         env: &notary
