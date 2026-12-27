@@ -54,7 +54,7 @@ class SigningTests(unittest.TestCase):
             signing = [call.args for call in calls.call_args_list if "--sign" in call.args]
             self.assertEqual([cmd[-1].name for cmd in signing],
                              ["Installer.xpc", "Downloader.xpc", "Autoupdate", "Updater.app",
-                              "Sparkle.framework", "libonnxruntime.dylib", "FishMeeting.app"])
+                              "Sparkle.framework", "FishMeeting.app"])
             for cmd in signing:
                 self.assertIn("--timestamp", cmd)
                 self.assertIn("runtime", cmd)
@@ -89,7 +89,29 @@ class SigningTests(unittest.TestCase):
                 mac.notarize(mac.DMG, TEAM)
             calls.assert_not_called()
 
-    def test_setup_limits_environment_before_loading_secrets(self):
+    def test_certificate_choice_requires_consent(self):
+        setup = runpy.run_path(str(DESKTOP / "setup-macos-release.command"))
+        select = setup["certificate"]
+        with patch.dict(select.__globals__, login_certificate=lambda: ("Example", b"fixture")), \
+                patch("subprocess.check_output") as export, patch("builtins.input", return_value=""), \
+                self.assertRaises(SystemExit):
+            select()
+        export.assert_not_called()
+
+    def test_automatic_packaging_uses_pipe_and_different_passwords(self):
+        setup = runpy.run_path(str(DESKTOP / "setup-macos-release.command"))
+        select = setup["certificate"]
+        with patch.dict(select.__globals__, login_certificate=lambda: ("Example", b"fixture"),
+                        certificate_values=lambda data, password: (data, password)), \
+                patch("subprocess.check_output", return_value=b"p12") as export, \
+                patch("builtins.input", return_value="1"):
+            data, password = select()
+            self.assertEqual(data, b"p12")
+            self.assertNotIn(password, str(export.call_args.args))
+            self.assertEqual(export.call_args.kwargs["input"].splitlines()[1], password.encode())
+            self.assertNotEqual(password, select()[1])
+
+    def test_setup_limits_environment_before_upload(self):
         setup = runpy.run_path(str(DESKTOP / "setup-macos-release.command"))
         env = '{"deployment_branch_policy":{"custom_branch_policies":true}}'
         existing = '{"total_count":1,"branch_policies":[{"type":"branch","name":"*"}]}'

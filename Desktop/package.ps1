@@ -7,10 +7,8 @@ $Dist = Join-Path $PSScriptRoot 'target\dist'
 $Stage = Join-Path $PSScriptRoot "target\package-$([guid]::NewGuid())"
 $Folder = Join-Path $Stage $Name
 New-Item -ItemType Directory -Path $Dist, $Folder -Force | Out-Null
-foreach ($File in @('fishmeeting.exe', 'onnxruntime.dll', 'onnxruntime_providers_shared.dll',
-        'redimnet2_plus_fp32.onnx', 'ReDimNet2Plus-LICENSE.txt', 'ONNXRuntime-LICENSE.txt', 'ONNXRuntime-ThirdPartyNotices.txt')) {
-    Copy-Item -LiteralPath "target\release\$File" -Destination $Folder
-}
+Copy-Item -LiteralPath 'target\release\fishmeeting.exe' -Destination $Folder
+Copy-Item -LiteralPath '..\Support\ThirdPartyLicenses\rusty-s3-LICENSE.txt' -Destination $Folder
 Copy-Item -LiteralPath 'assets\icons\LICENSE' -Destination (Join-Path $Folder 'Lucide-LICENSE.txt')
 Copy-Item -LiteralPath '..\LICENSE', 'README.md' -Destination $Folder
 $Zip = Join-Path $Dist "$Name.zip"

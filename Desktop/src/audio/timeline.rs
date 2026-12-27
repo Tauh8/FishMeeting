@@ -47,6 +47,12 @@ pub(crate) fn speaker_id(v: &Value) -> Option<String> {
         .filter(|s| !s.is_empty() && s != "-1")
 }
 
+pub(crate) fn turn_speaker(row: &Value) -> Option<String> {
+    ["voiceprint_id", "speaker_id", "speaker"]
+        .iter()
+        .find_map(|k| speaker_id(&row[*k]))
+}
+
 impl Timeline {
     pub fn new(origin: f64, _retain_words: bool) -> Self {
         Self {
@@ -151,7 +157,7 @@ impl Timeline {
                         id: id(),
                         start: self.origin + a,
                         end: self.origin + b,
-                        speaker: speaker_id(&row["speaker"]).unwrap_or_default(),
+                        speaker: turn_speaker(row).unwrap_or_default(),
                         text,
                     })
                 })
@@ -185,7 +191,9 @@ impl Timeline {
             id: id(),
             start: self.origin + start,
             end: self.origin + end,
-            speaker: String::new(),
+            speaker: turn_speaker(&event["extension"])
+                .or_else(|| turn_speaker(event))
+                .unwrap_or_default(),
             text,
         });
         out

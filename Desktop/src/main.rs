@@ -16,6 +16,7 @@ mod export;
 mod invite;
 mod library;
 mod link;
+mod materials;
 mod minutes;
 mod model;
 mod recording;
@@ -42,16 +43,12 @@ use std::{
 
 enum Event {
     Level(f32),
-    LiveVoice(String, String),
     Enrolled(String, Result<(String, String), String>),
-    Voices(
-        String,
-        Result<std::collections::BTreeMap<String, String>, String>,
-    ),
     Notice(String),
     Draft(bool, String),
     Line(bool, Line),
-    Photo(String, Photo),
+    Materials(String, Result<Vec<materials::Material>, String>),
+    Captured(Arc<AtomicBool>, window::Update),
     Stopped,
     Minutes(Box<minutes::Response>),
     Transcribed(String, Result<Vec<Line>, String>),
@@ -98,6 +95,7 @@ struct App {
     tab: usize,
     windows: Vec<window::Window>,
     window: Option<window::Window>,
+    capture: Option<window::Capture>,
     last_scan: Instant,
     detector: detection::Detector,
     scanning: bool,
@@ -172,10 +170,6 @@ fn main() -> eframe::Result<()> {
             && platform::updates::framework().is_err()
         {
             std::process::exit(23)
-        }
-        // Exercise the packaged EXE, model, and home layout without capturing user audio.
-        if voice::self_test().is_err() {
-            std::process::exit(21);
         }
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx);
@@ -274,6 +268,7 @@ impl App {
             tab: 0,
             windows: vec![],
             window: None,
+            capture: None,
             last_scan: then,
             detector: Default::default(),
             scanning: false,
@@ -287,14 +282,7 @@ impl App {
             reader: Default::default(),
             player: None,
             rename: None,
-            voices: if std::env::args_os()
-                .nth(1)
-                .is_some_and(|a| a == "--self-test")
-            {
-                Default::default()
-            } else {
-                voice::load().unwrap_or_default()
-            },
+            voices: Default::default(),
             level: 0.,
             ui_state: desktop::State::default(),
             watches: Default::default(),
@@ -355,6 +343,7 @@ impl App {
         self.images.clear();
         self.player = None;
         self.ui_state.excerpt = None;
+        self.ui_state.meeting_settings = false;
 
         {
             self.ui_state.assistant = false;
@@ -407,15 +396,6 @@ impl App {
             self.tx.clone(),
             self.clock.clone(),
         );
-        if let Some(w) = self.window.take() {
-            window::watch(
-                w,
-                n.id.clone(),
-                flag.clone(),
-                self.tx.clone(),
-                self.clock.clone(),
-            );
-        }
         self.notes.insert(0, n);
         self.open(0);
         self.tab = 1;
@@ -425,6 +405,8 @@ impl App {
         }
         self.stop = Some(flag);
         self.stopping = false;
+        let source = self.window.take();
+        self.choose_window(source);
         self.mic = false;
 
         {
@@ -479,15 +461,12 @@ impl App {
         }
     }
     fn finish_document(&mut self) {
-        if !self.voices.is_empty() && !self.busy && !self.notes[0].lines.is_empty() {
-            let snapshot = self.notes[0].clone();
-            let send = self.tx.clone();
+        if self.ui_state.loading_files.as_ref() == Some(&self.notes[0].id) {
             self.busy = true;
-            std::thread::spawn(move || {
-                let names = voice::identify(&snapshot).map_err(|e| e.to_string());
-                let _ = send.send(Event::Voices(snapshot.id, names));
-            });
-        } else if !self.config.key.is_empty() && !self.notes[0].lines.is_empty() {
+            self.ui_state.finish_after_files = true;
+            return;
+        }
+        if !self.config.key.is_empty() && !self.notes[0].lines.is_empty() {
             self.run_minutes(minutes::Lane::Final, false, 0);
         }
     }
@@ -502,41 +481,14 @@ impl App {
                                 n.names.insert(label, name);
                                 let _ = self.writer.send(n.clone());
                             }
-                            self.voices = voice::load().unwrap_or_default();
+                            self.ui_state.dict.voice_opened = false;
+                            self.dirty = true;
+                            self.status = "已登记火山引擎声纹".into();
                         }
                         Err(e) => self.status = e,
                     }
                 }
-                Event::Voices(key, r) => {
-                    self.busy = false;
-                    if let Some(n) = self.notes.iter_mut().find(|n| n.id == key) {
-                        match r {
-                            Ok(names) => {
-                                for (label, name) in names {
-                                    n.names.entry(label).or_insert(name);
-                                }
-                                let _ = self.writer.send(n.clone());
-                                self.dirty = true;
-                                self.voices = voice::load().unwrap_or_default();
-                            }
-                            Err(e) => self.status = e,
-                        }
-                    }
-
-                    if !self.config.key.is_empty() {
-                        if let Some(i) = self.notes.iter().position(|n| n.id == key && !n.active) {
-                            self.run_minutes(minutes::Lane::Final, false, i);
-                        }
-                    }
-                }
-
                 Event::Level(v) => self.level = v,
-                Event::LiveVoice(label, name) => {
-                    if let Some(n) = self.notes.first_mut().filter(|n| n.active) {
-                        n.names.entry(label).or_insert(name);
-                        self.dirty = true;
-                    }
-                }
                 Event::Exported(result) => {
                     self.ui_state.exporting = false;
                     match result {
@@ -574,16 +526,10 @@ impl App {
                     lines.insert(i, line);
                     self.dirty = true;
                 }
-                Event::Photo(key, photo) => {
-                    if self.clock.is_paused() {
-                        continue;
-                    }
-                    if self.stop.is_some() && !self.stopping && self.notes[0].id == key {
-                        self.notes[0].photos.push(photo);
-                        self.dirty = true
-                    }
-                }
+                Event::Materials(key, result) => self.received_files(key, result),
+                Event::Captured(token, update) => self.capture_update(token, update),
                 Event::Stopped => {
+                    self.capture = None;
                     {
                         self.watches = Default::default();
                         self.alert.clear();
@@ -596,6 +542,8 @@ impl App {
 
                     if self.notes[0].lines.is_empty()
                         && self.notes[0].photos.is_empty()
+                        && self.notes[0].materials.is_empty()
+                        && self.ui_state.loading_files.is_none()
                         && !self.status.is_empty()
                     {
                         let dir = folder(&self.notes[0].id);
@@ -671,8 +619,10 @@ impl App {
             self.scanning = true;
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let list = window::windows();
-                let sample = detection::snapshot(&list);
+                let mut list = window::windows();
+                list.sort_by_key(|w| w.hidden);
+                let visible = list.partition_point(|w| !w.hidden);
+                let sample = detection::snapshot(&list[..visible]);
                 let _ = tx.send(Event::Windows(list, sample));
             });
         }
@@ -760,7 +710,12 @@ impl App {
 }
 fn can_register(n: &Note, l: &Line) -> bool {
     let track = library::track(&folder(&n.id), false);
-    l.end - l.start >= 2. && l.speaker != "我" && track.is_file()
+    l.end - l.start >= 5.
+        && !matches!(l.speaker.as_str(), "我" | "其他人" | "")
+        && track.is_file()
+        && !n.lines.iter().any(|other| {
+            other.id != l.id && other.speaker != "我" && other.start < l.end && l.start < other.end
+        })
 }
 impl eframe::App for App {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

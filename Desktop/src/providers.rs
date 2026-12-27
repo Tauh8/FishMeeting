@@ -306,3 +306,35 @@ impl Config {
         self
     }
 }
+
+// Never persist raw error text. Request errors can include prompts, addresses
+// or credentials. Only transient transport failures permit a second attempt.
+pub(crate) fn report_failure(stage: &'static str, attempt: u8, e: &anyhow::Error) -> bool {
+    let msg = e.to_string();
+    let status = msg
+        .rsplit_once('（')
+        .and_then(|(_, s)| s.strip_suffix('）'))
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|s| (400..600).contains(s));
+    let (reason, retry) = match status {
+        Some(408 | 500 | 502 | 503 | 504 | 529) => ("service_unavailable", true),
+        Some(401 | 403) => ("permission", false),
+        Some(402) => ("balance", false),
+        Some(429) => ("quota", false),
+        Some(_) => ("rejected", false),
+        None if msg.contains("余额") => ("balance", false),
+        None if msg.contains("配额") => ("quota", false),
+        None if msg.contains("超时") => ("timeout", true),
+        None if msg.contains("连接") || e.is::<std::io::Error>() => ("connection", true),
+        None if msg == "模型没有返回内容" || msg == "无法读取模型回复" => {
+            ("invalid_response", true)
+        }
+        None if msg.contains("格式") || msg.contains("当前话题") || msg.contains("结构") => {
+            ("schema", false)
+        }
+        None if msg.contains("限制") => ("limit", false),
+        None => ("other", false),
+    };
+    crate::audio::diagnostics::model_event(stage, attempt, reason, status);
+    retry
+}

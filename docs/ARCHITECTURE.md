@@ -6,7 +6,7 @@
 | --- | --- |
 | 界面、交互、助手对话和设置 | [desktop.rs](../Desktop/src/desktop.rs) 和 [desktop](../Desktop/src/desktop) |
 | 纪要、提问、检索、工具与提醒 | [minutes](../Desktop/src/minutes)、[retrieval.rs](../Desktop/src/retrieval.rs)、[reminders.rs](../Desktop/src/reminders.rs) |
-| 热词、声纹和配置 | [vocabulary.rs](../Desktop/src/vocabulary.rs)、[voice.rs](../Desktop/src/voice.rs)、[shared](../Desktop/src/shared) |
+| 热词、声纹和配置 | [vocabulary.rs](../Desktop/src/vocabulary.rs)、[声纹匹配](../Desktop/src/voice.rs)、[火山引擎登记](../Desktop/src/voice/cloud.rs)、[shared](../Desktop/src/shared) |
 | 录音时钟、转写、导入和存档 | [audio.rs](../Desktop/src/audio.rs)、[service](../Desktop/src/service)、[library.rs](../Desktop/src/library.rs) |
 | 系统集成 | [platform](../Desktop/src/platform)、音频设备、系统权限、凭据缓存、文件操作及原生窗口入口 |
 
@@ -20,7 +20,7 @@ CI 在生产代码共用率低于 90% 或 UI 和核心业务模块出现平台�
 
 ## 测试边界
 
-- 两端执行 `cargo test --locked --release`。测试覆盖录音与暂停、重连、项目词条、声纹合并、配置迁移、纪要、工具调用、提醒、界面点击和更新。
+- 两端执行 `cargo test --locked --release`。测试覆盖录音与暂停、重连、项目词条、云端声纹注册与匹配、配置迁移、纪要、工具调用、提醒、界面点击和更新。
 - [端到端测试](../Desktop/src/e2e.rs) 以合成双声道 WAV 作为输入，通过本机 HTTP 服务模拟识别和大模型。正常路径跑到会议落盘并重开，失败路径检查余额不足、重试次数和原始文件。测试不依赖 API Key。
 - 解压 Windows ZIP 和挂载 Mac DMG 后，直接运行包内程序的 `--self-test`，验证随包模型推理及两种尺寸下六个页面的无头渲染。Mac 额外检查 Sparkle。
 - Mac 可在已获准的本地账户执行 `cargo test --release --locked library::tests::existing_archive -- --ignored --exact` 做历史会议库只读检查。CI 没有用户数据，默认跳过。

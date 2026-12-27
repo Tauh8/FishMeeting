@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -30,22 +27,4 @@ pub fn private_file() -> fs::OpenOptions {
     }
     opts.create_new(true).write(true);
     opts
-}
-pub fn voice_paths(binary: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
-    let dir = binary
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("应用目录不可用"))?;
-    #[cfg(target_os = "macos")]
-    let (lib, models) = {
-        let base = dir
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("应用目录不可用"))?;
-        (
-            base.join("Frameworks/libonnxruntime.dylib"),
-            base.join("Resources"),
-        )
-    };
-    #[cfg(windows)]
-    let (lib, models) = (dir.join("onnxruntime.dll"), dir.to_owned());
-    Ok((lib, models.join("redimnet2_plus_fp32.onnx")))
 }

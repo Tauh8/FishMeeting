@@ -7,7 +7,7 @@ const W: u32 = 192;
 const H: u32 = 108;
 const BODY: std::ops::Range<u32> = 12..96;
 
-struct Page {
+pub(crate) struct Page {
     thumb: RgbImage,
     blank_left: bool,
     blank_right: bool,
@@ -22,7 +22,7 @@ fn difference(a: &Rgb<u8>, b: &Rgb<u8>) -> u8 {
 }
 
 impl Page {
-    fn new(img: &image::DynamicImage) -> Self {
+    pub(crate) fn new(img: &image::DynamicImage) -> Self {
         let thumb = img.thumbnail_exact(W, H).to_rgb8();
         // An empty margin may replace the chat panel. Do not blindly crop
         // nonempty margins: a new column in a results table matters.
@@ -48,7 +48,7 @@ impl Page {
             thumb,
         }
     }
-    fn matches(&self, other: &Self) -> bool {
+    pub(crate) fn matches(&self, other: &Self) -> bool {
         let left = if self.blank_left != other.blank_left {
             W / 3
         } else {

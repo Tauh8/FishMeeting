@@ -18,6 +18,7 @@ impl Dictionary {
             Sheet::EffectiveTerms => "生效词表".into(),
             Sheet::Projects => "全部词典".into(),
             Sheet::NewProject => "新建项目".into(),
+            Sheet::Voice(_) if self.draft.editing_storage => "录音上传设置".into(),
             Sheet::Voice(v) => v.title().to_string(),
         };
         let modal = egui::Modal::new(Id::new("dict-sheet"))

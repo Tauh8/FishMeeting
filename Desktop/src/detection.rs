@@ -574,6 +574,7 @@ fn evaluate(key: &str, audio: Audio, windows: &[Window]) -> Option<Signal> {
         matches[0].clone()
     } else {
         Window {
+            hidden: false,
             handle: 0,
             pid: audio.pid,
             bundle: key.into(),
@@ -613,6 +614,7 @@ mod tests {
     use super::*;
     fn window(key: &str, title: &str) -> Window {
         Window {
+            hidden: false,
             pid: 99,
             handle: 77,
             title: title.into(),

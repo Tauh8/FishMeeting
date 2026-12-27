@@ -92,6 +92,8 @@ fn serve(
         .map_err(|_| anyhow!("连接码无效"))?;
     let req: Value = serde_json::from_slice(&raw)?;
     let mut note = notes.read().unwrap().clone();
+    // Attachment files stay on the desktop. Do not share their names or hashes.
+    note.materials.clear();
     ensure!(
         req["version"] == 1 && (req["meeting"].is_null() || req["meeting"] == note.id),
         "连接已过期"

@@ -10,6 +10,7 @@ pub(crate) struct Excerpt {
     // Refreshed only by a visible badge, so scrolling away also ends the clip.
     anchor: Option<Rect>,
     autoplay: bool,
+    group: Vec<String>,
     pub(super) error: Option<String>,
 }
 
@@ -57,10 +58,40 @@ pub(super) fn badge(ui: &mut Ui, source: &Line, state: &mut State, tab: &mut usi
             line: source.id.clone(),
             anchor: Some(r),
             autoplay: true,
+            group: vec![],
             error: None,
         });
     } else if state.excerpt.is_none() {
         hit.on_hover_text("点击回听原话，右键定位到完整转写");
+    }
+}
+
+pub(super) fn citation(
+    hit: egui::Response,
+    note: &Note,
+    sources: &[usize],
+    state: &mut Option<Excerpt>,
+) {
+    let source = &note.lines[sources[0]];
+    let id = hit.id;
+    if let Some(e) = state.as_mut().filter(|e| e.badge == id) {
+        e.anchor = (!hit.clicked()).then_some(hit.rect);
+    } else if hit.clicked() {
+        *state = Some(Excerpt {
+            badge: id,
+            line: source.id.clone(),
+            anchor: Some(hit.rect),
+            autoplay: true,
+            group: sources.iter().map(|&i| note.lines[i].id.clone()).collect(),
+            error: None,
+        });
+    } else if state.is_none() {
+        let hint = if sources.len() == 1 {
+            stamp(source.start)
+        } else {
+            format!("{} 段原话", sources.len())
+        };
+        hit.on_hover_text(format!("{hint} · 点击回听，右键定位"));
     }
 }
 
@@ -69,6 +100,7 @@ enum Action {
     Toggle,
     Close,
     Locate,
+    Show(usize),
 }
 
 impl App {
@@ -77,10 +109,13 @@ impl App {
             return;
         };
         let note = &self.notes[i];
-        let anchor = e
-            .anchor
-            .take()
-            .filter(|_| self.tab == 0 && self.ui_state.dialog.is_none());
+        let anchor = e.anchor.take().filter(|_| {
+            (if !e.group.is_empty() {
+                self.ui_state.assistant
+            } else {
+                self.tab == 0
+            }) && self.ui_state.dialog.is_none()
+        });
         let Some((anchor, line)) = anchor.zip(note.lines.iter().find(|l| l.id == e.line)) else {
             self.player = None;
             return;
@@ -95,6 +130,15 @@ impl App {
             ready,
             self.player.is_some() || e.autoplay,
         );
+        if let Action::Show(index) = action {
+            self.player = None;
+            e.line = e.group[index].clone();
+            e.autoplay = true;
+            e.error = None;
+            self.ui_state.excerpt = Some(e);
+            ctx.request_repaint();
+            return;
+        }
         if matches!(action, Action::Close | Action::Locate) {
             self.player = None;
             if matches!(action, Action::Locate) {
@@ -170,7 +214,36 @@ impl Excerpt {
                         ui.visuals_mut().clip_rect_margin = 0.;
                         ui.spacing_mut().item_spacing.y = 5.;
                         action = controls(ui, name, line.start, ready, playing);
+                        if self.group.len() > 1 {
+                            let count = self.group.len();
+                            let index = self
+                                .group
+                                .iter()
+                                .position(|id| id == &self.line)
+                                .unwrap_or_default();
+                            let (bar, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 28.),
+                                egui::Sense::hover(),
+                            );
+                            left(
+                                ui,
+                                bar.left_center() + vec2(3., 0.),
+                                &format!("引用原话   {} / {}", index + 1, count),
+                                12.,
+                                false,
+                                MUTED,
+                            );
+                            let end = bar.right_center() - vec2(10., 0.);
+                            if glyph(ui, end - vec2(32., 0.), "chevron.left", "上一段原话", false)
+                            {
+                                action = Action::Show((index + count - 1) % count);
+                            }
+                            if glyph(ui, end, "chevron.right", "下一段原话", false) {
+                                action = Action::Show((index + 1) % count);
+                            }
+                        }
                         egui::ScrollArea::vertical()
+                            .id_salt(&self.line)
                             .max_height(TEXT_HEIGHT)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {

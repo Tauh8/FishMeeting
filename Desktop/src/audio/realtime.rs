@@ -1,9 +1,4 @@
-use super::{
-    diagnostics::Report,
-    timeline::Timeline,
-    window::{Feed, Resampler},
-    LiveOptions,
-};
+use super::{diagnostics::Report, timeline::Timeline, window::Feed, LiveOptions};
 use crate::{
     model::id,
     voice::{Channel, LiveSpeakers},
@@ -228,7 +223,7 @@ impl Transcriber<'_> {
             .tx
             .send(Event::Notice(format!("豆包实时转写 · {label} · {text}")));
     }
-    async fn open(&self, report: &mut Report) -> Result<Socket, Issue> {
+    async fn open(&self, report: &mut Report, speakers: &LiveSpeakers) -> Result<Socket, Issue> {
         let mut request = self
             .endpoint
             .into_client_request()
@@ -248,7 +243,8 @@ impl Transcriber<'_> {
                 .and_then(|v| v.to_str().ok()),
             &self.key,
         );
-        let setup = self.options.setup(&self.words);
+        let mut setup = self.options.setup(&self.words);
+        crate::voice::configure(&mut setup["extension"]["request"], &speakers.voices, true);
         socket
             .send(Message::Text(setup.to_string()))
             .await
@@ -284,7 +280,14 @@ impl Transcriber<'_> {
         }
     }
     async fn retry(&self, report: &mut Report) {
-        let mut speakers = LiveSpeakers::default();
+        let mut speakers = if !self.me && self.options.speakers() {
+            LiveSpeakers::new(crate::voice::load(&self.key).unwrap_or_else(|_| {
+                self.notice("声纹库读取失败，继续区分说话人");
+                Default::default()
+            }))
+        } else {
+            LiveSpeakers::default()
+        };
         let mut delay = 0u64;
         let mut last = None;
         let mut drain_failures = 0;
@@ -305,7 +308,7 @@ impl Transcriber<'_> {
             let Err(issue) = self.stream(&mut speakers, last.is_some(), report).await else {
                 report.log("closed", None);
                 // Pausing drains the current socket. Resume with a fresh clock
-                // and provider labels, preserving only meeting speaker profiles.
+                // and provider labels. Only cloud identities survive across sessions.
                 let mut w = self.feed.state.lock().unwrap();
                 w.advance();
                 if w.finished && !w.available() {
@@ -358,24 +361,27 @@ impl Transcriber<'_> {
             last = Some(issue);
         }
     }
-    fn sample(&self, start: f64, end: f64) -> Vec<f32> {
-        let pcm = self.feed.state.lock().unwrap().voice(start, end);
-        let mut converter = Resampler::new(self.options.rate(), 16000);
-        let mut result = Vec::with_capacity(80000.min(pcm.len() * 2));
-        for v in pcm {
-            converter.push(v as f32 / 32768., |s| result.push(s));
-        }
-        result
-    }
     async fn stream(
         &self,
         speakers: &mut LiveSpeakers,
         mut recovering: bool,
         report: &mut Report,
     ) -> Result<(), Issue> {
-        let mut socket = timeout(Duration::from_secs(10), self.open(report))
+        let mut socket = match timeout(Duration::from_secs(10), self.open(report, speakers))
             .await
-            .map_err(|_| Issue::Timeout)??;
+            .map_err(|_| Issue::Timeout)?
+        {
+            Err(Issue::Rejected | Issue::Permission) if !speakers.voices.is_empty() => {
+                // Handshake failed before any audio was sent. Keep transcription
+                // available even if a cloud print expired or lacks permission.
+                self.notice("声纹匹配未获接受，本场改用普通说话人分离");
+                speakers.voices.clear();
+                timeout(Duration::from_secs(10), self.open(report, speakers))
+                    .await
+                    .map_err(|_| Issue::Timeout)??
+            }
+            result => result?,
+        };
         let rate = self.options.rate() as f64;
         let (origin, replay_to, mut reserved, truncated) = {
             let mut w = self.feed.state.lock().unwrap();
@@ -493,19 +499,11 @@ impl Transcriber<'_> {
                 if self.me {
                     line.speaker = "我".into();
                 } else {
-                    let detected = if self.options.speakers()
-                        && (!line.speaker.is_empty() || update.recovered)
-                    {
-                        speakers.assign(&line.speaker, self.sample(line.start, end), &mut channel)
+                    line.speaker = if self.options.speakers() {
+                        speakers.assign(&line.speaker, &mut channel)
                     } else {
-                        None
+                        "其他人".into()
                     };
-                    let (label, _name) = detected.unwrap_or_else(|| ("其他人".into(), None));
-
-                    if let Some(name) = _name {
-                        let _ = self.tx.send(Event::LiveVoice(label.clone(), name));
-                    }
-                    line.speaker = label;
                 }
                 let _ = self.tx.send(Event::Line(self.me, line));
                 report.speakers = channel.counts;
@@ -555,9 +553,10 @@ pub(crate) fn stream_file(
     };
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let mut report=Report::default();
-        let mut socket=timeout(Duration::from_secs(15),me.open(&mut report)).await.context("流式识别连接超时")?.map_err(|e|anyhow!(e.hint()))?;
+        let mut labels=if me.options.speakers(){LiveSpeakers::new(crate::voice::load(&me.key)?)}else{LiveSpeakers::default()};
+        let mut socket=timeout(Duration::from_secs(15),me.open(&mut report,&labels)).await.context("流式识别连接超时")?.map_err(|e|anyhow!(e.hint()))?;
         let mut timeline=Timeline::new(0.,me.options.word_timestamps);
-        let mut labels=std::collections::HashMap::new();
+        let mut channel=Channel::default();
         let mut rows=vec![];
         let mut sent=0u32;
         let mut tick=Instant::now();
@@ -573,9 +572,8 @@ pub(crate) fn stream_file(
                         return Ok(rows);
                     }
                     for mut line in timeline.accept(&event,sent as f64/16000.).lines {
-                        let k=labels.len()+1;
-                        line.speaker=if me.options.speakers() && !line.speaker.is_empty() {
-                            labels.entry(line.speaker).or_insert_with(||format!("说话人 {k}")).clone()
+                        line.speaker=if me.options.speakers() {
+                            labels.assign(&line.speaker,&mut channel)
                         } else {"其他人".into()};
                         rows.push(line);
                     }
@@ -820,6 +818,103 @@ mod tests {
         let encoded = serde_json::to_string(&logs).unwrap();
         for secret in ["offline-test", "same-id", "发言", "尚未定稿"] {
             assert!(!encoded.contains(secret));
+        }
+    }
+    #[tokio::test(flavor = "current_thread")]
+    async fn cloud_session_sends_only_ids_keeps_names_and_falls_back_before_audio() {
+        for (mic, reject) in [(false, false), (false, true), (true, false)] {
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("ws://{}", server.local_addr().unwrap());
+            let feed = Arc::new(Feed::new(16000));
+            feed.append(&[12; 1280]);
+            feed.finish();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let key = id();
+            let speaker = id();
+            let path = crate::voice::index(&key);
+            crate::model::write(
+                &path,
+                &crate::voice::Voices::from([("林老师".into(), speaker.clone())]),
+            )
+            .unwrap();
+            let client = Transcriber {
+                meeting: 4,
+                endpoint: &endpoint,
+                feed,
+                key,
+                words: vec![],
+                options: LiveOptions::default(),
+                me: mic,
+                tx,
+            };
+            let serve = async {
+                for pass in 0..=usize::from(reject) {
+                    let mut socket = accept_async(server.accept().await.unwrap().0)
+                        .await
+                        .unwrap();
+                    let setup: Value =
+                        serde_json::from_slice(&socket.next().await.unwrap().unwrap().into_data())
+                            .unwrap();
+                    let request = &setup["extension"]["request"];
+                    if !mic && pass == 0 {
+                        assert_eq!(request["voiceprints"], json!([{"id":speaker}]));
+                        assert_eq!(request["ssd_mode"], 2);
+                        assert!(!request.to_string().contains("林老师"));
+                        if reject {
+                            socket.send(Message::Text(json!({"type":"session.failed","error":{"code":"permission_denied"}}).to_string())).await.unwrap();
+                            continue;
+                        }
+                    } else {
+                        assert!(request.get("voiceprints").is_none());
+                    }
+                    socket
+                        .send(Message::Text(json!({"type":"session.created"}).to_string()))
+                        .await
+                        .unwrap();
+                    let mut count = 0;
+                    while let Some(packet) = socket.next().await {
+                        let input: Value =
+                            serde_json::from_slice(&packet.unwrap().into_data()).unwrap();
+                        if input["type"] == "session.close" {
+                            break;
+                        }
+                        count += 1;
+                    }
+                    assert_eq!(count, 1);
+                    let event = json!({"type":"conversation.item.input_audio_transcription.completed","item_id":"item","extension":{"segments":[{"start_ms":0,"end_ms":80,"speaker_id":"林老师","text":"你好"}]}});
+                    socket.send(Message::Text(event.to_string())).await.unwrap();
+                    socket
+                        .send(Message::Text(json!({"type":"session.closed"}).to_string()))
+                        .await
+                        .unwrap();
+                }
+            };
+            timeout(Duration::from_secs(4), async {
+                tokio::join!(client.run(), serve)
+            })
+            .await
+            .unwrap();
+            let lines = rx
+                .try_iter()
+                .filter_map(|e| {
+                    if let Event::Line(_, l) = e {
+                        Some(l.speaker)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                lines,
+                [if mic {
+                    "我"
+                } else if reject {
+                    "说话人 1"
+                } else {
+                    "林老师"
+                }]
+            );
+            std::fs::remove_file(path).unwrap();
         }
     }
 }

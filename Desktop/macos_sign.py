@@ -79,7 +79,6 @@ def components(app):
         (version / "Autoupdate", []),
         (version / "Updater.app", []),
         (sparkle, []),
-        (frameworks / "libonnxruntime.dylib", []),
         (app, ["--entitlements", ENTITLEMENTS]),
     ]
 

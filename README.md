@@ -49,7 +49,7 @@
 
 ## 让下一场会议认得项目名，也认得熟悉的声音。
 
-把人名、产品名和缩写加入项目词典。开始记录前选中项目，实时转写会优先使用对应的热词。获得对方同意后，还可以在「词典和声纹库」中切到「声纹库」，添加单人录音，供以后在本机识别。
+把人名、产品名和缩写加入项目词典。开始记录前选中项目，实时转写会优先使用对应的热词。获得对方同意后，还可以在「词典和声纹库」中切到「声纹库」，用单人录音向火山引擎[登记声纹](Desktop/README.md#火山引擎声纹)，或直接关联已有声纹 ID。下次实时转写或导入录音时，匹配到的发言会显示姓名。
 
 ![在潮汐计划的项目词典中查看转写热词，再切换到声纹库添加声纹](docs/project-voices.gif)
 
@@ -61,7 +61,7 @@
 
 ## 在 Windows 上安装
 
-在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 ZIP，完整解压后双击 fishmeeting.exe。声纹模型和运行库随包提供，请保留在程序旁边。
+在 [Windows x64 发布页](https://github.com/Tauh8/FishMeeting/releases/latest) 下载 ZIP，完整解压后双击 fishmeeting.exe。
 
 适用于 Windows 11 x64。升级前先退出旧程序，解压到新目录，首次启动会自动读取本机旧版数据。详见[桌面版使用指南](Desktop/README.md)。
 
@@ -100,7 +100,7 @@ codesign --verify --deep --strict /Applications/FishMeeting.app && xattr -d com.
 
 在「设置 → 模型与服务」中配置豆包实时转写、录音文件识别及纪要朗读。为会中快总结、慢总结、会议助手和终稿选择 DeepSeek 或其他 OpenAI 兼容服务。在 Swift 版配过的兼容服务会自动生效，无需再次输入密钥。
 
-Mac 的会议和词典保存在 `~/FishMeeting`，声纹和密钥在 `~/Library/Application Support/FishMeeting`。Windows 数据保存在 `%LOCALAPPDATA%\FishMeeting`。个人 API 密钥以明文保存，请妥善保管[配置和备份](Desktop/README.md#数据与排查)。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
+Mac 的会议和词典保存在 `~/FishMeeting`，声纹索引和密钥在 `~/Library/Application Support/FishMeeting`。Windows 数据保存在 `%LOCALAPPDATA%\FishMeeting`。个人 API 密钥以明文保存，请妥善保管[配置和备份](Desktop/README.md#数据与排查)。获得参会者同意后再录制。云端服务会接收相应音频、文字和你允许发送的演示画面，可能产生费用。
 
 ## 更新与构建
 

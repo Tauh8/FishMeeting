@@ -160,7 +160,7 @@ impl Preferences {
         let d = models::suite(&paths.domain)?;
         let doc = models::Document::read(&d, &paths.keys(), &mut c)?;
         dictionary::read(&paths.home, &mut c)?;
-        let mut status = String::new();
+        let status = String::new();
         let mut prefs = Self {
             baseline: c.clone(),
             state: None,
@@ -174,13 +174,6 @@ impl Preferences {
                 if !backup.try_exists()? {
                     atomic_file(&backup, |w| Ok(w.write_all(b)?))?
                 }
-            }
-            let n = crate::voice::merge_legacy(
-                &paths.rust.join("voices.json"),
-                &paths.support.join("Voiceprints/redimnet2-plus-v1.json"),
-            )?;
-            if n > 0 {
-                status = format!("已单独保留 {n} 组同名声纹，请在声纹库确认")
             }
         }
         if import_personal {
@@ -211,7 +204,7 @@ impl Preferences {
             serde_json::to_value(&a)? == serde_json::to_value(&b)?,
             "复查共享设置失败"
         );
-        let voices = crate::voice::load()?.len();
+        let voices = crate::voice::load(&b.speech)?.len();
         println!(
             "name_aliases={} created_projects={}",
             crate::reminders::aliases(&b.names).count(),

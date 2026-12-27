@@ -256,6 +256,7 @@ pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Re
 pub(super) fn glyph(ui: &mut Ui, at: Pos2, symbol: &str, hint: &str, active: bool) -> bool {
     let r = Rect::from_center_size(at, Vec2::splat(29.));
     let hit = target(ui, r, ("tool", hint)).on_hover_text(hint);
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
     if hit.hovered() || active {
         tile(ui, r, 9, PALE, CLEAR);
     }

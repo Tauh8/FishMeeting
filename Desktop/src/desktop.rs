@@ -24,6 +24,8 @@ mod document;
 mod excerpt;
 #[path = "desktop/export.rs"]
 mod export_view;
+#[path = "desktop/materials.rs"]
+mod material_view;
 #[path = "desktop/meeting.rs"]
 mod meeting_view;
 #[path = "desktop/panels.rs"]
@@ -175,8 +177,8 @@ pub(super) enum Dialog {
     Setup,
     Project(Option<usize>),
     Window,
+    Materials,
     Names,
-    Model,
     Phone,
     Notice,
     Transcribe,
@@ -198,7 +200,11 @@ pub(super) struct State {
     project_filter: String,
     settings: usize,
     services: settings::Services,
-    model_draft: Config,
+    pub meeting_settings: bool,
+    pub loading_files: Option<String>,
+    pub finish_after_files: bool,
+    material_message: String,
+    dialog_focus: bool,
     pub(super) dict: dictionary::Dictionary,
     task_filter: usize,
     search_focus: bool,
@@ -221,7 +227,11 @@ impl Default for State {
             project_filter: String::new(),
             settings: 1,
             services: Default::default(),
-            model_draft: Default::default(),
+            meeting_settings: false,
+            loading_files: None,
+            finish_after_files: false,
+            material_message: String::new(),
+            dialog_focus: false,
             dict: Default::default(),
             task_filter: 0,
             search_focus: false,
@@ -275,6 +285,8 @@ impl App {
         self.status.clear();
         self.ui_state.dialog = None;
         self.reader.stop();
+        self.ui_state.meeting_settings = false;
+        self.ui_state.dict.voice_opened = false;
         self.page = page;
         self.images.clear();
         if page != Page::Library {
@@ -283,13 +295,11 @@ impl App {
         self.query.clear();
     }
     fn dialog(&mut self, d: Dialog, initial: String) {
-        if matches!(d, Dialog::Model) {
-            if self.invitation.active() {
-                self.status = "正在使用邀请配置。请在「设置 → 模型与服务」中切换。".into();
-                return;
-            }
-            self.ui_state.model_draft = self.config.for_lane("chat");
+        if matches!(d, Dialog::Window) {
+            self.last_scan = Instant::now() - Duration::from_secs(5);
         }
+        self.ui_state.material_message.clear();
+        self.ui_state.dialog_focus = true;
         self.ui_state.input = initial;
         self.ui_state.dialog = Some(d);
     }
@@ -328,7 +338,34 @@ impl App {
                     self.meeting_prompt = None;
                 }
                 if self.page == Page::Meeting {
-                    self.detail(ui, area);
+                    if self.ui_state.meeting_settings {
+                        let back = box_at(area.left() + 15., 10., 128., 36.);
+                        let hit = target(ui, back, "return-to-chat");
+                        icon(
+                            ui,
+                            back.left_center() + vec2(12., 0.),
+                            "chevron.left",
+                            14.,
+                            ACCENT,
+                        );
+                        left(
+                            ui,
+                            back.left_center() + vec2(26., 0.),
+                            "返回会议",
+                            14.,
+                            true,
+                            ACCENT,
+                        );
+                        if hit.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            self.ui_state.meeting_settings = false;
+                            self.ui_state.services.reset_editor();
+                            self.ui_state.chat.focus = true;
+                        }
+                        let y = TOP + self.notice(ui, area, TOP);
+                        self.settings_view(ui, Rect::from_min_max(pos2(area.left(), y), area.max));
+                    } else {
+                        self.detail(ui, area);
+                    }
                 } else {
                     self.top(ui, area);
                     let mut top = TOP;
@@ -699,6 +736,7 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
     let width = if long { RAIL } else { 62. };
     let r = box_at((RAIL - width) * 0.5, y, width, 60.);
     let res = target(ui, r, ("rail", title));
+    res.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     let c = if active || res.hovered() {
         ACCENT
     } else {
@@ -776,6 +814,52 @@ mod tests {
             modifiers,
         }
     }
+    #[test]
+    fn live_title_hit_area_ime_and_model_picker() {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx);
+        let mut n = Note::new("ABC", "");
+        n.active = true;
+        app.notes = vec![n];
+        app.open(0);
+        app.stop = Some(Default::default());
+        app.ui_state.assistant = true;
+        app.ui_state.dialog = None;
+        app.status.clear();
+        frame(&ctx, &mut app, vec![]);
+        click(&ctx, &mut app, 280., 28.);
+        assert!(app.ui_state.dialog.is_none());
+        click(&ctx, &mut app, 114., 28.);
+        assert!(matches!(app.ui_state.dialog, Some(Dialog::Rename)));
+        app.ui_state.dialog = None;
+        app.ui_state.chat.focus = true;
+        frame(&ctx, &mut app, vec![]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Input::Ime(egui::ImeEvent::Enabled),
+                Input::Ime(egui::ImeEvent::Preedit("pin".into())),
+            ],
+        );
+        assert_eq!(app.question, "pin");
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Input::Ime(egui::ImeEvent::Commit("拼".into())),
+                press(Key::Enter, Modifiers::NONE),
+            ],
+        );
+        assert_eq!(app.question, "拼");
+        assert!(app.ui_state.chat.error.is_none() && app.ui_state.replies.is_empty());
+        click(&ctx, &mut app, 1124., 755.);
+        assert!(ctx.memory(|m| m.is_popup_open(Id::new("assistant-models"))));
+        assert!(app.ui_state.dialog.is_none());
+        assert_eq!(app.question, "拼");
+        app.stop = None;
+    }
+
     #[test]
     fn settings_tabs_and_invite_work_at_both_window_sizes() {
         use settings::Pane;
@@ -926,7 +1010,18 @@ mod tests {
             assert!(app.page == Page::Dictionary);
             hit(&mut app, "声纹库");
             assert_eq!(app.ui_state.dict.tab, 1);
-            find(&mut app, "本机声纹库");
+            find(&mut app, "火山引擎声纹库");
+            app.config.speech = "test-live".into();
+            hit(&mut app, "＋ 添加声纹");
+            find(&mut app, "选择单人录音");
+            hit(&mut app, "录音链接");
+            find(&mut app, "HTTPS 链接");
+            hit(&mut app, "声纹 ID");
+            find(&mut app, "关联已有声纹，姓名从火山引擎读取。");
+            hit(&mut app, "取消");
+            hit(&mut app, "上传设置");
+            find(&mut app, "存储桶");
+            hit(&mut app, "取消");
             hit(&mut app, "词典");
             assert_eq!(app.ui_state.dict.tab, 0);
         }

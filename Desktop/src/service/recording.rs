@@ -5,7 +5,6 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::blocking::{Body, Response};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
     fs::File,
     io::{self, Cursor, Read},
     path::Path,
@@ -69,7 +68,7 @@ fn body(path: &Path, ext: &str, options: &Value) -> Result<(impl Read + Send + '
     ))
 }
 
-fn lines(v: &Value, speakers: bool) -> Result<Vec<Line>> {
+fn lines(v: &Value, speakers: bool, voices: crate::voice::Voices) -> Result<Vec<Line>> {
     let mut rows = v["result"]["utterances"]
         .as_array()
         .context("转写结果缺少语句时间")?
@@ -88,7 +87,9 @@ fn lines(v: &Value, speakers: bool) -> Result<Vec<Line>> {
             if text.is_empty() || start < 0. || end < start {
                 return None;
             }
-            let speaker = crate::audio::speaker_id(&u["additions"]["speaker"]).unwrap_or_default();
+            let speaker = crate::audio::turn_speaker(&u["additions"])
+                .or_else(|| crate::audio::turn_speaker(u))
+                .unwrap_or_default();
             Some(Line {
                 words: Default::default(),
                 id: id(),
@@ -100,16 +101,13 @@ fn lines(v: &Value, speakers: bool) -> Result<Vec<Line>> {
         })
         .collect::<Vec<_>>();
     rows.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let mut labels = HashMap::new();
+    let mut labels = crate::voice::LiveSpeakers::new(voices);
+    let mut channel = crate::voice::Channel::default();
     for row in &mut rows {
-        let number = labels.len() + 1;
-        row.speaker = if !speakers || row.speaker.is_empty() {
-            "其他人".into()
+        row.speaker = if speakers {
+            labels.assign(&row.speaker, &mut channel)
         } else {
-            labels
-                .entry(std::mem::take(&mut row.speaker))
-                .or_insert_with(|| format!("说话人 {number}"))
-                .clone()
+            "其他人".into()
         };
     }
     ensure!(
@@ -167,7 +165,13 @@ fn state(r: &Response, query: bool) -> Result<Status> {
 
 fn recognize(path: &Path, ext: &str, c: &Config, project: &str) -> Result<Vec<Line>> {
     let options = &c.file_asr;
-    let request_options = options.request(&c.terms(project));
+    let mut request_options = options.request(&c.terms(project));
+    let voices = if options.text.speakers {
+        crate::voice::load(&c.speech)?
+    } else {
+        Default::default()
+    };
+    crate::voice::configure(&mut request_options, &voices, false);
     let (data, len) = body(path, ext, &request_options)?;
     let api = client()?;
     let req = id();
@@ -219,7 +223,7 @@ fn recognize(path: &Path, ext: &str, c: &Config, project: &str) -> Result<Vec<Li
                 Status::Complete => {
                     if let Ok(v) = r.json::<Value>() {
                         if v["result"]["utterances"].is_array() {
-                            return lines(&v, options.text.speakers);
+                            return lines(&v, options.text.speakers, voices);
                         }
                     }
                 }
@@ -272,7 +276,7 @@ mod tests {
             {"text":"空白","start_time":-1,"end_time":500},
             {"text":" ","start_time":0,"end_time":2}
         ]}});
-        let result = lines(&v, true).unwrap();
+        let result = lines(&v, true, Default::default()).unwrap();
         assert_eq!(result[1].text, "第一 位");
         assert_eq!(result[2].text, "第二位");
         assert_eq!(
@@ -282,10 +286,28 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["其他人", "说话人 1", "说话人 2", "说话人 1", "其他人"]
         );
-        assert!(lines(&v, false)
+        assert!(lines(&v, false, Default::default())
             .unwrap()
             .iter()
             .all(|l| l.speaker == "其他人"));
+    }
+    #[test]
+    fn file_recognition_preserves_registered_names_and_maps_unknowns() {
+        let id = crate::model::id();
+        let input = json!({"result":{"utterances":[
+            {"text":"a","start_time":0,"end_time":500,"additions":{"speaker_id":"林老师"}},
+            {"text":"b","start_time":500,"end_time":1500,"additions":{"speaker":10}},
+            {"text":"c","start_time":1500,"end_time":2500,"speaker_id":id}]}});
+        let rows = lines(
+            &input,
+            true,
+            crate::voice::Voices::from([("林老师".into(), id)]),
+        )
+        .unwrap();
+        assert_eq!(
+            rows.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(),
+            ["林老师", "说话人 1", "林老师"]
+        );
     }
     #[test]
     fn only_status_queries_retry_and_auth_errors_stop() {

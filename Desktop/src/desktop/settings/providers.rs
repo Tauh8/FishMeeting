@@ -633,6 +633,11 @@ impl App {
                         }
                     }
                     ui.separator();
+                    let initial = (
+                        edit.item.name.clone(),
+                        edit.item.base.clone(),
+                        edit.item.key.clone(),
+                    );
                     setting(
                         ui,
                         "服务商名称",
@@ -642,6 +647,12 @@ impl App {
                     );
                     address(ui, &mut edit.item.base, &mut edit.item.key);
                     setting(ui, "API Key", &mut edit.item.key, true, "输入服务商密钥");
+                    if initial.0 != edit.item.name
+                        || initial.1 != edit.item.base
+                        || initial.2 != edit.item.key
+                    {
+                        edit.message.clear();
+                    }
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(label("可用模型", 14., true, INK));

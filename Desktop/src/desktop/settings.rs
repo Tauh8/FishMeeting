@@ -240,7 +240,6 @@ impl App {
                             self.busy || self.stopping || self.stop.is_some(),
                         );
                         if previously != self.invitation.active() {
-                            self.ui_state.model_draft = Config::default();
                             self.ui_state.services.reset_editor();
                             self.ui_state.services.pane = Pane::Invite;
                             self.status = if previously {

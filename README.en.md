@@ -49,9 +49,9 @@ In the transcript, select the speaker label, enter a name and apply it to every 
 
 ## Remember the project vocabulary and familiar voices
 
-Add names, products and acronyms to a project dictionary. Pick that project before recording to prioritize those terms in live transcription. With consent, switch to the voice library to register a single-speaker sample for future recognition on this device.
+Add names, products and acronyms to a project dictionary. Pick that project before recording to prioritize those terms in live transcription. With consent, register a single-speaker sample with Volcengine or link an existing voiceprint ID. Live transcription and imported recordings show the names of matched speakers.
 
-![Review project terms and switch to the local voice library](docs/project-voices.gif)
+![Review project terms and switch to the voice library](docs/project-voices.gif)
 
 ## Use one model for all four tasks or choose them individually
 
@@ -61,7 +61,7 @@ The new welcome screen lets you enter an invitation code, configure your own pro
 
 ## Install on Windows
 
-Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/latest). Extract the entire folder and open fishmeeting.exe. Keep the bundled voice model and DLLs next to the executable.
+Download the ZIP from the [Windows x64 release](https://github.com/Tauh8/FishMeeting/releases/latest). Extract the entire folder and open fishmeeting.exe.
 
 Requires Windows 11 x64. Quit the older version before upgrading. Extract to a fresh directory and open the app to import existing data.
 
@@ -73,12 +73,17 @@ Requires an Apple silicon Mac running macOS 15 or later. Standard installation r
 2. Open the disk image and drag FishMeeting into **Applications**.
 3. Wait for the copy to finish, eject the disk image, then open FishMeeting from **Applications** in Finder.
 
-**If macOS cannot verify the developer**
-
-This build lacks Apple Developer ID signing and notarization. Only proceed if you have confirmed the source and trust this download. Dismiss the alert, go to **System Settings → Privacy & Security**, scroll to **Security** and choose **Open Anyway** next to FishMeeting. Authenticate if prompted, then click **Open**. The option is available for one hour after you try to open the app. [See Apple’s illustrated instructions](https://support.apple.com/en-us/102445).
+For notarized downloads, choose **Open** if prompted on first launch.
 
 <details>
-<summary>If macOS says “FishMeeting is damaged and can’t be opened”</summary>
+<summary>Older builds and local previews with an unverified developer alert</summary>
+
+Older builds and local previews may lack Developer ID signing or notarization. Only proceed if you have confirmed the source and trust this download. Dismiss the alert, go to **System Settings → Privacy & Security**, scroll to **Security** and choose **Open Anyway** next to FishMeeting. Authenticate if prompted, then click **Open**. The option is available for one hour after you try to open the app. [See Apple’s illustrated instructions](https://support.apple.com/en-us/102445).
+
+</details>
+
+<details>
+<summary>For older, unnotarized builds, if macOS says “FishMeeting is damaged and can’t be opened”</summary>
 
 Download a fresh copy from the official release and reinstall it first. If the message persists, type `shasum -a 256` and a space in Terminal, drag in the DMG and press Return. Compare the result with `SHA256SUMS` from that release. Do not run the command below if the checksum differs or macOS explicitly reports malware.
 
@@ -96,7 +101,7 @@ Open FishMeeting again from Applications. `No such xattr` means the attribute is
 
 In Settings, configure Doubao speech recognition and synthesis and choose DeepSeek or any OpenAI-compatible chat endpoint for live updates, questions and minutes. If you already set these up in the Swift app, the Mac app picks them up automatically.
 
-On Mac, meetings and dictionaries live in `~/FishMeeting`. Voice profiles and credentials live in `~/Library/Application Support/FishMeeting`. Windows stores data in `%LOCALAPPDATA%\FishMeeting`. Keep plaintext API keys and settings backups private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
+On Mac, meetings and dictionaries live in `~/FishMeeting`. Local voiceprint IDs, names and credentials live in `~/Library/Application Support/FishMeeting`. Windows stores data in `%LOCALAPPDATA%\FishMeeting`. Keep plaintext API keys and settings backups private. Get consent before recording. Cloud services receive the audio, text and optional screenshots needed for the features you enable and may charge for usage.
 
 ## Updates and builds
 

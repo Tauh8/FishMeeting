@@ -14,6 +14,8 @@ pub(crate) struct Chat {
     pub(super) highlight: Option<(String, Instant)>,
     composing: bool,
     search: String,
+    model_filter: String,
+    pub(super) open_models: bool,
     copied: Option<(usize, Instant)>,
 }
 impl Chat {
@@ -46,6 +48,9 @@ enum Action {
     Attach(usize),
     Conversation(usize),
     Settings,
+    Materials,
+    Model(providers::Route),
+    Error(String),
 }
 impl App {
     pub(super) fn assistant_panel(&mut self, ui: &mut Ui, r: Rect) {
@@ -199,6 +204,12 @@ impl App {
                     hit
                 });
             }
+            // egui represents the IME marked range with its text selection.
+            // Only hide the highlight while composing, preserving replacement
+            // and actual mouse/keyboard selections after commit.
+            if chat.composing {
+                edit.visuals_mut().selection.bg_fill = Color32::TRANSPARENT;
+            }
             egui::ScrollArea::vertical()
                 .id_salt("compose-scroll")
                 .auto_shrink([false, false])
@@ -312,8 +323,19 @@ impl App {
                 );
                 margin += 34.;
             }
+            let materials_at = pos2(x + margin + 9., foot);
+            if glyph(
+                ui,
+                materials_at,
+                "plus",
+                "添加会议材料",
+                !n.materials.is_empty(),
+            ) {
+                do_next = Some(Action::Materials);
+            }
+            margin += 32.;
             let model = box_at(x + margin, foot - 16., w - margin - 52., 32.);
-            let ready = !self.question.trim().is_empty();
+            let ready = !chat.composing && !self.question.trim().is_empty();
             let model_name = if let Some(route) = self.config.route("chat") {
                 route.model.as_str()
             } else if self.config.key.trim().is_empty() {
@@ -322,7 +344,7 @@ impl App {
                 &self.config.model
             };
             let model_hit =
-                target(ui, model, "chat-model").on_hover_text(format!("{} · 模型设置", model_name));
+                target(ui, model, "chat-model").on_hover_text(format!("{} · 切换模型", model_name));
             let name_w = ui
                 .painter()
                 .layout_no_wrap(model_name.into(), font(12., false), MUTED)
@@ -340,13 +362,162 @@ impl App {
             icon(
                 ui,
                 model.right_center() - vec2(6., 0.),
-                "slider.horizontal.3",
+                "chevron.down",
                 12.,
                 MUTED,
             );
-            if model_hit.clicked() {
-                do_next = Some(Action::Settings);
+            let menu = Id::new("assistant-models");
+            model_hit.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    format!("切换模型 {model_name}"),
+                )
+            });
+            if std::mem::take(&mut chat.open_models) {
+                chat.model_filter.clear();
+                ui.memory_mut(|m| m.open_popup(menu));
+            } else if model_hit.clicked() {
+                chat.model_filter.clear();
+                ui.memory_mut(|m| m.toggle_popup(menu));
             }
+            egui::popup_above_or_below_widget(
+                ui,
+                menu,
+                &model_hit,
+                egui::AboveOrBelow::Above,
+                egui::PopupCloseBehavior::CloseOnClickOutside,
+                |ui| {
+                    ui.set_width(278.);
+                    ui.spacing_mut().item_spacing = vec2(5., 5.);
+                    let mut choices = Vec::new();
+                    let current = self.config.for_lane("chat");
+                    if !self.invitation.active() {
+                        for source in self
+                            .preferences
+                            .connections()
+                            .iter()
+                            .filter(|s| !s.key.trim().is_empty())
+                        {
+                            for name in &source.models {
+                                let r = source.route(name);
+                                if !choices.iter().any(|(_, v)| v == &r) {
+                                    choices.push((source.name.clone(), r));
+                                }
+                            }
+                        }
+                    }
+                    for lane in ["chat", "minutes", "fast", "slow"] {
+                        let c = self.config.for_lane(lane);
+                        let r = providers::Route {
+                            base: c.base,
+                            key: c.key,
+                            model: c.model,
+                        };
+                        if !r.key.is_empty()
+                            && !r.model.is_empty()
+                            && !choices.iter().any(|(_, v)| v == &r)
+                        {
+                            choices.push((String::new(), r));
+                        }
+                    }
+                    choices.sort_by_key(|(_, r)| {
+                        !(r.base == current.base
+                            && r.key == current.key
+                            && r.model == current.model)
+                    });
+                    if choices.len() > 6 {
+                        ui.add(
+                            TextEdit::singleline(&mut chat.model_filter)
+                                .hint_text("搜索模型")
+                                .margin(6.)
+                                .desired_width(f32::INFINITY),
+                        );
+                    }
+                    let q = chat.model_filter.trim().to_lowercase();
+                    egui::ScrollArea::vertical()
+                        .max_height(208.)
+                        .show(ui, |ui| {
+                            let mut shown = 0;
+                            for (name, route) in choices {
+                                let mut text = route.model.clone();
+                                if !name.is_empty()
+                                    && !text.to_lowercase().starts_with(&name.to_lowercase())
+                                {
+                                    text.push_str(&format!("   ·   {name}"));
+                                }
+                                if !text.to_lowercase().contains(&q) {
+                                    continue;
+                                }
+                                shown += 1;
+                                let on = route.model == current.model
+                                    && route.key == current.key
+                                    && route.base == current.base;
+                                let (r, hit) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 34.),
+                                    egui::Sense::click(),
+                                );
+                                hit.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text)
+                                });
+                                if on || hit.hovered() {
+                                    tile(ui, r, 7, if on { PALE } else { HOVER }, CLEAR);
+                                }
+                                clipped(
+                                    ui,
+                                    box_at(r.left() + 9., r.top(), r.width() - 40., 34.),
+                                    &text,
+                                    13.,
+                                    on,
+                                    if on { ACCENT } else { INK },
+                                );
+                                if on {
+                                    icon(
+                                        ui,
+                                        r.right_center() - vec2(16., 0.),
+                                        "checkmark",
+                                        14.,
+                                        ACCENT,
+                                    );
+                                }
+                                if hit
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(text)
+                                    .clicked()
+                                {
+                                    if !on {
+                                        do_next = Some(Action::Model(route));
+                                    }
+                                    ui.close_menu();
+                                }
+                            }
+                            if shown == 0 {
+                                ui.label(label(
+                                    if q.is_empty() {
+                                        "尚未配置模型"
+                                    } else {
+                                        "没有匹配的模型"
+                                    },
+                                    13.,
+                                    false,
+                                    MUTED,
+                                ));
+                            }
+                        });
+                    ui.separator();
+                    if ui
+                        .link(if self.invitation.active() {
+                            "管理邀请配置"
+                        } else {
+                            "＋ 配置新模型"
+                        })
+                        .clicked()
+                    {
+                        do_next = Some(Action::Settings);
+                        ui.close_menu();
+                    }
+                },
+            );
             let control = target(
                 ui,
                 Rect::from_center_size(send_at, Vec2::splat(34.)),
@@ -387,6 +558,43 @@ impl App {
                 }));
             }
             bottom = input.top() - 13.;
+            if !n.materials.is_empty() {
+                let warning = materials::warning(&self.config.for_lane("chat"), &n.materials);
+                let title = if warning.is_some() {
+                    "模型不支持部分材料 · 切换模型".to_string()
+                } else {
+                    format!(
+                        "本场材料  {}  ·  {}",
+                        n.materials.len(),
+                        n.materials[0].name
+                    )
+                };
+                let bar = box_at(x + 4., bottom - 22., w - 8., 22.);
+                clipped(
+                    ui,
+                    bar,
+                    &title,
+                    12.,
+                    true,
+                    if warning.is_some() {
+                        Color32::from_rgb(155, 82, 0)
+                    } else {
+                        ACCENT
+                    },
+                );
+                let blocked = warning.is_some();
+                if target(ui, bar, "attached")
+                    .on_hover_text(warning.unwrap_or("管理会议材料".into()))
+                    .clicked()
+                {
+                    if blocked {
+                        chat.open_models = true;
+                    } else {
+                        do_next = Some(Action::Materials);
+                    }
+                }
+                bottom -= 28.;
+            }
         }
         if chat.picker {
             let search = box_at(x, top, w, 34.);
@@ -494,7 +702,7 @@ impl App {
                     ui.push_id(("pair", i), |ui| {
                         bubble(ui, &pair[0]);
                         if let Some(v) = pair.get(1) {
-                            answer(ui, v, n, &mut do_next);
+                            answer(ui, v, n, &mut do_next, &mut self.ui_state.excerpt);
                             let (row, _) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 29.),
                                 egui::Sense::hover(),
@@ -546,7 +754,9 @@ impl App {
                             ui.label(label("正在查阅本场发言…", 13.5, false, MUTED));
                         });
                     } else {
-                        answer(ui, &v.answer, n, &mut do_next);
+                        ui.push_id("streaming-reply", |ui| {
+                            answer(ui, &v.answer, n, &mut do_next, &mut self.ui_state.excerpt)
+                        });
                     }
                 }
                 if let Some((q, error)) = &chat.error {
@@ -559,6 +769,9 @@ impl App {
                             }
                         } else if ui.button("重新发送").clicked() {
                             do_next = Some(Action::Send(q.clone()));
+                        }
+                        if error != "已停止回答" && ui.link("查看详情").clicked() {
+                            do_next = Some(Action::Error(error.clone()));
                         }
                         if ui.button("编辑问题").clicked() {
                             self.question = q.clone();
@@ -604,8 +817,24 @@ impl App {
                     self.tab = 1;
                     chat.jump = Some(id);
                 }
+                Action::Error(e) => self.dialog(Dialog::Notice, format!("会议助手 · {e}")),
+                Action::Materials => self.dialog(Dialog::Materials, String::new()),
                 Action::Settings => {
-                    self.dialog(Dialog::Model, String::new());
+                    self.ui_state.services.reset_editor();
+                    self.ui_state.services.pane = if self.invitation.active() {
+                        settings::Pane::Invite
+                    } else {
+                        settings::Pane::Providers
+                    };
+                    self.ui_state.settings = 1;
+                    self.ui_state.meeting_settings = true;
+                    self.player = None;
+                    self.ui_state.excerpt = None;
+                }
+                Action::Model(route) => {
+                    self.config.routes.insert("chat".into(), route);
+                    self.save_config(false);
+                    self.ui_state.chat.focus = true;
                 }
                 Action::Send(q) => {
                     let typed = self.question.trim();
@@ -814,101 +1043,161 @@ fn seconds(s: &str) -> Option<u64> {
     (m < 60 && s < 60).then_some(h * 3600 + m * 60 + s)
 }
 
-// Only make timestamps clickable when a corresponding transcript line actually exists.
-fn extract_refs(v: &str, n: &Note) -> (String, Vec<usize>) {
-    let mut s = v;
-    let mut plain = String::new();
-    let mut refs = Vec::new();
-    while let Some((pre, tail)) = s.split_once('[') {
-        plain.push_str(pre);
-        if let Some((stamp_text, rest)) = tail.split_once(']') {
-            if let Some(t) = seconds(stamp_text) {
-                if let Some(i) = n.lines.iter().position(|l| l.start as u64 == t) {
-                    if !refs.contains(&i) {
-                        refs.push(i);
-                    }
-                    s = rest;
-                    continue;
-                }
-            }
+// Retain the exact place where the model cited a turn. An invalid timestamp is
+// ordinary text, never a link to an unrelated nearby speaker.
+fn inline_refs<'a>(s: &'a str, n: &Note) -> Vec<(&'a str, Vec<usize>)> {
+    static TIME: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\[([0-9]{2}:[0-9]{2}:[0-9]{2})\]").unwrap()
+    });
+    let mut parts: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut last = 0;
+    let mut seen = std::collections::HashSet::new();
+    for m in TIME.captures_iter(s) {
+        let Some(t) = seconds(&m[1]) else { continue };
+        let i = n.lines.partition_point(|l| (l.start as u64) < t);
+        if !n.lines.get(i).is_some_and(|l| l.start as u64 == t) {
+            continue;
         }
-        plain.push('[');
-        s = tail;
+        let token = m.get(0).unwrap();
+        let before = &s[last..token.start()];
+        // A claim may cite several adjacent turns. Keep a single marker,
+        // with all distinct turns in their original order inside the bubble.
+        if !parts.is_empty()
+            && before
+                .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、'))
+                .is_empty()
+        {
+            if seen.insert(i) {
+                parts.last_mut().unwrap().1.push(i);
+            }
+        } else {
+            seen.clear();
+            seen.insert(i);
+            parts.push((before, vec![i]));
+        }
+        last = token.end();
     }
-    plain.push_str(s);
-    (plain, refs)
+    parts.push((&s[last..], vec![]));
+    parts
 }
 
-fn answer(ui: &mut Ui, v: &str, n: &Note, out: &mut Option<Action>) {
-    let (plain, refs) = extract_refs(v, n);
-    for raw in plain.lines() {
-        let mut job = egui::text::LayoutJob::default();
+fn answer(
+    ui: &mut Ui,
+    v: &str,
+    n: &Note,
+    out: &mut Option<Action>,
+    excerpt: &mut Option<excerpt::Excerpt>,
+) {
+    let mut numbers = HashMap::new();
+    for (row, raw) in v.lines().enumerate() {
         let mut s = raw.trim();
         if s.is_empty() {
             ui.add_space(1.);
             continue;
         }
-        let heading = s.starts_with("# ");
-        if heading || s.starts_with("##") {
+        let heading = s.starts_with("# ") || s.starts_with("##");
+        if heading {
             s = s.trim_start_matches('#').trim_start();
         }
         let bullet = s.strip_prefix("- ").or_else(|| s.strip_prefix("* "));
-        if let Some(t) = bullet {
-            s = t;
-        }
-        for (k, part) in s.split("**").enumerate() {
-            let bold = heading || raw.starts_with("##") || k % 2 == 1;
-            let mut f = egui::TextFormat::simple(font(if heading { 16. } else { 14.5 }, bold), INK);
-            f.line_height = Some(22.);
-            job.append(part, 0., f);
-        }
-        let body = egui::Label::new(job).wrap().selectable(true);
-        if bullet.is_some() {
-            ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(8., 22.), egui::Sense::hover());
-                ui.painter().circle_filled(r.center(), 2.5, ACCENT);
-                ui.add(body);
-            });
-        } else {
-            ui.add(body);
-        }
-    }
-    if !refs.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6., 5.);
-            for idx in refs {
-                let l = &n.lines[idx];
-                let (cell, _) = ui.allocate_exact_size(vec2(86., 25.), egui::Sense::hover());
-                let hit = target(ui, cell, ("source", idx)).on_hover_text(format!(
-                    "{}   {}\n{}",
-                    n.speaker(&l.speaker),
-                    stamp(l.start),
-                    l.text
-                ));
-                tile(ui, cell, 6, if hit.hovered() { TINT } else { WHITE }, CLEAR);
-                icon(
-                    ui,
-                    cell.left_center() + vec2(14., 0.),
-                    "waveform",
-                    11.,
-                    ACCENT,
+        let mut job = egui::text::LayoutJob::default();
+        let mut hits = vec![];
+        let mut strong = false;
+        for (part, cite) in inline_refs(bullet.unwrap_or(s), n) {
+            for (k, t) in part.split("**").enumerate() {
+                if k > 0 {
+                    strong = !strong;
+                }
+                let mut format = egui::TextFormat::simple(
+                    font(if heading { 16. } else { 14.5 }, strong || heading),
+                    INK,
                 );
-                left(
-                    ui,
-                    cell.left_center() + vec2(25., 0.),
-                    &stamp(l.start),
-                    11.5,
-                    true,
-                    ACCENT,
-                );
-                if hit.clicked() {
-                    *out = Some(Action::Locate(l.id.clone()));
+                format.line_height = Some(23.);
+                if !t.is_empty() {
+                    job.append(t, 0., format);
                 }
             }
+            if !cite.is_empty() {
+                let next = numbers.len() + 1;
+                let label = numbers.entry(cite.clone()).or_insert(next);
+                let at = job.text.chars().count() + 1;
+                let marker = format!("\u{a0}{label}\u{a0}");
+                // The badge is painted below. Reserve its width without leaving
+                // a second number behind when the citation moves to a new row.
+                let mut format = egui::TextFormat::simple(font(11.5, true), CLEAR);
+                format.line_height = Some(23.);
+                format.valign = Align::Center;
+                hits.push((at, cite, marker.chars().count() - 2, *label));
+                job.append(&marker, 2., format);
+            }
+        }
+        if job.text.is_empty() {
+            continue;
+        }
+        ui.push_id(row, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                if bullet.is_some() {
+                    let (r, _) = ui.allocate_exact_size(vec2(8., 22.), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 2.5, ACCENT);
+                }
+                job.wrap.max_width = ui.available_width().max(40.);
+                let galley = ui.fonts(|f| f.layout_job(job));
+                let text = ui.add(egui::Label::new(galley.clone()).selectable(true));
+                if !ui.is_rect_visible(text.rect) {
+                    return;
+                }
+                for (at, sources, len, number) in hits {
+                    let a = galley
+                        .pos_from_ccursor(egui::text::CCursor {
+                            index: at,
+                            prefer_next_row: true,
+                        })
+                        .center();
+                    let b = galley
+                        .pos_from_ccursor(egui::text::CCursor::new(at + len))
+                        .center();
+                    let width = if a.y == b.y {
+                        (b.x - a.x).max(7.)
+                    } else {
+                        len as f32 * 7.
+                    };
+                    let mid = text.rect.min
+                        + vec2(
+                            (a.x + width * 0.5).min(text.rect.width() - width * 0.5),
+                            a.y,
+                        );
+                    let r = Rect::from_center_size(mid, vec2(width + 8., 20.));
+                    if !ui.is_rect_visible(r) {
+                        continue;
+                    }
+                    let source = &n.lines[sources[0]];
+                    let hit = target(ui, r, ("cite", at, &source.id));
+                    hit.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            format!("回听原话 {} · {} 段", stamp(source.start), sources.len()),
+                        )
+                    });
+                    tile(
+                        ui,
+                        Rect::from_center_size(mid, vec2(r.width(), 16.)),
+                        6,
+                        if hit.hovered() { TINT } else { PALE },
+                        CLEAR,
+                    );
+                    center(ui, mid, &number.to_string(), 11.5, true, ACCENT);
+                    if hit.secondary_clicked() {
+                        *out = Some(Action::Locate(source.id.clone()));
+                    } else {
+                        excerpt::citation(hit, n, &sources, excerpt);
+                    }
+                }
+            });
         });
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,8 +1225,19 @@ mod tests {
             start: 2.7,
             end: 3.5,
         });
-        let (v, refs) = extract_refs("问好[00:00:02][00:00:02]。未找到[01:05:49][链接]", &n);
-        assert_eq!(v, "问好。未找到[01:05:49][链接]");
-        assert_eq!(refs, [0]);
+        let mut next = n.lines[0].clone();
+        next.id = id();
+        next.start = 4.;
+        next.end = 6.;
+        n.lines.push(next);
+        assert_eq!(
+            inline_refs("甲[00:00:02] [00:00:04]、[00:00:02]。乙[00:00:04]。", &n),
+            [("甲", vec![0, 1]), ("。乙", vec![1]), ("。", vec![])]
+        );
+        let refs = inline_refs("问好[00:00:02][00:00:02]。未找到[01:05:49][链接]", &n);
+        assert_eq!(
+            refs,
+            [("问好", vec![0]), ("。未找到[01:05:49][链接]", vec![])]
+        );
     }
 }

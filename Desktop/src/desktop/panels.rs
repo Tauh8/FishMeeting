@@ -194,9 +194,10 @@ impl App {
                         match kind {
                             Dialog::Setup => "欢迎使用 FishMeeting",
                             Dialog::Notice => "异常详情",
-                            Dialog::Model => "模型与服务",
                             Dialog::Names => "点名提醒",
                             Dialog::Window => "选择会议窗口",
+                            Dialog::Materials => "会议材料",
+                            Dialog::Project(None) if self.page == Page::Library => "新建项目",
                             Dialog::Project(_) => "选择项目",
                             Dialog::Phone => "连接 iPhone",
                             Dialog::Transcribe => "转写本场录音",
@@ -223,7 +224,11 @@ impl App {
                                 settings::Pane::Invite,
                                 Art::Invite,
                                 "输入邀请码",
-                                "使用邀请人共享的模型和语音服务",
+                                if self.invitation.needs_profile() {
+                                    "载入邀请文件 profile.fm，再输入邀请码"
+                                } else {
+                                    "使用邀请人共享的模型和语音服务"
+                                },
                             ),
                             (
                                 settings::Pane::Providers,
@@ -237,6 +242,9 @@ impl App {
                                 egui::Sense::hover(),
                             );
                             let response = target(ui, r, ("setup", pane));
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                            });
                             let hot = response.hovered() || response.has_focus();
                             tile(
                                 ui,
@@ -269,6 +277,15 @@ impl App {
                                 .selectable(true)
                                 .wrap(),
                         );
+                        if self.ui_state.input.starts_with("会议助手 ·")
+                            || self.ui_state.input.contains("纪要生成失败")
+                            || self.ui_state.input.contains("话题")
+                        {
+                            let path = root().join("Diagnostics").join("model-events.jsonl");
+                            if path.is_file() && ui.link("显示模型日志文件").clicked() {
+                                let _ = crate::platform::reveal(&path);
+                            }
+                        }
                         if self.ui_state.input.starts_with("豆包实时转写") {
                             let path = root().join("Diagnostics").join("realtime-asr.jsonl");
                             if path.is_file() && ui.link("显示转写日志文件").clicked() {
@@ -277,15 +294,23 @@ impl App {
                         }
                     }
                     Dialog::Project(idx) => {
+                        let creating = idx.is_none() && self.page == Page::Library;
                         let projects = self.projects();
                         let mut choice = None;
                         ui.horizontal(|ui| {
                             let edit = ui.add(
                                 TextEdit::singleline(&mut self.ui_state.input)
                                     .margin(9.)
-                                    .hint_text("搜索或输入新项目名称")
+                                    .hint_text(if creating {
+                                        "项目名称"
+                                    } else {
+                                        "搜索或输入新项目名称"
+                                    })
                                     .desired_width(274.),
                             );
+                            if std::mem::take(&mut self.ui_state.dialog_focus) {
+                                edit.request_focus();
+                            }
                             let value = self.ui_state.input.trim();
                             let exists = projects.iter().any(|name| name == value);
                             if (ui
@@ -308,6 +333,9 @@ impl App {
                         egui::ScrollArea::vertical()
                             .max_height(260.)
                             .show(ui, |ui| {
+                                if creating {
+                                    return;
+                                }
                                 if self.ui_state.input.is_empty() && ui.button("不归档").clicked()
                                 {
                                     choice = Some(String::new());
@@ -364,6 +392,7 @@ impl App {
                             close = true;
                         }
                     }
+                    Dialog::Materials => close |= self.materials_panel(ui),
                     Dialog::Window => {
                         ui.add(
                             TextEdit::singleline(&mut self.ui_state.input)
@@ -371,13 +400,27 @@ impl App {
                                 .hint_text("搜索应用或窗口")
                                 .desired_width(f32::INFINITY),
                         );
+                        let selected = self
+                            .capture
+                            .as_ref()
+                            .map(|c| &c.window)
+                            .or(self.window.as_ref())
+                            .map(|w| (w.pid, w.handle));
                         if ui
-                            .selectable_label(self.window.is_none(), "不截图")
+                            .selectable_label(
+                                selected.is_none(),
+                                if self.stop.is_some() {
+                                    "停止采集画面"
+                                } else {
+                                    "不截图"
+                                },
+                            )
                             .clicked()
                         {
-                            self.window = None;
+                            self.choose_window(None);
                             close = true;
                         }
+                        let mut pick = None;
                         egui::ScrollArea::vertical()
                             .max_height(310.)
                             .show(ui, |ui| {
@@ -389,39 +432,25 @@ impl App {
                                         .to_lowercase()
                                         .contains(&self.ui_state.input.to_lowercase())
                                 }) {
+                                    let text = if w.hidden {
+                                        format!("后台  ·  {}", w.title)
+                                    } else {
+                                        w.title.clone()
+                                    };
+                                    let row = egui::Button::new(text)
+                                        .selected(selected == Some((w.pid, w.handle)))
+                                        .truncate();
                                     if ui
-                                        .selectable_label(
-                                            self.window
-                                                .as_ref()
-                                                .is_some_and(|a| a.handle == w.handle),
-                                            &w.title,
-                                        )
+                                        .add_sized([ui.available_width() - 5., 32.], row)
+                                        .on_hover_text(&w.title)
                                         .clicked()
                                     {
-                                        self.window = Some(w.clone());
-                                        close = true;
+                                        pick = Some(w.clone());
                                     }
                                 }
                             });
-                    }
-                    Dialog::Model => {
-                        let draft = &mut self.ui_state.model_draft;
-                        address(ui, &mut draft.base, &mut draft.key);
-                        setting(ui, "模型名称", &mut draft.model, false, "输入模型 ID");
-                        setting(ui, "模型 API Key", &mut draft.key, true, "输入模型密钥");
-                        if !self.ui_state.input.is_empty() {
-                            ui.colored_label(MUTED, &self.ui_state.input);
-                        }
-                        if ui.add(primary("保存设置")).clicked() {
-                            self.config.routes.insert(
-                                "chat".into(),
-                                providers::Route {
-                                    base: draft.base.clone(),
-                                    model: draft.model.clone(),
-                                    key: draft.key.clone(),
-                                },
-                            );
-                            self.save_config(false);
+                        if let Some(w) = pick {
+                            self.choose_window(Some(w));
                             close = true;
                         }
                     }

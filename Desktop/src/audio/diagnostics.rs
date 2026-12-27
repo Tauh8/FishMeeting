@@ -21,6 +21,9 @@ const CURRENT: &str = "realtime-asr.jsonl";
 const PREVIOUS: &str = "realtime-asr.1.jsonl";
 
 fn append(dir: &Path, line: &[u8], limit: u64) -> io::Result<()> {
+    append_named(dir, line, limit, CURRENT, PREVIOUS)
+}
+fn append_named(dir: &Path, line: &[u8], limit: u64, current: &str, prev: &str) -> io::Result<()> {
     #[cfg(unix)]
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if line.len() as u64 > limit {
@@ -33,13 +36,13 @@ fn append(dir: &Path, line: &[u8], limit: u64) -> io::Result<()> {
     if !dir.symlink_metadata()?.is_dir() {
         return Ok(());
     }
-    let path = dir.join(CURRENT);
+    let path = dir.join(current);
     if let Ok(meta) = path.symlink_metadata() {
         if !meta.is_file() {
             return Ok(());
         }
         if meta.len().saturating_add(line.len() as u64) > limit {
-            let previous = dir.join(PREVIOUS);
+            let previous = dir.join(prev);
             if let Err(e) = fs::remove_file(&previous) {
                 if e.kind() != io::ErrorKind::NotFound {
                     return Err(e);
@@ -61,21 +64,44 @@ fn append(dir: &Path, line: &[u8], limit: u64) -> io::Result<()> {
 // A single worker serializes both tracks. Dropping diagnostics under I/O
 // pressure is preferable to delaying an audio packet or a provider reply.
 fn enqueue(line: Vec<u8>) {
-    static WRITER: OnceLock<Option<SyncSender<Vec<u8>>>> = OnceLock::new();
+    queue(line, false)
+}
+pub(crate) fn model_event(
+    stage: &'static str,
+    attempt: u8,
+    reason: &'static str,
+    code: Option<u16>,
+) {
+    let event = serde_json::json!({"time":now(),"stage":stage,"attempt":attempt,"reason":reason,"status":code});
+    queue(format!("{event}\n").into_bytes(), true);
+}
+fn queue(line: Vec<u8>, model: bool) {
+    type Entry = (Vec<u8>, bool);
+    static WRITER: OnceLock<Option<SyncSender<Entry>>> = OnceLock::new();
     if let Some(out) = WRITER.get_or_init(|| {
-        let (tx, rx) = sync_channel::<Vec<u8>>(128);
+        let (tx, rx) = sync_channel::<Entry>(128);
         std::thread::Builder::new()
             .name("asr-ledger".into())
             .spawn(move || {
                 let dir = root().join("Diagnostics");
-                for next in rx {
-                    let _ = append(&dir, &next, LIMIT);
+                for (next, model) in rx {
+                    if model {
+                        let _ = append_named(
+                            &dir,
+                            &next,
+                            LIMIT,
+                            "model-events.jsonl",
+                            "model-events.1.jsonl",
+                        );
+                    } else {
+                        let _ = append(&dir, &next, LIMIT);
+                    }
                 }
             })
             .ok()
             .map(|_| tx)
     }) {
-        let _ = out.try_send(line);
+        let _ = out.try_send((line, model));
     }
 }
 

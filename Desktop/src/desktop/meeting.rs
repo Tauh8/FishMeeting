@@ -2,6 +2,7 @@ use super::*;
 
 fn action(ui: &mut Ui, r: Rect, symbol: &str, title: &str, selected: bool) -> bool {
     let hit = target(ui, r, ("action", symbol));
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     let color = if selected || hit.hovered() {
         ACCENT
     } else {
@@ -41,19 +42,34 @@ impl App {
         let header = box_at(area.min.x, 0., area.width(), TOP);
         line(ui, header.left_bottom(), header.right_bottom());
         if live {
-            clipped(
-                ui,
-                box_at(x, 10., right - x - 508., 36.),
-                &self.notes[i].title,
-                16.,
-                true,
-                INK,
+            let title = &self.notes[i].title;
+            let limit = right - x - 508.;
+            let text_size = ui
+                .painter()
+                .layout_no_wrap(title.clone(), font(16., true), INK)
+                .size();
+            let r = box_at(
+                x,
+                (TOP - text_size.y) * 0.5,
+                text_size.x.min(limit),
+                text_size.y,
             );
-            if target(ui, box_at(x, 10., right - x - 508., 36.), "rename-live")
-                .on_hover_text("修改会议名称")
-                .clicked()
+            clipped(ui, r, title, 16., true, INK);
+            let drag = ui.interact(
+                box_at(area.left(), 0., right - area.left() - 503., TOP),
+                Id::new("drag-meeting"),
+                egui::Sense::drag(),
+            );
+            let hit = ui
+                .interact(r, Id::new("rename-live"), egui::Sense::click_and_drag())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("修改会议名称");
+            if drag.drag_started_by(egui::PointerButton::Primary)
+                || hit.drag_started_by(egui::PointerButton::Primary)
             {
-                self.dialog(Dialog::Rename, self.notes[i].title.clone());
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            } else if hit.clicked() {
+                self.dialog(Dialog::Rename, title.clone());
             }
             let paused = self.clock.is_paused();
             if action(
@@ -89,6 +105,7 @@ impl App {
                 if let Some(stop) = self.stop.as_ref() {
                     stop.store(true, Ordering::Release);
                     self.stopping = true;
+                    self.capture = None;
                 }
             }
         } else {
@@ -252,6 +269,74 @@ impl App {
                 true,
                 MUTED,
             );
+            if !self.stopping {
+                let capturing = self.capture.is_some();
+                let bx = right - 203.;
+                let count = self.notes[i].materials.len();
+                let text = if count == 0 {
+                    "添加材料".to_owned()
+                } else {
+                    format!("材料 {count}")
+                };
+                if action(
+                    ui,
+                    box_at(bx - 108., y + 8., 100., 34.),
+                    "doc.badge.arrow.up",
+                    &text,
+                    count > 0,
+                ) {
+                    self.dialog(Dialog::Materials, String::new());
+                }
+                let change = action(
+                    ui,
+                    box_at(bx, y + 8., 104., 34.),
+                    "rectangle.on.rectangle",
+                    if capturing {
+                        "切换窗口"
+                    } else {
+                        "选择窗口"
+                    },
+                    capturing,
+                );
+                if change {
+                    if screen::permitted() {
+                        self.dialog(Dialog::Window, String::new());
+                    } else {
+                        screen::request();
+                    }
+                }
+                if capturing
+                    && glyph(
+                        ui,
+                        pos2(right - 88., y + 25.),
+                        "stop.fill",
+                        "停止采集画面",
+                        true,
+                    )
+                {
+                    self.choose_window(None);
+                }
+                if let Some(c) = &self.capture {
+                    let state = if c.waiting {
+                        "等待窗口恢复"
+                    } else if c.preview.is_none() {
+                        "连接中"
+                    } else {
+                        "采集中"
+                    };
+                    let rect = box_at(x + 122., y + 9., bx - x - 238., 32.);
+                    clipped(
+                        ui,
+                        rect,
+                        &format!("{state}  ·  {}", c.window.title),
+                        12.,
+                        false,
+                        MUTED,
+                    );
+                    ui.interact(rect, Id::new("capture-name"), egui::Sense::hover())
+                        .on_hover_text(&c.window.title);
+                }
+            }
             let note = &self.notes[i];
             let last = if !self.minutes.preview.is_empty() {
                 self.minutes.preview.as_str()
@@ -286,13 +371,27 @@ impl App {
                 );
             }
         } else {
+            if action(
+                ui,
+                box_at(area.right() - inset - 106., y + 18., 106., 34.),
+                "doc.badge.arrow.up",
+                "会议材料",
+                !self.notes[i].materials.is_empty(),
+            ) {
+                self.dialog(Dialog::Materials, String::new());
+            }
             let mut title = child(
                 ui,
-                box_at(body_x, y + 19., area.width() - inset * 2., 106.),
+                box_at(body_x, y + 19., area.width() - inset * 2. - 112., 55.),
                 "meeting-title",
             );
-            let response =
-                title.add(egui::Label::new(label(&self.notes[i].title, 24., true, INK)).truncate());
+            let text = &self.notes[i].title;
+            let size = title
+                .painter()
+                .layout_no_wrap(text.clone(), font(24., true), INK)
+                .size();
+            title.set_width(size.x.min(title.available_width()));
+            let response = title.add(egui::Label::new(label(text, 24., true, INK)).truncate());
             if response
                 .interact(egui::Sense::click())
                 .on_hover_text("修改会议名称")
@@ -327,6 +426,7 @@ impl App {
         for (index, name) in [(0, "会议纪要"), (1, "完整转写"), (4, "会议画面")] {
             let rect = box_at(tx, top, 62., 43.);
             let hit = target(ui, rect, ("meeting-tab", index));
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
             if hit.clicked() {
                 self.tab = index;
             }
@@ -464,20 +564,56 @@ impl App {
                                 ui,
                                 Art::Slides,
                                 "暂无会议画面",
-                                if live && self.window.is_some() {
+                                if live && self.capture.is_some() {
                                     "检测到翻页后，截图会显示在这里"
                                 } else {
-                                    "开始记录前，在首页选择会议窗口"
+                                    if live {
+                                        "点击上方「选择窗口」开始采集"
+                                    } else {
+                                        "本场未保存截图"
+                                    }
                                 },
                             );
                         }
-                        let photos = &self.notes[i].photos;
+                        let n = &self.notes[i];
+                        let mut current = None;
+                        if let Some(c) = self.capture.as_ref().filter(|_| live) {
+                            if let Some(p) = &c.preview {
+                                ui.label(label(
+                                    if c.waiting {
+                                        "上次画面"
+                                    } else {
+                                        "当前画面"
+                                    },
+                                    14.,
+                                    true,
+                                    INK,
+                                ));
+                                if let Some(idx) = n.photos.iter().position(|x| x.id == p.id) {
+                                    self.images.thumbnail(
+                                        ui,
+                                        &n.photos,
+                                        idx,
+                                        ui.available_width().min(412.),
+                                    );
+                                    Gallery::photo_times(ui, n, idx);
+                                    current = Some(idx);
+                                }
+                                if n.photos.len() > 1 {
+                                    ui.separator();
+                                }
+                            }
+                        }
+                        let photos = &n.photos;
                         let indices = if live {
-                            (0..photos.len()).rev().collect::<Vec<_>>()
+                            (0..photos.len())
+                                .rev()
+                                .filter(|&i| Some(i) != current)
+                                .collect::<Vec<_>>()
                         } else {
                             (0..photos.len()).collect()
                         };
-                        self.images.grid(ui, photos, &indices, false);
+                        self.images.grid(ui, n, &indices, false);
                     }
                     _ => {
                         let n = &mut self.notes[i];
@@ -669,6 +805,18 @@ impl App {
                             .desired_width(f32::INFINITY)
                             .margin(9.),
                     );
+                    let register = !n.active && can_register(n, line);
+                    if register {
+                        ui.label(label(
+                            "登记会将姓名和这段发言（最多 30 秒）上传到火山引擎。",
+                            12.,
+                            false,
+                            MUTED,
+                        ));
+                        if self.invitation.active() {
+                            ui.label("当前使用共享语音账户");
+                        }
+                    }
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled(!v.trim().is_empty(), primary("应用到本场会议"))
@@ -678,21 +826,35 @@ impl App {
                             self.dirty = true;
                             close = true;
                         }
-                        if !n.active
-                            && can_register(n, line)
+                        if register
                             && ui
-                                .add_enabled(!self.busy, Button::new("已获同意，登记声纹"))
+                                .add_enabled(
+                                    !self.busy && !v.trim().is_empty(),
+                                    Button::new("已获同意，登记声纹"),
+                                )
                                 .clicked()
                         {
                             let name = v.trim().to_owned();
                             let sample = line.clone();
+                            let speech = if self.config.speech.trim().is_empty() {
+                                self.config.file_key.clone()
+                            } else {
+                                self.config.speech.clone()
+                            };
                             let key = n.id.clone();
                             let send = self.tx.clone();
                             self.busy = true;
                             std::thread::spawn(move || {
-                                let result = voice::enroll(&key, &sample, &name)
-                                    .map(|_| (sample.speaker, name))
-                                    .map_err(|e| e.to_string());
+                                let result = voice::change(
+                                    &speech,
+                                    voice::Change::Register {
+                                        name: name.clone(),
+                                        sample: voice::Sample::Meeting(key.clone(), sample.clone()),
+                                        replace: false,
+                                    },
+                                )
+                                .map(|_| (sample.speaker, name))
+                                .map_err(|e| e.to_string());
                                 let _ = send.send(Event::Enrolled(key, result));
                             });
                             close = true;

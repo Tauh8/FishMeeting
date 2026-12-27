@@ -94,22 +94,6 @@ impl Window {
     pub fn rewind(&mut self) {
         self.cursor = self.first.max(self.confirmed);
     }
-    // Copy only the middle of a long turn. Conversion and ONNX inference happen outside the lock.
-    pub fn voice(&self, start: f64, end: f64) -> Vec<i16> {
-        if start < 0. || end - start < 1.5 || end >= 864000. {
-            return Vec::new();
-        }
-        let duration = (end - start).min(5.);
-        let offset = ((start + (end - start - duration) / 2.) * self.rate as f64).round() as usize;
-        if offset < self.first || offset >= self.end() {
-            return Vec::new();
-        }
-        let stop = (offset + (duration * self.rate as f64) as usize).min(self.end());
-        self.samples
-            .range(offset - self.first..stop - self.first)
-            .copied()
-            .collect()
-    }
 }
 
 pub(super) struct Feed {
@@ -227,8 +211,6 @@ mod tests {
         w.rewind();
         assert_eq!(w.cursor, 32000);
         assert_eq!(w.samples.len(), 16000 * 60);
-        assert!(w.voice(0., 2.).is_empty());
-        assert_eq!(w.voice(3., 14.).len(), 80000);
         w.sent(16000 * 60 * 2);
         w.append(&vec![3; 16000]);
         assert!(!w.lost());

@@ -84,7 +84,7 @@ fn service(reject: bool) -> (String, thread::JoinHandle<Vec<Value>>) {
                 "/submit"=>json!({}),
                 "/query"=>json!({"result":{"utterances":[
                     {"text":"潮汐计划安排在周五上线。","start_time":1000,"end_time":2400,"additions":{"speaker":"97"}},
-                    {"text":"今天讨论上线安排。","start_time":0,"end_time":950,"additions":{"speaker":"28"}}
+                    {"text":"今天讨论上线安排。","start_time":0,"end_time":950,"additions":{"speaker":"林老师"}}
                 ]}}),
                 _=>json!({"choices":[{"message":{"content":json!({"suggestedTitle":"潮汐计划上线安排","coreConclusions":[{"text":"周五上线","anchor":"00:00:01"}]}).to_string()}}]})
             }.to_string();
@@ -146,9 +146,15 @@ fn exercise(reject: bool) {
     let n = &app.notes[app.selected];
     assert_eq!(n.title, "潮汐计划上线安排", "{}", app.status);
     assert_eq!(n.lines.len(), 2);
-    assert_ne!(n.lines[0].speaker, n.lines[1].speaker);
+    assert_eq!(n.lines[0].speaker, "林老师");
+    assert_eq!(n.lines[1].speaker, "说话人 1");
     assert_eq!(n.points[0].anchor.as_deref(), Some(n.lines[1].id.as_str()));
     let calls = server.join().unwrap();
+    assert_eq!(
+        calls[0]["request"]["voiceprints"],
+        json!([{"id":"550e8400-e29b-41d4-a716-446655440000"}])
+    );
+    assert_eq!(calls[0]["request"]["ssd_version"], "300");
     let words = calls[0]["request"]["corpus"]["context"].as_str().unwrap();
     assert!(words.contains("潮汐计划") && !words.contains("不应发送"));
     assert!(calls[2]["messages"][1]["content"]
@@ -159,6 +165,7 @@ fn exercise(reject: bool) {
     drop(app);
     let restored = library::reload_test_note(&dir).unwrap();
     assert_eq!(restored.project, "产品");
+    assert_eq!(restored.lines[0].speaker, "林老师");
     assert_eq!(restored.points[0].text, "周五上线");
     assert_eq!(restored.title, "潮汐计划上线安排");
     assert!(restored.transcript().contains("潮汐计划"));
@@ -171,7 +178,17 @@ fn exercise(reject: bool) {
 
 #[test]
 fn import_speakers_minutes_and_reopen() {
-    exercise(false)
+    let path = crate::voice::index("file-fixture");
+    crate::model::write(
+        &path,
+        &crate::voice::Voices::from([(
+            "林老师".into(),
+            "550e8400-e29b-41d4-a716-446655440000".into(),
+        )]),
+    )
+    .unwrap();
+    exercise(false);
+    fs::remove_file(path).unwrap();
 }
 #[test]
 fn out_of_credit_preserves_original_without_empty_meeting() {

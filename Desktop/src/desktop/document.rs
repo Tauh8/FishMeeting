@@ -475,7 +475,7 @@ impl App {
                 });
             });
             ui.add_space(4.);
-            self.images.grid(ui, &n.photos, &doc.remaining, true);
+            self.images.grid(ui, n, &doc.remaining, true);
         }
         if reading != active {
             ui.data_mut(|d| d.insert_temp(key, reading));

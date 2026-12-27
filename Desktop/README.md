@@ -1,15 +1,15 @@
 # FishMeeting · 桌面版
 
-Mac 和 Windows 共用 Rust 桌面应用与会议助手。两个安装包均附带 ReDimNet2+ 声纹模型和 ONNX Runtime。
+Mac 和 Windows 共用 Rust 桌面应用与会议助手。实时转写和录音导入均使用火山引擎豆包语音匹配已登记的发言人。
 
 ## 安装与切换
 
 从 [GitHub Releases](https://github.com/Tauh8/FishMeeting/releases/latest) 下载与你的电脑匹配的安装包。升级前请先结束录制并退出旧程序。
 
-- **Windows 11 x64**　完整解压 ZIP 到新文件夹，打开 `fishmeeting.exe`，保留旁边的模型与 DLL。
+- **Windows 11 x64**　完整解压 ZIP 到新文件夹，打开 `fishmeeting.exe`。
 - **macOS 15 及以上，Apple 芯片**　打开 DMG，拖入「应用程序」。首次打开请参见[安装说明](../Support/安装说明.txt)。
 
-首次打开将读取本机已有会议、词典、声纹和兼容的服务配置。两台电脑间不会自动同步。旧版 Swift 和两套独立 Rust 客户端已[归档](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)。
+首次打开将读取本机已有会议、词典、声纹索引和兼容的服务配置。两台电脑间不会自动同步。旧版 Swift 和两套独立 Rust 客户端已[归档](https://github.com/Tauh8/FishMeeting/tree/deprecated/desktop-split-1.24.1)。
 
 ## 第一次使用
 
@@ -40,7 +40,21 @@ Mac 和 Windows 共用 Rust 桌面应用与会议助手。两个安装包均附�
 - 切换通用词典或项目后，可以搜索标准写法和别名。搜不到时按回车直接添加，或点「编辑后添加」补充别名。批量添加支持每行一个词条，例如 `林夏=小夏、林老师`。
 - 「生效词表」展示实时转写、录音导入、纪要和会议助手共用的词表。项目词优先，同名词和别名去重后最多取 5,000 个。
 - 「收割箱」使用新生成的纪要中的候选词，核对原始转写后按项目归集。点击会议标题或时间可定位到原话。修改写法后添加、并入别名或忽略都不会改写历史记录。
-- 在「声纹库」选择已获同意的单人录音，添加或补充样本。每人最多保留五段声音特征。改名和删除仅影响后续识别。
+- 在「声纹库」点击「添加声纹」。获得本人同意后，从下列方式中选择一种。也可以直接从「待确认」试听会议中的独立发言并登记。
+
+### 火山引擎声纹
+
+| 已有材料 | 登记方式 |
+| --- | --- |
+| 火山引擎声纹 ID | 选择「声纹 ID」，输入同一豆包语音账户下的 SpeakId，直接关联已有姓名。 |
+| HTTPS 录音链接 | 选择「录音链接」，粘贴火山引擎可访问的短期链接。支持 5～30 秒清晰单人 WAV、PCM 或 MP3。 |
+| 本地录音或会议原话 | 先在[火山引擎 TOS 控制台](https://console.volcengine.com/tos)创建私有桶，在「上传设置」填写桶名、地域和专用子账号的访问密钥。仅授权该桶 `fishmeeting/voice/` 前缀的读、写和删除。 |
+
+本地录音截取开头最多 30 秒，会议发言截取中间最多 30 秒。确认后，应用向 TOS 写入片段，通过 5 分钟有效的读取链接交给豆包[登记声纹](https://docs.volcengine.com/docs/doubao-voice/voice-print-registration-management-api?lang=zh)，请求结束后尝试删除临时对象。建议为该前缀设置到期清理规则。火山引擎保存登记数据，云端删除执行服务商的软删除。本机移除仅取消关联。应用不会自动上传旧版声纹或历史会议。
+
+开启「区分说话人」，实时模式选「均衡」或「高精度」。每个语音密钥最多关联 50 人。录音导入留空密钥时沿用实时转写的声纹库，使用独立密钥时在声纹库右上角切换。匹配成功后，[豆包语音](https://docs.volcengine.com/docs/doubao-voice/llm-asr-speaker-separation-best-practice?lang=zh)返回发言人身份。麦克风轨始终标为「我」。更换样本、改名或删除不影响历史记录。
+
+每台设备独立选择要匹配的声纹。点击已登记姓名下方的编号可复制完整声纹 ID，换设备或轮换同一账户的密钥后可再次关联。使用邀请码时，云端声纹属于共享的语音账户。TOS 密钥以明文保存在本机的 `Credentials/voice-tos.json`，不会写入邀请码。
 
 ## 会议助手
 
@@ -52,11 +66,11 @@ Mac 和 Windows 共用 Rust 桌面应用与会议助手。两个安装包均附�
 
 ## 数据与排查
 
-**Windows**　数据目录为 `%LOCALAPPDATA%\FishMeeting`。旧版 `Meetings` 中的会议按编号迁入 `Library\meetings`，已有同名目录时保留原目录。词典在 `Library`，声纹在 `Voiceprints`。个人 API 密钥以明文保存在 `Credentials\providers.json`。请勿分享此目录或 `settings.before-shared.json` 备份。
+**Windows**　数据目录为 `%LOCALAPPDATA%\FishMeeting`。旧版 `Meetings` 中的会议按编号迁入 `Library\meetings`，已有同名目录时保留原目录。词典在 `Library`，姓名和声纹 ID 在 `Voiceprints`。个人 API 密钥以明文保存在 `Credentials\providers.json`。请勿分享此目录或 `settings.before-shared.json` 备份。
 
 **Mac**　沿用 `~/FishMeeting/meetings`，首次启动时将旧 Rust 目录中的会议按编号合并。发生冲突时，原文件保留在原位置。请避免同时用两版编辑同一场会议。备份时请保留整份会议文件夹。
 
-通用词典在 `~/FishMeeting/词典.txt`，项目词典在 `~/FishMeeting/项目词典`。两版直接读写相同的词条、别名和已忽略的建议。声纹保存在 `~/Library/Application Support/FishMeeting/Voiceprints`。旧 Rust 版的新增词条与声纹会在首次启动时合并，同名但无法确认是同一人的声纹单独保留。
+通用词典在 `~/FishMeeting/词典.txt`，项目词典在 `~/FishMeeting/项目词典`。两版直接读写相同的词条、别名和已忽略的建议。姓名和声纹 ID 保存在 `~/Library/Application Support/FishMeeting/Voiceprints`。旧版声纹文件原样保留，可以选用旧姓名重新登记。
 
 模型选择和语音参数共用原版的 macOS 偏好设置。API 密钥以明文存放在 `~/Library/Application Support/FishMeeting/Credentials/providers.json`。首次合并会优先使用已配置的 Swift 服务，用旧 Rust 版的设置补充空缺。Rust 专用偏好仍在 `~/Library/Application Support/fishmeeting-rust`，其中的 `settings.before-shared.json` 是首次合并前的备份，也可能含有密钥，请勿分享。切换应用前请先退出另一版。Windows 的本地数据不会自动同步到 Mac。
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::platform::preferences;
-use crate::{model::id, providers::Route, voice::Voices};
+use crate::{model::id, providers::Route};
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -138,7 +138,7 @@ fn swift_and_rust_read_write_one_provider_document() -> Result<()> {
     Ok(())
 }
 #[test]
-fn union_scoped_terms_and_voices_once_then_respect_deletions() -> Result<()> {
+fn union_scoped_terms_leaves_legacy_voice_files_untouched() -> Result<()> {
     let f = Fixture::new();
     let p = f.paths();
     let dir = p
@@ -169,26 +169,21 @@ fn union_scoped_terms_and_voices_once_then_respect_deletions() -> Result<()> {
         &json!({"甲":sample(1),"丙":sample(3),"乙":sample(2)}),
     )?;
     let (mut pref, mut c, status) = Preferences::load(f.paths())?;
-    assert!(!status.is_empty());
+    assert!(status.is_empty());
     assert_eq!(
         c.terms("é/a"),
         ["Mac", "苹果电脑", "项目", "会议", "开会", "会面", "录制"]
     );
     assert!(c.ignored["É/A"].contains("旧词") && c.words.len() == 2);
-    let mut voices: Voices = serde_json::from_slice(&fs::read(&path)?)?;
-    assert_eq!(voices.len(), 4);
-    assert!(voices["甲"][0] == sample(0) && voices["甲 (Rust 1)"][0] == sample(1));
-    let samples = voices.remove("甲").unwrap();
-    voices.insert("改名".into(), samples);
-    voices.remove("乙");
-    write(&path, &voices)?;
+    let before = fs::read(&path)?;
     c.words.insert("".into(), "新词".into());
     c.ignored.clear();
     pref.save(&c)?;
     assert_eq!(fs::read_to_string(p.home.join("词典.txt"))?, "新词");
     let (mut pref, mut c, _) = Preferences::load(f.paths())?;
     assert_eq!(c.terms(""), ["新词"]);
-    assert_eq!(voices, serde_json::from_slice::<Voices>(&fs::read(path)?)?);
+    assert_eq!(before, fs::read(path)?);
+    assert!(p.rust.join("voices.json").is_file());
     fs::write(p.home.join("词典.txt"), "其他编辑")?;
     c.words.clear();
     assert!(pref.save(&c).is_err());

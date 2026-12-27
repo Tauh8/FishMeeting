@@ -1,296 +1,98 @@
-use crate::model::*;
-use anyhow::{ensure, Context, Result};
-use ort::{session::Session, value::Tensor};
-use std::collections::BTreeMap;
+// Recognition runs inside Doubao ASR. Only the selected app's cloud IDs and
+// display names are kept here, never feature vectors or voice samples.
+use crate::{model::Line, shared};
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
-pub type Voices = BTreeMap<String, Vec<Vec<f32>>>;
+mod cloud;
+pub use cloud::{change, Change, Sample, Storage};
 
-fn decode(bytes: &[u8]) -> Result<Voices> {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Samples {
-        One(Vec<f32>),
-        Multiple(Vec<Vec<f32>>),
-    }
-    let raw: BTreeMap<String, Samples> = serde_json::from_slice(bytes)?;
-    let mut voices = Voices::new();
-    for (name, v) in raw {
-        let samples = match v {
-            Samples::One(v) => vec![v],
-            Samples::Multiple(v) => v,
-        };
-        ensure!(
-            (1..=5).contains(&samples.len()) && samples.iter().all(|s| valid_vector(s)),
-            "「{name}」的声纹样本不完整"
-        );
-        voices.insert(name, samples);
-    }
-    Ok(voices)
-}
-
-fn shared_file() -> std::path::PathBuf {
-    crate::shared::support().join("Voiceprints/redimnet2-plus-v1.json")
-}
-
-fn read_voices(path: &std::path::Path) -> Result<Voices> {
-    let Some(bytes) = crate::shared::read_file(path)? else {
-        return Ok(Voices::default());
-    };
-    let voices = decode(&bytes)?;
-    for name in voices.keys() {
-        validate_name(name)?;
-    }
-    Ok(voices)
-}
-
-pub fn load() -> Result<Voices> {
-    read_voices(&shared_file())
-}
-
-pub fn save(v: &Voices) -> Result<()> {
-    write(&shared_file(), v)
-}
-
-pub fn merge_legacy(src: &std::path::Path, dest: &std::path::Path) -> Result<usize> {
-    // Leave a conflicting set intact under a distinct name rather than
-    // folding possibly different people into one voiceprint.
-    if !src.try_exists()? {
-        return Ok(0);
-    }
-    let mut all = read_voices(dest)?;
-    let mut conflicts = 0;
-    let original = all.clone();
-    for (key, samples) in read_voices(src)? {
-        let mut next = all.clone();
-        let fits = samples.iter().all(|sample| {
-            if let Some(v) = next.get(&key) {
-                if v.iter().any(|s| dot(s, sample) > 0.995) {
-                    return true;
-                }
-                if v.len() >= 5 {
-                    return false;
-                }
-            }
-            add_sample(&mut next, &key, sample.clone()).is_ok()
-        });
-        if fits {
-            all = next;
-            continue;
-        }
-        conflicts += 1;
-        for i in 1..=10000 {
-            let suffix = format!(" (Rust {i})");
-            let alias = format!(
-                "{}{suffix}",
-                key.chars()
-                    .take(40 - suffix.chars().count())
-                    .collect::<String>()
-            );
-            if all.get(&alias) == Some(&samples) {
-                break;
-            }
-            if let std::collections::btree_map::Entry::Vacant(e) = all.entry(alias) {
-                e.insert(samples);
-                break;
-            }
-            ensure!(i < 10000, "同名声纹过多，已保留原文件");
-        }
-    }
-    if all != original {
-        write(dest, &all)?
-    }
-    Ok(conflicts)
-}
-fn model() -> Result<Session> {
-    let (runtime, path) = crate::platform::voice_paths(&std::env::current_exe()?)?;
-    ensure!(runtime.is_file(), "应用包缺少声纹运行库");
-    ort::init_from(runtime.to_string_lossy()).commit()?;
-    ensure!(path.is_file(), "应用目录中缺少 ReDimNet2+ 模型");
-    Ok(Session::builder()?
-        .with_intra_threads(1)?
-        .with_inter_threads(1)?
-        .commit_from_file(path)?)
-}
-fn vector(session: &mut Session, key: &str, l: &Line) -> Result<Vec<f32>> {
-    ensure!(
-        l.end - l.start >= 2. && l.speaker != "我",
-        "选择至少两秒的单人系统录音"
-    );
-
-    ensure!(l.start >= 0. && l.end < 864000., "声纹片段时间无效");
-    let length = (l.end - l.start).min(5.);
-    let start = l.start + (l.end - l.start - length) / 2.;
-
-    let samples = {
-        use rodio::Source;
-        let path = crate::library::track(&folder(key), false);
-        let mut source = crate::audio::decoder(&path)?;
-        source
-            .try_seek(std::time::Duration::try_from_secs_f64(start)?)
-            .map_err(|_| anyhow::anyhow!("录音无法定位"))?;
-        crate::audio::mono16k(source)?
-            .take((length * 16000.) as usize)
-            .map(|s| s as f32 / 32768.)
-            .collect::<Vec<_>>()
-    };
-    ensure!(
-        samples.len() >= 32000
-            && samples.iter().map(|v| v * v).sum::<f32>() > samples.len() as f32 * 0.000001,
-        "没有足够的语音"
-    );
-    embedding(session, samples)
-}
-
-pub fn self_test() -> Result<()> {
-    let samples = (0..48000).map(|i| (i as f32 * 0.09).sin() * 0.2).collect();
-    embedding(&mut model()?, samples)?;
-    Ok(())
-}
-
-fn embedding(session: &mut Session, samples: Vec<f32>) -> Result<Vec<f32>> {
-    let tensor = Tensor::from_array(([1usize, samples.len()], samples.into_boxed_slice()))?;
-    let out = session.run(ort::inputs![tensor])?;
-    let (_, v) = out["embeddings"].try_extract_tensor::<f32>()?;
-    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-    ensure!(
-        v.len() == 192 && norm.is_finite() && norm > 0.,
-        "无法提取声纹"
-    );
-    Ok(v.iter().map(|x| x / norm).collect())
-}
-pub fn enroll(key: &str, l: &Line, name: &str) -> Result<()> {
-    validate_name(name)?;
-    let v = vector(&mut model()?, key, l)?;
-
-    let mut voices = load()?;
-
-    add_sample(&mut voices, name, v)?;
-    save(&voices)
-}
-pub fn identify(n: &Note) -> Result<BTreeMap<String, String>> {
-    let voices = load()?;
-    let mut found = BTreeMap::new();
-    if voices.is_empty() {
-        return Ok(found);
-    }
-    let mut ort = model()?;
-    let mut counts = BTreeMap::new();
-    for l in &n.lines {
-        if n.names.contains_key(&l.speaker)
-            || l.end - l.start < 2.
-            || l.speaker == "我"
-            || l.speaker == "其他人"
-        {
-            continue;
-        }
-        let count = counts.entry(l.speaker.clone()).or_insert(0);
-        if *count >= 3 || found.contains_key(&l.speaker) {
-            continue;
-        }
-        *count += 1;
-        let Ok(v) = vector(&mut ort, &n.id, l) else {
-            continue;
-        };
-
-        if let Some(name) = known_name(&voices, &v) {
-            found.insert(l.speaker.clone(), name);
-        }
-    }
-    Ok(found)
-}
-
-pub fn import_sample(path: &std::path::Path) -> Result<Vec<f32>> {
-    let decoder = crate::audio::decoder(path).context("无法读取这段录音")?;
-    let samples: Vec<f32> = crate::audio::mono16k(decoder)?
-        .take(80000)
-        .map(|s| s as f32 / 32768.)
-        .collect();
-    ensure!(
-        samples.len() >= 32000
-            && samples.iter().map(|x| x * x).sum::<f32>() > samples.len() as f32 * 0.000001,
-        "请选择至少 2 秒的清晰单人录音"
-    );
-    embedding(&mut model()?, samples)
-}
-
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
+pub type Voices = BTreeMap<String, String>;
+const LIMIT: usize = 50;
 
 pub fn validate_name(name: &str) -> Result<()> {
     ensure!(
         !name.trim().is_empty()
-            && name != "我"
+            && name.trim() == name
+            && !matches!(name, "我" | "其他人" | "-1")
+            && !name.starts_with("说话人 ")
+            && name.parse::<i64>().is_err()
+            && uuid::Uuid::parse_str(name).is_err()
             && name.chars().count() <= 40
-            && !name.contains(['\n', '\r', ':', '：', '\u{2028}', '\u{2029}']),
-        "请填写 40 字以内的姓名，不能使用换行、冒号或「我」"
+            && !name.chars().any(char::is_control)
+            && !name.contains([':', '：', '\u{2028}', '\u{2029}']),
+        "请填写 40 字以内的姓名，不能使用说话人编号、冒号或「我」"
     );
     Ok(())
 }
 
-fn valid_vector(v: &[f32]) -> bool {
-    v.len() == 192 && (dot(v, v) - 1.).abs() < 0.002
+pub(crate) fn index(key: &str) -> PathBuf {
+    // Explicitly scoped to a speech credential. A shared invitation or a
+    // separate AUC key must never receive IDs registered with another key.
+    let scope = Sha256::digest(key.trim().as_bytes());
+    shared::support().join(format!("Voiceprints/volc-{scope:x}.json"))
 }
 
-pub fn add_sample(voices: &mut Voices, name: &str, sample: Vec<f32>) -> Result<()> {
-    validate_name(name)?;
-    ensure!(valid_vector(&sample), "声纹样本不完整");
-    let samples = voices.entry(name.to_owned()).or_default();
-    if let Some(best) = samples.iter().map(|s| dot(&sample, s)).reduce(f32::max) {
+pub fn load(key: &str) -> Result<Voices> {
+    if key.trim().is_empty() {
+        return Ok(Voices::new());
+    }
+    let Some(bytes) = shared::read_file(&index(key))? else {
+        return Ok(Voices::new());
+    };
+    let data: Voices = serde_json::from_slice(&bytes)?;
+    ensure!(data.len() <= LIMIT, "声纹库已超过 50 人");
+    let mut unique = BTreeSet::new();
+    for (name, id) in &data {
+        validate_name(name)?;
         ensure!(
-            best > 0.32,
-            "这段声音与同名声纹差异较大，请换一段录音或使用不同姓名"
+            uuid::Uuid::parse_str(id).is_ok() && unique.insert(id),
+            "声纹 ID 有误或重复"
         );
-        if best > 0.995 {
-            return Ok(());
-        }
     }
-    samples.push(sample);
-    if samples.len() > 5 {
-        samples.remove(0);
-    }
-    Ok(())
+    Ok(data)
 }
 
-type Profiles = BTreeMap<String, Vec<Vec<f32>>>;
-
-fn best_match<'a>(profiles: &'a Profiles, v: &[f32]) -> Option<(&'a str, f32, f32)> {
-    let mut winner: Option<(&str, f32)> = None;
-    let mut runner_up = -1f32;
-    for (name, refs) in profiles {
-        let best = refs.iter().map(|s| dot(s, v)).fold(-1f32, f32::max);
-        if winner.is_none_or(|(_, score)| best > score) {
-            if let Some((_, score)) = winner {
-                runner_up = score;
+// Retired local models used incompatible embeddings. Offer just the names
+// as suggestions, leaving both original stores untouched.
+pub fn legacy_names() -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for path in [
+        shared::support().join("Voiceprints/redimnet2-plus-v1.json"),
+        crate::model::root().join("voices.json"),
+    ] {
+        if let Ok(Some(bytes)) = shared::read_file(&path) {
+            if let Ok(v) = serde_json::from_slice::<BTreeMap<String, serde::de::IgnoredAny>>(&bytes)
+            {
+                names.extend(v.into_keys().filter(|n| validate_name(n).is_ok()));
             }
-            winner = Some((name, best));
-        } else {
-            runner_up = runner_up.max(best);
         }
     }
-    winner.map(|(name, score)| {
-        (
-            name,
-            score,
-            score - if profiles.len() > 1 { runner_up } else { 0. },
-        )
-    })
+    names.into_iter().collect()
 }
 
-fn known_name(voices: &Voices, v: &[f32]) -> Option<String> {
-    let (name, score, margin) = best_match(voices, v)?;
-    (score >= 0.54 && margin >= 0.12).then(|| name.to_owned())
+pub fn interval(l: &Line) -> (f64, f64) {
+    let length = (l.end - l.start).min(30.);
+    (l.start + (l.end - l.start - length) / 2., length)
 }
 
-// Persistent embeddings require explicit enrollment. Session profiles never
-// leave memory, while the provider's IDs are valid only on their own socket.
-#[derive(Default)]
-pub(crate) struct LiveSpeakers {
-    next: usize,
-    samples: Profiles,
-    session: std::cell::OnceCell<Option<Session>>,
-    library: std::cell::OnceCell<Voices>,
+pub fn configure(request: &mut Value, voices: &Voices, live: bool) {
+    if voices.is_empty() || request["enable_speaker_info"] != true {
+        return;
+    }
+    request["voiceprints"] = Value::Array(voices.values().map(|id| json!({"id":id})).collect());
+    if live {
+        request["ssd_mode"] = json!(2);
+    } else if request["ssd_version"].is_null() {
+        request["ssd_version"] = json!("300");
+    }
 }
+
 #[derive(Default, Copy, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Counts {
@@ -299,161 +101,110 @@ pub(crate) struct Counts {
     reused_on_socket: u64,
     uncertain: u64,
 }
+
 #[derive(Default)]
 pub(crate) struct Channel {
     pub counts: Counts,
     mapping: BTreeMap<String, String>,
     resumed: Option<bool>,
+    unconfirmed: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct LiveSpeakers {
+    pub voices: Voices,
+    next: usize,
 }
 
 impl LiveSpeakers {
-    fn allocate(&mut self, raw: &str, channel: &mut Channel) -> String {
+    pub fn new(voices: Voices) -> Self {
+        Self { voices, next: 0 }
+    }
+
+    pub fn assign(&mut self, raw: &str, channel: &mut Channel) -> String {
+        // Only a requested name/ID can cross a socket boundary. Anonymous
+        // numbers are local to one socket and may be reassigned on reconnect.
+        if let Some((name, _)) = self
+            .voices
+            .iter()
+            .find(|(name, id)| raw == **name || raw.eq_ignore_ascii_case(id))
+        {
+            channel.counts.matched_by_voice += 1;
+            return name.clone();
+        }
+        if let Some(value) = channel.mapping.get(raw) {
+            channel.counts.reused_on_socket += 1;
+            return value.clone();
+        }
+        // A single replayed turn on a new connection must not create a new
+        // person. Repeated IDs on that connection can be numbered again.
+        if raw.is_empty()
+            || raw == "-1"
+            || (*channel.resumed.get_or_insert(self.next > 0)
+                && channel.unconfirmed.insert(raw.to_owned()))
+        {
+            channel.counts.uncertain += 1;
+            return "其他人".into();
+        }
         self.next += 1;
         channel.counts.created += 1;
         let label = format!("说话人 {}", self.next);
         channel.mapping.insert(raw.to_owned(), label.clone());
         label
     }
-    fn resolve(
-        &mut self,
-        raw: &str,
-        vector: Option<&[f32]>,
-        channel: &mut Channel,
-    ) -> Option<String> {
-        let resumed = *channel.resumed.get_or_insert(self.next > 0);
-        let existing = channel.mapping.get(raw).cloned();
-        let Some(v) = vector else {
-            if existing.is_some() {
-                channel.counts.reused_on_socket += 1;
-                return existing;
-            }
-            if !resumed && !raw.is_empty() {
-                return Some(self.allocate(raw, channel));
-            }
-            channel.counts.uncertain += 1;
-            return None;
-        };
-        let (winner, score, margin) = best_match(&self.samples, v).unwrap_or(("", -1., 0.));
-        let threshold = if resumed && existing.is_none() {
-            0.49
-        } else {
-            0.65
-        };
-        let (label, confident) = if score >= threshold && margin >= 0.10 {
-            channel.counts.matched_by_voice += 1;
-            (winner.to_owned(), score >= 0.55 && margin >= 0.12)
-        } else if let Some(label) = existing {
-            channel.counts.reused_on_socket += 1;
-            let confident = label == winner && score >= 0.55 && margin >= 0.12;
-            (label, confident)
-        } else if raw.is_empty() || resumed && score >= 0.33 {
-            channel.counts.uncertain += 1;
-            return None;
-        } else {
-            (self.allocate(raw, channel), false)
-        };
-        if !raw.is_empty() {
-            channel.mapping.insert(raw.into(), label.clone());
-        }
-        let refs = self.samples.entry(label.clone()).or_default();
-        if refs.is_empty() || confident && refs.len() < 16 {
-            refs.push(v.to_vec());
-        }
-        Some(label)
-    }
-
-    pub(crate) fn assign(
-        &mut self,
-        raw: &str,
-        samples: Vec<f32>,
-        channel: &mut Channel,
-    ) -> Option<(String, Option<String>)> {
-        let vector = if samples.len() >= 24000
-            && dot(&samples, &samples) > samples.len() as f32 * 0.000001
-        {
-            self.session.get_or_init(|| model().ok());
-            self.session
-                .get_mut()
-                .and_then(Option::as_mut)
-                .and_then(|session| embedding(session, samples).ok())
-        } else {
-            None
-        };
-        let label = self.resolve(raw, vector.as_deref(), channel)?;
-
-        let name = vector
-            .as_deref()
-            .and_then(|v| known_name(self.library.get_or_init(|| load().unwrap_or_default()), v));
-        Some((label, name))
-    }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn existing_single_voice_can_gain_samples() {
-        let data = serde_json::to_vec(&BTreeMap::from([("测试", sample(0))])).unwrap();
-        let mut v = decode(&data).unwrap();
-        v.get_mut("测试").unwrap().push(sample(1));
-        assert_eq!(
-            decode(&serde_json::to_vec(&v).unwrap()).unwrap()["测试"].len(),
-            2
-        );
-        assert!(decode(br#"{"name":[0.1]}"#).is_err());
-    }
-    fn sample(i: usize) -> Vec<f32> {
-        let mut v = vec![0.; 192];
-        v[i] = 1.;
-        v
-    }
-    #[test]
-    fn enrollment_rejects_conflicts_ignores_duplicates_and_limits_to_five_samples() {
-        let mut voices = Voices::default();
-        assert!(add_sample(&mut voices, "我", sample(0)).is_err());
-        assert!(add_sample(&mut voices, "新：名字", sample(0)).is_err());
-        assert!(add_sample(&mut voices, "甲", vec![0.1; 192]).is_err());
-        add_sample(&mut voices, "甲", sample(0)).unwrap();
-        assert!(add_sample(&mut voices, "甲", sample(1)).is_err());
-        add_sample(&mut voices, "甲", sample(0)).unwrap();
-        assert_eq!(voices["甲"].len(), 1);
-        for i in 1..8 {
-            let mut v = sample(0);
-            v[0] = 0.8;
-            v[i] = 0.6;
-            add_sample(&mut voices, "甲", v).unwrap();
-        }
-        assert_eq!(voices["甲"].len(), 5);
-        assert_eq!(known_name(&voices, &sample(0)).as_deref(), Some("甲"));
-        add_sample(&mut voices, "乙", voices_sample()).unwrap();
-        assert_eq!(known_name(&voices, &sample(0)), None);
-        fn voices_sample() -> Vec<f32> {
-            let mut v = sample(0);
-            v[0] = 0.8;
-            v[9] = 0.6;
-            v
-        }
-    }
-    #[test]
-    fn reconnect_uses_voice_not_socket_ids_and_defers_uncertainty() {
-        let mut live = LiveSpeakers::default();
-        let mut first = Channel::default();
-        let a = live.resolve("10", Some(&sample(0)), &mut first).unwrap();
-        let b = live.resolve("11", Some(&sample(1)), &mut first).unwrap();
-        assert_ne!(a, b);
+    fn cloud_identity_survives_reconnect_but_socket_numbers_do_not() {
+        let id = crate::model::id();
+        let mut live = LiveSpeakers {
+            voices: Voices::from([("小林".into(), id.clone())]),
+            ..Default::default()
+        };
+        let mut ch = Channel::default();
+        assert_eq!(live.assign("0", &mut ch), "说话人 1");
+        assert_eq!(live.assign("0", &mut ch), "说话人 1");
+        assert_eq!(live.assign("小林", &mut ch), "小林");
+        assert_eq!(live.assign("任意未登记名称", &mut ch), "说话人 2");
         for _ in 0..42 {
-            let mut next = Channel::default();
-            assert!(live.resolve("10", None, &mut next).is_none());
-            assert_eq!(live.resolve("10", Some(&sample(1)), &mut next).unwrap(), b);
-            assert_eq!(live.resolve("30", Some(&sample(0)), &mut next).unwrap(), a);
-            assert_eq!(live.resolve("30", None, &mut next).unwrap(), a);
-            assert_eq!(live.resolve("", Some(&sample(1)), &mut next).unwrap(), b);
-            assert!(live.resolve("", Some(&sample(3)), &mut next).is_none());
-            let mut ambiguous = sample(0);
-            ambiguous[0] = 0.71;
-            ambiguous[1] = 0.70;
-            assert!(live.resolve("12", Some(&ambiguous), &mut next).is_none());
+            let mut ch = Channel::default();
+            assert_eq!(live.assign("0", &mut ch), "其他人");
+            assert_eq!(live.assign(&id, &mut ch), "小林");
+            assert_eq!(live.assign("小林", &mut ch), "小林");
         }
         assert_eq!(live.next, 2);
-        assert_eq!(live.samples[&a].len(), 16);
+        let mut resumed = Channel::default();
+        assert_eq!(live.assign("0", &mut resumed), "其他人");
+        assert_eq!(live.assign("0", &mut resumed), "说话人 3");
+        assert_eq!(live.assign("0", &mut resumed), "说话人 3");
+    }
+    #[test]
+    fn requests_respect_diarization_and_the_selected_account() {
+        let voices = Voices::from([("小林".into(), crate::model::id())]);
+        let mut r = json!({"enable_speaker_info":false});
+        configure(&mut r, &voices, true);
+        assert!(r.get("voiceprints").is_none());
+        r["enable_speaker_info"] = json!(true);
+        configure(&mut r, &Voices::default(), true);
+        assert!(r.get("voiceprints").is_none());
+        configure(&mut r, &voices, true);
+        assert_eq!(r["ssd_mode"], 2);
+        assert_eq!(r["voiceprints"][0]["id"], voices["小林"]);
+        assert!(!r.to_string().contains("小林"));
+        for mode in ["200", "300", ""] {
+            let mut f = json!({"enable_speaker_info":true});
+            if !mode.is_empty() {
+                f["ssd_version"] = json!(mode);
+            }
+            configure(&mut f, &voices, false);
+            assert_eq!(f["ssd_version"], if mode == "200" { "200" } else { "300" });
+            assert_eq!(f["voiceprints"], r["voiceprints"]);
+            assert!(f.get("ssd_mode").is_none());
+        }
+        assert_ne!(index("k1"), index("k2"));
+        assert_eq!(index(" k1"), index("k1"));
     }
 }

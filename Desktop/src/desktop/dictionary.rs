@@ -35,7 +35,13 @@ pub(crate) struct Dictionary {
     sheet: Option<Sheet>,
     draft: Draft,
     voice_error: Option<String>,
-    voice_opened: bool,
+    pub(crate) voice_opened: bool,
+    voice_revision: (usize, usize),
+    file_voices: bool,
+    legacy_names: Vec<String>,
+    pending_voices: Vec<people::Candidate>,
+    show_pending: bool,
+    preview_voice: Option<String>,
     scroll_reset: usize,
 }
 enum Sheet {
@@ -63,7 +69,12 @@ struct Draft {
     error: String,
     last_added: String,
     audio: Option<std::path::PathBuf>,
-    extracting: Option<Receiver<Result<Vec<f32>, String>>>,
+    extracting: Option<Receiver<Result<voice::Voices, String>>>,
+    tos: voice::Storage,
+    editing_storage: bool,
+    consent: bool,
+    source_link: String,
+    source_tab: usize,
 }
 fn scope_name(scope: &str) -> &str {
     if scope.is_empty() {
@@ -78,6 +89,9 @@ fn button(ui: &mut Ui, r: Rect, key: impl Hash, name: &str, primary: bool, enabl
     } else {
         None
     };
+    if let Some(hit) = hit.as_ref() {
+        hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    }
     let hovered = hit.as_ref().is_some_and(|v| v.hovered());
     let (bg, fg, border) = if !enabled {
         (WHITE, Color32::from_rgb(161, 172, 193), LINE)
@@ -236,6 +250,7 @@ impl Dictionary {
                 r.height() - 6.,
             );
             let hit = target(ui, rect, ("dictionary-tabs", idx));
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
             if hit.clicked() {
                 self.tab = idx;
             }
@@ -436,6 +451,17 @@ impl Dictionary {
         ) {
             self.open(Sheet::NewProject);
         }
+        if self.index.vocabulary.rows.is_empty() {
+            left(
+                ui,
+                pos2(r.left() + 4., at + 57.),
+                "词条和别名用于转写、纪要和会议助手",
+                13.,
+                false,
+                MUTED,
+            );
+            return;
+        }
         let preview = box_at(r.left(), at + 44., 108., 29.);
         let hit = target(ui, preview, "effective-terms");
         tile(
@@ -524,14 +550,16 @@ impl Dictionary {
             color,
         );
         let count = self.index.rows.get(key).map_or(0, Vec::len);
-        center(
-            ui,
-            r.right_center() - vec2(20., 0.),
-            &count.to_string(),
-            11.5,
-            true,
-            color,
-        );
+        if count > 0 {
+            center(
+                ui,
+                r.right_center() - vec2(20., 0.),
+                &count.to_string(),
+                11.5,
+                true,
+                color,
+            );
+        }
         if self
             .index
             .boxes
@@ -708,18 +736,7 @@ impl Dictionary {
                     "按回车添加，也可以先编辑再保存"
                 },
             );
-            if no_query {
-                if button(
-                    ui,
-                    box_at(at.x - 51., at.y + 31., 102., 34.),
-                    "first",
-                    "添加词条",
-                    false,
-                    true,
-                ) {
-                    self.open(Sheet::Add);
-                }
-            } else {
+            if !no_query {
                 if button(
                     ui,
                     box_at(at.x - 103., at.y + 31., 102., 34.),
@@ -863,7 +880,16 @@ impl Dictionary {
     }
     fn harvest(&mut self, app: &mut App, ui: &mut Ui, r: Rect, inbox: &Inbox, can_merge: bool) {
         let total = inbox.frequent.len() + inbox.single.len();
-        section(ui, r, "收割箱", format!("{} 个候选", inbox.frequent.len()));
+        section(
+            ui,
+            r,
+            "候选词",
+            if total > 0 {
+                format!("{total} 个")
+            } else {
+                String::new()
+            },
+        );
         if total > 0
             && button(
                 ui,

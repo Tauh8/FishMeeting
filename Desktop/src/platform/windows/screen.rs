@@ -10,7 +10,7 @@ pub fn windows() -> Vec<Window> {
         let mut buf = [0u16; 512];
         let mut pid = 0;
         GetWindowThreadProcessId(w, &mut pid);
-        if pid != std::process::id() && IsWindowVisible(w) != 0 && IsIconic(w) == 0 {
+        if pid != std::process::id() && IsWindowVisible(w) != 0 {
             let length = GetWindowTextW(w, buf.as_mut_ptr(), 512);
             if length > 0 {
                 let out = &mut *(ctx as *mut Vec<Window>);
@@ -22,6 +22,7 @@ pub fn windows() -> Vec<Window> {
                 let bundle = crate::detection::application_id(&exe).to_owned();
                 let name = exe.trim_end_matches(".exe");
                 out.push(Window {
+                    hidden: IsIconic(w) != 0,
                     handle: w as isize,
                     title: format!(
                         "{} · {}",
@@ -107,4 +108,21 @@ pub fn permitted() -> bool {
 }
 pub fn request() {
     super::privacy()
+}
+
+pub struct Source(Window);
+impl Source {
+    pub fn new(w: &Window) -> Option<Self> {
+        Some(Self(w.clone()))
+    }
+    pub fn latest(&self) -> Result<Option<std::sync::Arc<RgbImage>>, ()> {
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(self.0.handle as HWND, &mut pid);
+            if pid != self.0.pid {
+                return Err(());
+            }
+        }
+        Ok(capture(&self.0).map(std::sync::Arc::new))
+    }
 }

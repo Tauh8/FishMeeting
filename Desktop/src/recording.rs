@@ -49,7 +49,8 @@ pub fn tracks(key: &str) -> Vec<Track> {
 
 fn transcribe(note: &Note, tracks: Vec<Track>, mut c: Config) -> Result<Vec<Line>> {
     c.file_asr.streaming = false;
-    let config = c.file_config();
+    let mut config = c.file_config();
+    let speakers = config.file_asr.text.speakers;
     let mut lines = vec![];
     for track in tracks.into_iter().filter(|t| t.selected) {
         ensure!(
@@ -57,6 +58,7 @@ fn transcribe(note: &Note, tracks: Vec<Track>, mut c: Config) -> Result<Vec<Line
                 && track.path.symlink_metadata()?.is_file(),
             "音轨已发生变化"
         );
+        config.file_asr.text.speakers = speakers && !track.mic;
         let mut rows = service::import(&track.path, &config, &note.project)?;
         if track.mic {
             for l in &mut rows {

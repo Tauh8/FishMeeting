@@ -57,6 +57,11 @@ pub struct Line {
     pub text: String,
 }
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Revisit {
+    pub photo: String,
+    pub time: f64,
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Photo {
     pub id: String,
     pub time: f64,
@@ -103,6 +108,10 @@ pub struct Note {
     pub lines: Vec<Line>,
     pub points: Vec<Point>,
     pub photos: Vec<Photo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub revisits: Vec<Revisit>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<crate::materials::Material>,
     pub tasks: Vec<Todo>,
     pub audio_bytes: u64,
     pub names: BTreeMap<String, String>,
@@ -132,6 +141,19 @@ impl Note {
     }
     pub fn speaker<'a>(&'a self, key: &'a str) -> &'a str {
         self.names.get(key).map(String::as_str).unwrap_or(key)
+    }
+    pub fn revisit_context(&self) -> String {
+        let mut out = String::new();
+        for r in &self.revisits {
+            if let Some(p) = self.photos.iter().find(|p| p.id == r.photo) {
+                out.push_str(&format!(
+                    "{} 再次讲解 {} 的画面，引用原图时间，不重复配图。\n",
+                    stamp(r.time),
+                    stamp(p.time)
+                ));
+            }
+        }
+        out
     }
     pub fn transcript(&self) -> String {
         self.lines

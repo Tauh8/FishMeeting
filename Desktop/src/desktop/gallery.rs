@@ -122,7 +122,27 @@ impl Gallery {
         }
     }
 
-    pub(super) fn grid(&mut self, ui: &mut Ui, photos: &[Photo], indices: &[usize], strip: bool) {
+    pub(super) fn photo_times(ui: &mut Ui, note: &Note, i: usize) {
+        let photos = &note.photos;
+        ui.add_space(2.);
+        ui.label(label(&stamp(photos[i].time), 12., false, MUTED));
+        let times = note
+            .revisits
+            .iter()
+            .filter(|r| r.photo == photos[i].id)
+            .map(|r| stamp(r.time))
+            .collect::<Vec<_>>();
+        if !times.is_empty() {
+            ui.label(label(
+                &format!("再次讲解  {}", times.join(" · ")),
+                12.,
+                false,
+                ACCENT,
+            ));
+        }
+    }
+    pub(super) fn grid(&mut self, ui: &mut Ui, note: &Note, indices: &[usize], strip: bool) {
+        let photos = &note.photos;
         let columns = if strip {
             if ui.available_width() < 475. {
                 2
@@ -144,8 +164,7 @@ impl Gallery {
                     ui.vertical(|ui| {
                         ui.set_width(w);
                         self.thumbnail(ui, photos, i, w);
-                        ui.add_space(2.);
-                        ui.label(label(&stamp(photos[i].time), 12., false, MUTED));
+                        Self::photo_times(ui, note, i);
                     });
                 }
             });

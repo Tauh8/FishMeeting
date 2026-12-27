@@ -1,13 +1,13 @@
 pub(crate) use realtime::stream_file;
 mod playback;
 pub(crate) use playback::Playback;
-mod diagnostics;
+pub(crate) mod diagnostics;
 mod realtime;
 mod window;
 use window::Feed;
 pub(crate) use window::Resampler;
 mod timeline;
-pub(crate) use timeline::speaker_id;
+pub(crate) use timeline::turn_speaker;
 mod options;
 use crate::{model::*, Event};
 use anyhow::{bail, ensure, Context, Result};

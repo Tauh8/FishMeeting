@@ -291,6 +291,9 @@ pub fn prepare(dir: &Path, verify: bool) -> Result<()> {
     Ok(())
 }
 impl Invitation {
+    pub fn needs_profile(&self) -> bool {
+        BUNDLE.trim().is_empty() && self.selected.is_none() && self.bundle.is_empty()
+    }
     pub fn shortcut(&self) -> &'static str {
         if self.active() {
             "邀请配置"

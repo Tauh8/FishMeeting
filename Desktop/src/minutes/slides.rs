@@ -33,6 +33,9 @@ fn response_error(status: u16, body: &str) -> anyhow::Error {
         return anyhow::anyhow!("模型调用频率或配额受限，请稍后重试。");
     }
     if matches!(status, 400 | 422 | 431) {
+        if has(&["unsupported file", "file type", "file upload", "不支持文件"]) {
+            return anyhow::anyhow!(crate::materials::UNSUPPORTED);
+        }
         if has(&[
             "不支持图片",
             "不支持图像",
@@ -215,8 +218,9 @@ pub(super) fn send(
     system: &str,
     prompt: &str,
     sheets: &[Sheet],
+    files: Option<&crate::materials::Prepared>,
 ) -> Result<String> {
-    let address = crate::providers::endpoint(c)?;
+    let mut address = crate::providers::endpoint(c)?;
     let mut input = json!(prompt);
     if !sheets.is_empty() {
         let mut parts = vec![json!({"type":"text","text":prompt})];
@@ -226,52 +230,77 @@ pub(super) fn send(
         }
         input = Value::Array(parts)
     }
-    let mut resp=client.post(address).bearer_auth(c.key.trim()).json(&json!({"model":c.model,"messages":[{"role":"system","content":system},{"role":"user","content":input}]})).send().map_err(|err|if err.is_timeout(){anyhow::anyhow!("生成纪要超时")}else{anyhow::anyhow!("无法连接纪要模型")})?;
-    let status = resp.status();
-    if !status.is_success() {
-        let mut buf = Vec::new();
-        let _ = resp.take(4096).read_to_end(&mut buf);
-        return Err(response_error(
-            status.as_u16(),
-            &String::from_utf8_lossy(&buf),
-        ));
+    let mut body = json!({"model":c.model,"messages":[{"role":"system","content":system},{"role":"user","content":input}]});
+    if let Some(files) = files {
+        files.apply(&mut address, &mut body);
     }
-    let mut buf = Vec::new();
-    std::io::Read::by_ref(&mut resp)
-        .take(8 * 1024 * 1024)
-        .read_to_end(&mut buf)?;
-    let data: Value = serde_json::from_slice(&buf).context("无法读取模型回复")?;
-    let msg = &data["choices"][0];
-    if msg["finish_reason"] == "length" {
-        return Err(Limit.into());
-    }
-    let reply = msg["message"]["content"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .context("模型没有返回内容")?
-        .trim();
-    if !sheets.is_empty() && reply.len() <= 512 && !reply.contains(['{', '[', '\n']) {
-        let t = reply.to_lowercase();
-        if [
-            "超出单次",
-            "超过单次",
-            "单次上传",
-            "文件数量超出",
-            "图片数量超过",
-            "too many",
-            "image too large",
-            "request entity too large",
-            "您上传的图片",
-            "当前模型不支持图片",
-            "this model does not support images",
-        ]
-        .iter()
-        .any(|p| t.starts_with(p))
-        {
-            return Err(response_error(400, &t));
+    let attempt = || -> Result<String> {
+        let mut resp = client
+            .post(address.clone())
+            .bearer_auth(c.key.trim())
+            .json(&body)
+            .send()
+            .map_err(|err| {
+                if err.is_timeout() {
+                    anyhow::anyhow!("生成纪要超时")
+                } else {
+                    anyhow::anyhow!("无法连接纪要模型")
+                }
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let mut buf = Vec::new();
+            let _ = resp.take(4096).read_to_end(&mut buf);
+            return Err(response_error(
+                status.as_u16(),
+                &String::from_utf8_lossy(&buf),
+            ));
         }
+        let mut buf = Vec::new();
+        std::io::Read::by_ref(&mut resp)
+            .take(8 * 1024 * 1024)
+            .read_to_end(&mut buf)?;
+        let data =
+            crate::materials::normalize(serde_json::from_slice(&buf).context("无法读取模型回复")?);
+        let msg = &data["choices"][0];
+        if msg["finish_reason"] == "length" {
+            return Err(Limit.into());
+        }
+        let reply = msg["message"]["content"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .context("模型没有返回内容")?
+            .trim();
+        if !sheets.is_empty() && reply.len() <= 512 && !reply.contains(['{', '[', '\n']) {
+            let t = reply.to_lowercase();
+            if [
+                "超出单次",
+                "超过单次",
+                "单次上传",
+                "文件数量超出",
+                "图片数量超过",
+                "too many",
+                "image too large",
+                "request entity too large",
+                "您上传的图片",
+                "当前模型不支持图片",
+                "this model does not support images",
+            ]
+            .iter()
+            .any(|p| t.starts_with(p))
+            {
+                return Err(response_error(400, &t));
+            }
+        }
+        Ok(reply.to_owned())
+    };
+    match attempt() {
+        Err(e) if crate::providers::report_failure("minutes", 1, &e) => {
+            std::thread::sleep(std::time::Duration::from_millis(650));
+            attempt()
+        }
+        result => result,
     }
-    Ok(reply.to_owned())
 }
 
 #[cfg(test)]
