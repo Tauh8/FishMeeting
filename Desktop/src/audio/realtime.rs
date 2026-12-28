@@ -586,7 +586,7 @@ pub(crate) fn stream_file(
                         for sample in file.samples::<i16>().take(count as usize){bytes.extend(sample?.to_le_bytes());}
                         ensure!(bytes.len()==count as usize*2,"录音读取不完整");
                         sent+=count;
-                        tick=tick.max(Instant::now()-Duration::from_millis(5))+Duration::from_secs_f64(count as f64/16000.);
+                        tick=tick.max(Instant::now().checked_sub(Duration::from_millis(5)).unwrap_or_else(Instant::now))+Duration::from_secs_f64(count as f64/16000.);
                         json!({"type":"input_audio_buffer.append","event_id":id(),"audio":STANDARD.encode(bytes)})
                     }else{
                         closing=true;

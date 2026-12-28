@@ -69,6 +69,30 @@ fn loopback_needs_silence(clock: &crate::session::Clock, sent: u64) -> bool {
     !clock.is_paused() && clock.elapsed() - sent as f64 / 16000. >= 0.20
 }
 
+fn loopback_silence_frames(
+    clock: &crate::session::Clock,
+    sent: u64,
+    rate: u32,
+    final_flush: bool,
+) -> usize {
+    if clock.is_paused() {
+        return 0;
+    }
+    let lag = clock.elapsed() - sent as f64 / 16000.;
+    let fill = if final_flush {
+        if lag < 0.02 {
+            return 0;
+        }
+        lag.min(0.25)
+    } else {
+        if !loopback_needs_silence(clock, sent) {
+            return 0;
+        }
+        (lag - 0.05).clamp(0.05, 0.25)
+    };
+    (fill * rate as f64).round() as usize
+}
+
 fn capture_frame(paused: &AtomicBool, frame: Vec<f32>) -> Vec<f32> {
     if paused.load(Ordering::Acquire) {
         Vec::new()
@@ -224,6 +248,7 @@ fn consume(
     // Even on a device or disk error, close the input and join the transcript
     // worker before announcing Stopped. No late utterances can leak into the next session.
     let recording = (|| -> Result<()> {
+        let mut topped_up = false;
         loop {
             let ended = stop.load(Ordering::Acquire);
             if ended {
@@ -233,17 +258,37 @@ fn consume(
             }
             let data = match rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(v) => v,
-                Err(_) if ended => break,
+                Err(_) if ended => {
+                    if !me && cfg!(windows) && !topped_up {
+                        topped_up = true;
+                        let frames = loopback_silence_frames(&clock, sent, rate, true);
+                        if frames > 0 {
+                            vec![0.; channels * frames]
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("录音设备已断开"),
                 Err(_) if (me || !cfg!(windows)) && last_input.elapsed().as_secs() >= 5 => {
                     bail!("未收到音频，请检查录音权限和当前声音设备")
                 }
                 Err(_) if !me && cfg!(windows) => {
-                    // Loopback may deliver no frames while the endpoint is silent. Keep timestamps in sync.
-                    if !loopback_needs_silence(&clock, sent) {
-                        continue;
+                    // Loopback may deliver no frames while the endpoint is silent. Keep timestamps and pause state in sync.
+                    if clock.is_paused() {
+                        if was_paused {
+                            continue;
+                        }
+                        Vec::new()
+                    } else {
+                        let frames = loopback_silence_frames(&clock, sent, rate, false);
+                        if frames == 0 {
+                            continue;
+                        }
+                        vec![0.; channels * frames]
                     }
-                    vec![0.; channels * (rate / 20) as usize]
                 }
                 Err(_) => continue,
             };
@@ -297,6 +342,9 @@ fn consume(
                     feed.append(&pcm);
                 }
                 pcm.clear();
+            }
+            if ended && topped_up {
+                break;
             }
         }
 
@@ -374,11 +422,59 @@ mod tests {
         clock.set(true);
         std::thread::sleep(Duration::from_millis(240));
         assert!(!loopback_needs_silence(&clock, 0));
+        assert_eq!(loopback_silence_frames(&clock, 0, 48000, false), 0);
         clock.set(false);
         assert!(!loopback_needs_silence(&clock, 0));
         std::thread::sleep(Duration::from_millis(225));
         assert!(loopback_needs_silence(&clock, 0));
+        assert!(loopback_silence_frames(&clock, 0, 48000, false) >= 4800);
         assert!(!loopback_needs_silence(&clock, 16000));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn silent_windows_loopback_stays_synced_and_pauses_cleanly() {
+        let note = Note::new("silent-sync", "test");
+        let dir = folder(&note.id);
+        note.save().unwrap();
+        let (_tx_pcm, frames) = std::sync::mpsc::channel::<Vec<f32>>();
+        let (tx, events) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let clock = crate::session::Clock::default();
+        let stop_c = stop.clone();
+        let clock_c = clock.clone();
+        let worker = std::thread::spawn(move || {
+            consume(
+                note,
+                Config::default(),
+                false,
+                stop_c,
+                tx,
+                clock_c,
+                2,
+                48000,
+                frames,
+                || Ok(()),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(450));
+        clock.set(true);
+        std::thread::sleep(Duration::from_millis(350));
+        clock.set(false);
+        std::thread::sleep(Duration::from_millis(450));
+        let expected_secs = clock.elapsed();
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap().unwrap();
+        let reader = hound::WavReader::open(dir.join("system.wav")).unwrap();
+        let actual_secs = reader.duration() as f64 / 16000.;
+        assert!(
+            (actual_secs - expected_secs).abs() <= 0.12,
+            "actual={actual_secs:.3}s expected={expected_secs:.3}s"
+        );
+        assert!(events
+            .try_iter()
+            .any(|evt| matches!(evt, Event::Level(v) if v == 0.)));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn paused_callbacks_never_reach_audio_or_advance_its_clock() {

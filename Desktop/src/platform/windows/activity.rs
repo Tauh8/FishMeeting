@@ -6,7 +6,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use windows::{
-    core::Interface,
+    core::{Interface, HRESULT},
     Win32::{Media::Audio::*, System::Com::*},
 };
 
@@ -32,20 +32,31 @@ pub(super) fn process(pid: u32) -> String {
     }
 }
 
-struct Com;
+pub(super) struct Com(bool);
+impl Com {
+    pub(super) unsafe fn init() -> Option<Self> {
+        const RPC_E_CHANGED_MODE: HRESULT = HRESULT(0x8001_0106_u32 as i32);
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        Some(Self(hr.is_ok()))
+    }
+}
 impl Drop for Com {
     fn drop(&mut self) {
-        unsafe { CoUninitialize() }
+        if self.0 {
+            unsafe { CoUninitialize() }
+        }
     }
 }
 
 pub(crate) fn activities(windows: &[Window]) -> BTreeMap<String, Audio> {
     let mut result = BTreeMap::<String, Audio>::new();
     unsafe {
-        if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+        let Some(_com) = Com::init() else {
             return result;
-        }
-        let _com = Com;
+        };
         let Ok(devices): windows::core::Result<IMMDeviceEnumerator> =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
         else {
@@ -93,4 +104,24 @@ pub(crate) fn activities(windows: &[Window]) -> BTreeMap<String, Audio> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn com_init_handles_sta_thread_without_failing() {
+        std::thread::spawn(|| unsafe {
+            assert!(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
+            {
+                let guard = Com::init().expect("RPC_E_CHANGED_MODE must be tolerated");
+                assert!(!guard.0);
+                let _ = activities(&[]);
+            }
+            CoUninitialize();
+        })
+        .join()
+        .unwrap();
+    }
 }

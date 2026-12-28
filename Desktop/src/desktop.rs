@@ -296,7 +296,9 @@ impl App {
     }
     fn dialog(&mut self, d: Dialog, initial: String) {
         if matches!(d, Dialog::Window) {
-            self.last_scan = Instant::now() - Duration::from_secs(5);
+            self.last_scan = Instant::now()
+                .checked_sub(Duration::from_secs(5))
+                .unwrap_or_else(Instant::now);
         }
         self.ui_state.material_message.clear();
         self.ui_state.dialog_focus = true;
@@ -700,21 +702,32 @@ impl App {
                 self.ui_state.search_focus = false;
             }
             if self.query.is_empty() {
-                icon(
-                    ui,
-                    search.right_center() - vec2(30., 0.),
-                    "command",
-                    12.,
-                    MUTED,
-                );
-                center(
-                    ui,
-                    search.right_center() - vec2(16., 0.),
-                    "F",
-                    12.,
-                    true,
-                    MUTED,
-                );
+                if let Some(key) = crate::platform::COMMAND_KEY_LABEL {
+                    center(
+                        ui,
+                        search.right_center() - vec2(26., 0.),
+                        &format!("{key} F"),
+                        11.,
+                        true,
+                        MUTED,
+                    );
+                } else {
+                    icon(
+                        ui,
+                        search.right_center() - vec2(30., 0.),
+                        "command",
+                        12.,
+                        MUTED,
+                    );
+                    center(
+                        ui,
+                        search.right_center() - vec2(16., 0.),
+                        "F",
+                        12.,
+                        true,
+                        MUTED,
+                    );
+                }
             } else {
                 let clear =
                     Rect::from_center_size(search.right_center() - vec2(18., 0.), Vec2::splat(27.));

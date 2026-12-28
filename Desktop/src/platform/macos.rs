@@ -5,7 +5,10 @@ pub mod fonts;
 pub mod preferences;
 pub mod screen;
 pub mod updates;
-use std::{path::Path, process::Command};
+use std::{net::Ipv4Addr, path::Path, process::Command};
+
+pub const COMMAND_KEY_LABEL: Option<&str> = None;
+
 #[cfg(not(test))]
 fn home() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"))
@@ -33,4 +36,7 @@ pub fn privacy() {
     let _ = Command::new("open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy")
         .spawn();
+}
+pub fn lan_ipv4() -> Option<Ipv4Addr> {
+    None
 }

@@ -365,7 +365,9 @@ impl App {
                     self.import();
                 } else if !screen::permitted() {
                     screen::request();
-                    self.last_scan = Instant::now() - Duration::from_secs(5);
+                    self.last_scan = Instant::now()
+                        .checked_sub(Duration::from_secs(5))
+                        .unwrap_or_else(Instant::now);
                 } else {
                     self.dialog(Dialog::Window, String::new());
                 }

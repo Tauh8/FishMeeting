@@ -254,16 +254,20 @@ pub fn atomic_file(
         .create_new(true)
         .write(true)
         .open(&tmp)?;
-    let result = (|| {
+    let write_result = (|| -> Result<()> {
         {
             let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
             encode(&mut writer)?;
             writer.flush()?;
         }
         file.sync_all()?;
-        fs::rename(&tmp, path)?;
         Ok(())
     })();
+    drop(file);
+    let result = write_result.and_then(|()| {
+        fs::rename(&tmp, path)?;
+        Ok(())
+    });
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }

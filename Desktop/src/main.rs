@@ -238,7 +238,9 @@ impl App {
                 }
             }
         });
-        let then = Instant::now() - Duration::from_secs(30);
+        let then = Instant::now()
+            .checked_sub(Duration::from_secs(30))
+            .unwrap_or_else(Instant::now);
         Self {
             config,
             invitation,
@@ -382,7 +384,9 @@ impl App {
             self.clock = Default::default();
             self.level = -1.;
             self.watches = Default::default();
-            self.last_alert = Instant::now() - Duration::from_secs(30);
+            self.last_alert = Instant::now()
+                .checked_sub(Duration::from_secs(30))
+                .unwrap_or_else(Instant::now);
         }
         self.title.clear();
         self.status.clear();
