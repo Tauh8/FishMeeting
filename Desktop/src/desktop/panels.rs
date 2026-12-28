@@ -224,11 +224,7 @@ impl App {
                                 settings::Pane::Invite,
                                 Art::Invite,
                                 "输入邀请码",
-                                if self.invitation.needs_profile() {
-                                    "载入邀请文件 profile.fm，再输入邀请码"
-                                } else {
-                                    "使用邀请人共享的模型和语音服务"
-                                },
+                                "直接用作者的 Key，免配置马上开用！",
                             ),
                             (
                                 settings::Pane::Providers,

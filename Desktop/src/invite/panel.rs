@@ -47,7 +47,7 @@ impl Invitation {
                 });
             } else {
                 ui.label(
-                    RichText::new("使用邀请人共享的语音服务和纪要模型。")
+                    RichText::new("输入邀请码就能直接用作者的 Key，免去繁琐配置！")
                         .color(MUTED)
                         .size(13.5),
                 );
@@ -56,9 +56,9 @@ impl Invitation {
                         let supplied = self.selected.is_some() || !self.bundle.is_empty();
                         ui.label(
                             RichText::new(if supplied {
-                                "已载入邀请文件"
+                                "已选好邀请文件"
                             } else {
-                                "首次使用请载入 profile.fm"
+                                "首次使用请先选一下收到的邀请文件"
                             })
                             .size(13.)
                             .color(MUTED),
@@ -86,8 +86,7 @@ impl Invitation {
                                         self.focus = true;
                                     }
                                     Err(_) => {
-                                        self.error =
-                                            "无法读取邀请文件，请选择有效的 profile.fm。".into()
+                                        self.error = "无法读取这份邀请文件，请重新选择试试。".into()
                                     }
                                 }
                             }

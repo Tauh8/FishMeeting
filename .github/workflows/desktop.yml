@@ -14,8 +14,8 @@ on:
       macos_runner:
         description: macOS version for this manual run
         type: choice
-        options: [macos-15, macos-26]
-        default: macos-15
+        options: [macos-26, macos-15]
+        default: macos-26
       verified_run:
         description: "Optional signing test on Intel using an already verified main push run ID (arm64 build)"
         type: string
@@ -38,7 +38,7 @@ jobs:
         include:
           - os: windows-2022
             asset: windows-x64
-          - os: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+          - os: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-15' && 'macos-15' || 'macos-26' }}
             asset: macos-arm64
     name: Test and package ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
@@ -138,8 +138,8 @@ jobs:
     environment: macos-release
     runs-on: >-
       ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run &&
-          (inputs.macos_runner == 'macos-26' && 'macos-26-intel' || 'macos-15-intel') ||
-          github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+          (inputs.macos_runner == 'macos-15' && 'macos-15-intel' || 'macos-26-intel') ||
+          github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-15' && 'macos-15' || 'macos-26' }}
     env:
       VERIFY_EXISTING_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run != '' }}
     timeout-minutes: 115
