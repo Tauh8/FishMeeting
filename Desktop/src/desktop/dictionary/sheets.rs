@@ -47,8 +47,8 @@ impl Dictionary {
                     Ok(done) => close |= done,
                     Err(e) => self.draft.error = e.to_string(),
                 }
-                if !self.draft.error.is_empty() {
-                    ui.add(egui::Label::new(label(&self.draft.error, 13., false, RED)).wrap());
+                if inline_message(ui, &self.draft.error, RED) {
+                    self.draft.error.clear();
                 }
             });
         if (close || modal.should_close()) && self.draft.extracting.is_none() {

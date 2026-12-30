@@ -4,9 +4,10 @@ use egui::{pos2, vec2, Align2, Id, Pos2, Rect};
 mod paint;
 pub(crate) use paint::install_fonts;
 use paint::*;
-#[path = "desktop/illustration.rs"]
-mod illustration;
-use illustration::*;
+mod components;
+mod notices;
+pub(crate) use components::inline_message;
+use components::*;
 #[path = "desktop/assistant.rs"]
 mod assistant;
 #[path = "desktop/completion.rs"]
@@ -34,7 +35,7 @@ mod panels;
 mod settings;
 const EDGE: Color32 = Color32::from_rgb(211, 219, 233);
 const CANVAS: Color32 = Color32::WHITE;
-const SUBTLE: Color32 = Color32::from_rgb(246, 248, 252);
+const SUBTLE: Color32 = Color32::from_rgb(245, 247, 251);
 const HOVER: Color32 = Color32::from_rgb(238, 243, 251);
 const PRESS: Color32 = Color32::from_rgb(26, 75, 181);
 const ACCENT_HOVER: Color32 = Color32::from_rgb(31, 83, 191);
@@ -45,10 +46,10 @@ const TOP: f32 = 56.;
 
 use egui::{Align, Button, Frame, Layout, Margin, Stroke, TextEdit, TextStyle, Ui};
 
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(37, 93, 210);
-pub(crate) const INK: Color32 = Color32::from_rgb(33, 41, 52);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(85, 101, 122);
-const PALE: Color32 = Color32::from_rgb(234, 242, 255);
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(26, 96, 216);
+pub(crate) const INK: Color32 = Color32::from_rgb(29, 39, 55);
+pub(crate) const MUTED: Color32 = Color32::from_rgb(83, 100, 125);
+const PALE: Color32 = Color32::from_rgb(232, 241, 255);
 const LINE: Color32 = Color32::from_rgb(228, 233, 243);
 const WHITE: Color32 = Color32::WHITE;
 
@@ -95,7 +96,7 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
         &mut w.open,
         &mut w.noninteractive,
     ] {
-        state.corner_radius = 6.into();
+        state.corner_radius = 8.into();
         state.expansion = 0.;
     }
     for (key, size) in [
@@ -107,11 +108,23 @@ pub fn setup(ctx: &egui::Context, style: &mut egui::Style) {
         let heading = key == TextStyle::Heading;
         style.text_styles.insert(key, font(size, heading));
     }
+    style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     style.spacing.interact_size = Vec2::new(32., 32.);
     style.spacing.icon_width = 18.;
     style.spacing.item_spacing = Vec2::new(12., 12.);
     style.spacing.text_edit_width = 270.;
     style.spacing.icon_spacing = 8.;
+}
+
+pub(crate) fn library_progress(ui: &mut Ui) {
+    let area = ui.max_rect();
+    Art::Notes.draw(ui, area.center() - vec2(0., 32.), 72.);
+    let mut row = child(
+        ui,
+        Rect::from_center_size(area.center() + vec2(0., 28.), vec2(144., 34.)),
+        "loading-library",
+    );
+    loading(&mut row, "正在打开会议库");
 }
 
 pub(crate) fn sheet() -> Frame {
@@ -181,8 +194,15 @@ pub(super) enum Dialog {
     Names,
     Phone,
     Notice,
+    ImportSetup,
     Transcribe,
     Rename,
+}
+struct TaskChange {
+    meeting: String,
+    task: String,
+    done: bool,
+    at: Instant,
 }
 pub(super) struct State {
     pub previous: Page,
@@ -197,17 +217,28 @@ pub(super) struct State {
     pub(super) dialog: Option<Dialog>,
     input: String,
     filter: usize,
-    project_filter: String,
+    pub(super) project_filter: String,
     settings: usize,
     services: settings::Services,
     pub meeting_settings: bool,
+    return_from_settings: Option<Page>,
     pub loading_files: Option<String>,
     pub finish_after_files: bool,
     material_message: String,
+    hidden_material_warning: Option<String>,
     dialog_focus: bool,
     pub(super) dict: dictionary::Dictionary,
     task_filter: usize,
+    pub(super) search_result: Option<String>,
     search_focus: bool,
+    incidents: notices::Incidents,
+    success: Option<(String, Instant)>,
+    task_undo: Option<TaskChange>,
+}
+impl State {
+    fn confirm(&mut self, message: &str) {
+        self.success = Some((message.to_owned(), Instant::now()));
+    }
 }
 impl Default for State {
     fn default() -> Self {
@@ -228,13 +259,19 @@ impl Default for State {
             settings: 1,
             services: Default::default(),
             meeting_settings: false,
+            return_from_settings: None,
             loading_files: None,
             finish_after_files: false,
             material_message: String::new(),
+            hidden_material_warning: None,
             dialog_focus: false,
             dict: Default::default(),
             task_filter: 0,
+            search_result: None,
             search_focus: false,
+            success: None,
+            incidents: Default::default(),
+            task_undo: None,
         }
     }
 }
@@ -282,23 +319,35 @@ impl App {
         self.ui_state.excerpt = None;
         self.rename = None;
         self.alert.clear();
+        if self.ui_state.return_from_settings != Some(page) {
+            self.clear_incidents();
+        }
         self.status.clear();
         self.ui_state.dialog = None;
         self.reader.stop();
         self.ui_state.meeting_settings = false;
+        self.ui_state.success = None;
+        self.ui_state.task_undo = None;
         self.ui_state.dict.voice_opened = false;
+        let returning = (self.page == Page::Meeting && self.ui_state.previous == page)
+            || self.ui_state.return_from_settings == Some(page);
+        self.ui_state.return_from_settings = None;
         self.page = page;
         self.images.clear();
-        if page != Page::Library {
+        if !returning && page != Page::Library {
             self.ui_state.project_filter.clear();
         }
-        self.query.clear();
+        if !returning {
+            self.query.clear();
+            self.ui_state.filter = 0;
+        }
     }
     fn dialog(&mut self, d: Dialog, initial: String) {
         if matches!(d, Dialog::Window) {
             self.last_scan = Instant::now() - Duration::from_secs(5);
         }
         self.ui_state.material_message.clear();
+        self.ui_state.hidden_material_warning = None;
         self.ui_state.dialog_focus = true;
         self.ui_state.input = initial;
         self.ui_state.dialog = Some(d);
@@ -308,10 +357,13 @@ impl App {
             .preferences
             .save(&self.invitation.personal_config(&self.config))
         {
-            Ok(()) if notice => self.status = "设置已保存".into(),
+            Ok(()) if notice => self.feedback("设置已保存"),
             Err(e) => self.status = e.to_string(),
             _ => {}
         }
+    }
+    pub(crate) fn feedback(&mut self, message: &str) {
+        self.ui_state.confirm(message);
     }
     fn projects(&self) -> Vec<String> {
         let mut list = self.config.projects.clone();
@@ -339,6 +391,7 @@ impl App {
                 }
                 if self.page == Page::Meeting {
                     if self.ui_state.meeting_settings {
+                        line(ui, pos2(RAIL, TOP), pos2(area.right(), TOP));
                         let back = box_at(area.left() + 15., 10., 128., 36.);
                         let hit = target(ui, back, "return-to-chat");
                         icon(
@@ -356,20 +409,26 @@ impl App {
                             true,
                             ACCENT,
                         );
-                        if hit.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        hit.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "返回会议")
+                        });
+                        if hit.clicked()
+                            || (self.ui_state.dialog.is_none()
+                                && !ui.memory(|m| m.any_popup_open())
+                                && ui.input(|i| i.key_pressed(egui::Key::Escape)))
+                        {
                             self.ui_state.meeting_settings = false;
                             self.ui_state.services.reset_editor();
                             self.ui_state.chat.focus = true;
                         }
-                        let y = TOP + self.notice(ui, area, TOP);
+                        let y = TOP;
                         self.settings_view(ui, Rect::from_min_max(pos2(area.left(), y), area.max));
                     } else {
                         self.detail(ui, area);
                     }
                 } else {
                     self.top(ui, area);
-                    let mut top = TOP;
-                    top += self.notice(ui, area, top);
+                    let top = TOP;
                     let r = Rect::from_min_max(pos2(RAIL, top), area.max);
                     if self.page == Page::Dictionary {
                         let mut dict = std::mem::take(&mut self.ui_state.dict);
@@ -406,149 +465,9 @@ impl App {
                                 });
                         });
                 }
-                self.show_dialog(ctx);
             });
-    }
-    fn notice(&mut self, ui: &mut Ui, area: Rect, y: f32) -> f32 {
-        if let Some(hit) = self.watches.hits.front() {
-            let r = box_at(area.left() + 18., y + 6., area.width() - 36., 38.);
-            tile(ui, r, 12, Color32::from_rgb(255, 245, 222), CLEAR);
-            icon(
-                ui,
-                r.left_center() + vec2(18., 0.),
-                "bell.fill",
-                15.,
-                ACCENT,
-            );
-            let message = format!("{}  ·  {}", hit.title(), hit.quote);
-            let rect = box_at(r.left() + 35., r.top(), r.width() - 256., 38.);
-            clipped(ui, rect, &message, 13., true, INK);
-            ui.interact(rect, Id::new("event-evidence"), egui::Sense::hover())
-                .on_hover_text(message);
-            for (resume, label, dx, w) in [
-                (true, "误报，继续提醒", 205., 118.),
-                (false, "结束提醒", 86., 84.),
-            ] {
-                let b = box_at(r.right() - dx, r.top(), w, 38.);
-                center(ui, b.center(), label, 13., !resume, ACCENT);
-                if target(ui, b, ("ack", resume)).clicked()
-                    && !self.watches.acknowledge(resume, self.clock.elapsed())
-                {
-                    self.status = "已有同名提醒或等待中的事件已满。".into();
-                }
-            }
-            return 50.;
-        }
-        let missing = self.watches.model_notice.filter(|_| {
-            !self.watches.pending.is_empty() && self.status.is_empty() && self.alert.is_empty()
-        });
-        if self.status.is_empty() && self.alert.is_empty() && missing.is_none() {
-            return 0.;
-        }
-        let called = !self.alert.is_empty();
-        let message = if called {
-            format!("有人叫你  ·  {}", self.alert)
-        } else if let Some(note) = missing {
-            note.to_owned()
-        } else {
-            self.status.clone()
-        };
-        let active = called || (self.status.contains("录音") && self.status.contains("权限"));
-        let exported =
-            !called && self.ui_state.exported.is_some() && self.status.starts_with("已导出 ");
-        let detail = !exported
-            && !active
-            && (message.starts_with("豆包实时转写")
-                || message.contains("失败")
-                || message.contains("异常")
-                || message.contains("权限")
-                || message.contains("不足"));
-        let r = box_at(area.left() + 18., y + 6., area.width() - 36., 38.);
-        tile(
-            ui,
-            r,
-            12,
-            if called {
-                Color32::from_rgb(255, 245, 222)
-            } else {
-                PALE
-            },
-            CLEAR,
-        );
-        icon(
-            ui,
-            r.left_center() + vec2(18., 0.),
-            if called { "bell.fill" } else { "info.circle" },
-            15.,
-            ACCENT,
-        );
-        let message_area = box_at(
-            r.left() + 35.,
-            r.top(),
-            r.width()
-                - if active || detail || exported {
-                    176.
-                } else {
-                    78.
-                },
-            38.,
-        );
-        clipped(ui, message_area, &message, 13., false, INK);
-        ui.interact(message_area, Id::new("notice"), egui::Sense::hover())
-            .on_hover_text(&message);
-        if exported {
-            let action = box_at(r.right() - 135., r.top(), 100., 38.);
-            center(ui, action.center(), "显示文件", 13., true, ACCENT);
-            if target(ui, action, "notice-export").clicked() {
-                if let Some(path) = &self.ui_state.exported {
-                    if let Err(e) = crate::platform::reveal(path) {
-                        self.status = format!("打开保存位置失败，{e}");
-                    }
-                }
-            }
-        } else if detail {
-            let action = box_at(r.right() - 135., r.top(), 100., 38.);
-            center(ui, action.center(), "查看详情", 13., true, ACCENT);
-            if target(ui, action, "notice-detail").clicked() {
-                self.dialog(Dialog::Notice, message);
-            }
-        } else if active {
-            let action = box_at(r.right() - 135., r.top(), 100., 38.);
-            center(
-                ui,
-                action.center(),
-                if called {
-                    "帮我回答"
-                } else {
-                    "打开隐私设置"
-                },
-                13.,
-                true,
-                ACCENT,
-            );
-            if target(ui, action, "notice-action").clicked() {
-                if called {
-                    self.ui_state.assistant = true;
-                    if self.ask_meeting(assistant::reply_prompt(&self.alert), None) {
-                        self.alert.clear();
-                    }
-                } else {
-                    crate::platform::privacy();
-                }
-            }
-        }
-        let close = box_at(r.right() - 34., r.top(), 32., 38.);
-        icon(ui, close.center(), "xmark", 11., MUTED);
-        if target(ui, close, "notice-close").clicked() {
-            if called {
-                self.alert.clear()
-            } else if missing.is_some() {
-                self.watches.model_notice = None;
-            } else {
-                self.status.clear()
-            }
-        }
-        50.
+        self.show_dialog(ctx);
+        self.show_notices(ctx);
     }
     fn rail(&mut self, ui: &mut Ui, r: Rect) {
         let bg = box_at(0., 0., RAIL, r.height());
@@ -556,15 +475,34 @@ impl App {
         line(ui, bg.right_top(), bg.right_bottom());
         fish(ui, pos2(40., 74.), 40.);
         let live = self.stop.is_some();
-        let selected = if self.page == Page::Meeting {
+        let selected = if self.ui_state.meeting_settings {
+            Page::Settings
+        } else if self.page == Page::Meeting {
             Page::Library
         } else {
             self.page
         };
         if live {
             let y = (r.height() * 0.35).max(140.);
-            ui.painter()
-                .circle_filled(pos2(40., y), 4., Color32::from_rgb(226, 53, 69));
+            if !self.stopping && !self.clock.is_paused() && self.level < 0. {
+                let mut connecting = child(ui, box_at(32., y - 8., 16., 16.), "connect-audio");
+                connecting.add(egui::Spinner::new().size(16.).color(ACCENT));
+            } else if self.stopping || self.clock.is_paused() {
+                icon(
+                    ui,
+                    pos2(40., y),
+                    if self.stopping {
+                        "doc.text"
+                    } else {
+                        "pause.fill"
+                    },
+                    13.,
+                    MUTED,
+                );
+            } else {
+                ui.painter()
+                    .circle_filled(pos2(40., y), 4., Color32::from_rgb(226, 53, 69));
+            }
             center(
                 ui,
                 pos2(40., y + 23.),
@@ -574,7 +512,7 @@ impl App {
                 INK,
             );
             tile(ui, box_at(14., y + 40., 52., 4.), 2, EDGE, CLEAR);
-            if self.level > 0. {
+            if self.level > 0. && !self.stopping && !self.clock.is_paused() {
                 tile(
                     ui,
                     box_at(14., y + 40., 52. * self.level, 4.),
@@ -583,18 +521,29 @@ impl App {
                     CLEAR,
                 );
             }
-            for (k, name, symbol) in [
-                (1, "转写", "text.alignleft"),
-                (0, "纪要", "doc.text"),
-                (4, "截图", "photo.on.rectangle"),
-            ] {
-                let dy = match k {
-                    1 => 62.,
-                    0 => 125.,
-                    _ => 188.,
+            if !self.stopping && !self.ui_state.meeting_settings {
+                let capturing = self.capture.is_some();
+                if rail_button(
+                    ui,
+                    y + 63.,
+                    if capturing {
+                        "切换窗口"
+                    } else {
+                        "选择窗口"
+                    },
+                    "rectangle.on.rectangle",
+                    capturing,
+                ) {
+                    self.pick_window();
+                }
+                let count = self.notes[self.selected].materials.len();
+                let name = if count == 0 {
+                    "添加材料".to_owned()
+                } else {
+                    format!("材料 {count}")
                 };
-                if rail_button(ui, y + dy, name, symbol, self.tab == k) {
-                    self.tab = k;
+                if rail_button(ui, y + 130., &name, "doc.badge.arrow.up", false) {
+                    self.dialog(Dialog::Materials, String::new());
                 }
             }
         } else {
@@ -629,7 +578,7 @@ impl App {
                         WHITE,
                     );
                 }
-                if clicked && !self.busy {
+                if clicked && !self.busy && self.page != p {
                     self.go(p);
                 }
             }
@@ -646,8 +595,53 @@ impl App {
             _ => "设置",
         };
         tile(ui, r, 0, WHITE, CLEAR);
-        let name = left(ui, pos2(x, 29.), title, 17., true, INK);
+        let mut title_x = x;
+        if let Some(previous) = self
+            .ui_state
+            .return_from_settings
+            .filter(|_| self.page == Page::Settings)
+        {
+            let back = box_at(x - 8., 10., 110., 36.);
+            let text = match previous {
+                Page::Home => "返回首页",
+                Page::Library => "返回会议库",
+                Page::Dictionary if self.ui_state.dict.tab == 1 => "返回声纹库",
+                Page::Dictionary => "返回词典",
+                _ => "返回",
+            };
+            let hit = target(ui, back, "settings-back");
+            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+            icon(
+                ui,
+                back.left_center() + vec2(11., 0.),
+                "chevron.left",
+                14.,
+                ACCENT,
+            );
+            left(
+                ui,
+                back.left_center() + vec2(25., 0.),
+                text,
+                14.,
+                true,
+                ACCENT,
+            );
+            if hit.clicked()
+                || (self.ui_state.dialog.is_none()
+                    && !ui.memory(|m| m.any_popup_open())
+                    && !ui.ctx().wants_keyboard_input()
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+            {
+                self.go(previous);
+                return;
+            }
+            title_x += 116.;
+        }
+        let name = left(ui, pos2(title_x, 29.), title, 17., true, INK);
         line(ui, r.left_bottom(), r.right_bottom());
+        if self.page == Page::Tasks {
+            self.task_tabs(ui, box_at(area.right() - 354., 8., 330., 40.));
+        }
         if self.page == Page::Dictionary {
             self.ui_state
                 .dict
@@ -664,10 +658,30 @@ impl App {
                     MUTED,
                 );
             }
-            let search = box_at(r.right() - 352., 11., 328., 34.);
+            let search_end = if self.page == Page::Library {
+                let mut import = child(
+                    ui,
+                    box_at(r.right() - 140., 11., 116., 34.),
+                    "import-recording",
+                );
+                if self.busy {
+                    loading(&mut import, "转写中");
+                } else if import
+                    .add_sized(vec2(116., 34.), primary("导入录音"))
+                    .clicked()
+                {
+                    self.import_recording(None);
+                }
+                r.right() - 152.
+            } else {
+                r.right() - 24.
+            };
+            let search = box_at(search_end - 328., 11., 328., 34.);
             let old = self.query.clone();
             let key = Id::new("search");
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            if self.ui_state.dialog.is_none()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
+            {
                 self.ui_state.search_focus = true;
             }
             tile(
@@ -699,7 +713,10 @@ impl App {
                 response.request_focus();
                 self.ui_state.search_focus = false;
             }
-            if self.query.is_empty() {
+            if self.query.is_empty()
+                && !response.has_focus()
+                && ui.ctx().os() == egui::os::OperatingSystem::Mac
+            {
                 icon(
                     ui,
                     search.right_center() - vec2(30., 0.),
@@ -715,12 +732,28 @@ impl App {
                     true,
                     MUTED,
                 );
+            } else if self.query.is_empty() {
+                if !response.has_focus() {
+                    center(
+                        ui,
+                        search.right_center() - vec2(30., 0.),
+                        "Ctrl F",
+                        12.,
+                        true,
+                        MUTED,
+                    );
+                }
             } else {
                 let clear =
                     Rect::from_center_size(search.right_center() - vec2(18., 0.), Vec2::splat(27.));
                 icon(ui, clear.center(), "xmark.circle.fill", 14., MUTED);
-                if target(ui, clear, "clear-search").clicked()
-                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                let reset = target(ui, clear, "clear-search");
+                reset.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "清空搜索")
+                });
+                if reset.on_hover_text("清空搜索").clicked()
+                    || (self.ui_state.dialog.is_none()
+                        && ui.input(|i| i.key_pressed(egui::Key::Escape)))
                 {
                     self.query.clear();
                 }
@@ -765,10 +798,12 @@ fn rail_button(ui: &mut Ui, y: f32, title: &str, symbol: &str, active: bool) -> 
 }
 
 #[cfg(test)]
+mod journeys;
+#[cfg(test)]
 mod tests {
     use super::*;
     use egui::{Context, Event as Input, Key, Modifiers, PointerButton, RawInput};
-    fn frame(ctx: &Context, app: &mut App, events: Vec<Input>) {
+    pub(super) fn frame(ctx: &Context, app: &mut App, events: Vec<Input>) {
         let mut events = events;
         if let Some(Input::Key { key, modifiers, .. }) = events.last() {
             events.push(Input::Key {
@@ -789,7 +824,7 @@ mod tests {
     fn click(ctx: &Context, app: &mut App, x: f32, y: f32) {
         click_button(ctx, app, pos2(x, y), PointerButton::Primary);
     }
-    fn click_button(ctx: &Context, app: &mut App, pos: Pos2, button: PointerButton) {
+    pub(super) fn click_button(ctx: &Context, app: &mut App, pos: Pos2, button: PointerButton) {
         frame(ctx, app, vec![Input::PointerMoved(pos)]);
         for pressed in [true, false] {
             frame(
@@ -805,7 +840,7 @@ mod tests {
         }
         frame(ctx, app, vec![]);
     }
-    fn press(key: Key, modifiers: Modifiers) -> Input {
+    pub(super) fn press(key: Key, modifiers: Modifiers) -> Input {
         Input::Key {
             key,
             physical_key: None,
@@ -853,6 +888,9 @@ mod tests {
         );
         assert_eq!(app.question, "拼");
         assert!(app.ui_state.chat.error.is_none() && app.ui_state.replies.is_empty());
+        app.config.key = "fixture".into();
+        app.config.model = "fixture-model".into();
+        frame(&ctx, &mut app, vec![]);
         click(&ctx, &mut app, 1124., 755.);
         assert!(ctx.memory(|m| m.is_popup_open(Id::new("assistant-models"))));
         assert!(app.ui_state.dialog.is_none());
@@ -916,7 +954,7 @@ mod tests {
             for (name, pane) in [
                 ("输入邀请码", Some(Pane::Invite)),
                 ("自己配置模型", Some(Pane::Providers)),
-                ("稍后设置", None),
+                ("先用本机录音", None),
             ] {
                 let load = shared::fresh_settings();
                 app.go(Page::Home);
@@ -999,7 +1037,7 @@ mod tests {
                 assert!(app.ui_state.services.pane == part);
                 find(&mut app, detail);
                 if part == Pane::Providers {
-                    hit(&mut app, "添加服务商");
+                    hit(&mut app, "阿里百炼");
                     find(&mut app, "服务商名称");
                 }
             }
@@ -1091,7 +1129,7 @@ mod tests {
     }
     #[test]
     fn export_menu_follows_document_tab_and_fits_beside_the_assistant() {
-        for (width, assistant) in [(1240., false), (820., true)] {
+        for (width, assistant) in [(1240., false), (920., true), (820., true)] {
             let ctx = Context::default();
             let mut app = App::new(&ctx);
             let mut note = Note::new("演示", "");
@@ -1110,7 +1148,7 @@ mod tests {
             app.notes = vec![note];
             app.open(0);
             app.ui_state.assistant = assistant;
-            app.ui_state.chat.expanded = assistant;
+            app.ui_state.chat.expanded = width == 820.;
             let draw = |app: &mut App, events| {
                 ctx.run(
                     RawInput {
@@ -1138,21 +1176,49 @@ mod tests {
                 let labels = draw(&mut app, vec![]);
                 let r = labels["导出"];
                 assert!(labels["会议画面"].right() < r.left());
-                let pos = r.center();
-                draw(&mut app, vec![Input::PointerMoved(pos)]);
-                for pressed in [true, false] {
-                    draw(
-                        &mut app,
-                        vec![Input::PointerButton {
-                            pos,
-                            button: PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        }],
-                    );
+                let mut select = |pos| {
+                    draw(&mut app, vec![Input::PointerMoved(pos)]);
+                    for pressed in [true, false] {
+                        draw(
+                            &mut app,
+                            vec![Input::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE,
+                            }],
+                        );
+                    }
+                    draw(&mut app, vec![]);
+                    draw(&mut app, vec![])
+                };
+                let tool = if tab == 0 {
+                    "朗读纪要"
+                } else {
+                    "重新转写"
+                };
+                assert!(!labels.contains_key("章节目录"));
+                if assistant {
+                    assert!(!labels.contains_key("选择模型"));
+                    assert!(labels.contains_key("配置模型"));
                 }
-                draw(&mut app, vec![]);
-                let menu = draw(&mut app, vec![]);
+                if width == 820. {
+                    let more = labels["•••"];
+                    assert!(more.left() > labels["会议画面"].right() && more.right() < r.left());
+                    assert!(!labels.contains_key(tool));
+                    let items = select(more.center());
+                    assert!(items.contains_key(tool));
+                    assert!(items.contains_key(if tab == 0 {
+                        "复制纪要"
+                    } else {
+                        "复制原文"
+                    }));
+                    select(more.center());
+                } else {
+                    assert!((labels[tool].center().y - r.center().y).abs() < 5.);
+                    assert!(labels[tool].left() > labels["会议画面"].right());
+                }
+                let menu = select(r.center());
                 for text in [header, "Word 文档", ".docx", "Markdown", ".md"] {
                     assert!(menu.contains_key(text), "missing {text} at {width}");
                 }
@@ -1339,11 +1405,11 @@ mod tests {
         app.notes.clear();
         app.config = Config::default();
         frame(&ctx, &mut app, vec![]);
-        click(&ctx, &mut app, 270., 268.);
+        click(&ctx, &mut app, 270., 215.);
         assert!(app.mic);
-        click(&ctx, &mut app, 270., 268.);
+        click(&ctx, &mut app, 270., 215.);
         assert!(!app.mic);
-        click(&ctx, &mut app, 300., 224.);
+        click(&ctx, &mut app, 630., 168.);
         assert!(matches!(app.ui_state.dialog, Some(Dialog::Project(None))));
         frame(&ctx, &mut app, vec![press(Key::Escape, Modifiers::NONE)]);
         assert!(app.ui_state.dialog.is_none());

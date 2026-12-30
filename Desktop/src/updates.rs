@@ -77,14 +77,21 @@ impl Updater {
         if changed {
             self.configure(&view);
         }
+        let dismissed = ui.make_persistent_id("dismissed-update-message");
         if ui
             .add_enabled(view.can_check, egui::Button::new("检查更新"))
             .clicked()
         {
-            self.check()
-        }
-        if !view.message.is_empty() {
-            ui.small(view.message);
+            ui.data_mut(|d| d.remove::<String>(dismissed));
+            self.check();
+        } else if matches!(view.stage, Stage::Idle) && !view.message.is_empty() {
+            if !ui.data(|d| d.get_temp::<String>(dismissed).as_deref() == Some(&view.message))
+                && crate::desktop::inline_message(ui, &view.message, crate::desktop::MUTED)
+            {
+                ui.data_mut(|d| d.insert_temp(dismissed, view.message));
+            }
+        } else {
+            ui.data_mut(|d| d.remove::<String>(dismissed));
         }
     }
     pub fn show(&mut self, ctx: &egui::Context, busy: bool) {

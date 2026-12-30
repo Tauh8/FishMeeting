@@ -235,6 +235,10 @@ fn consume(
                 Ok(v) => v,
                 Err(_) if ended => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("录音设备已断开"),
+                // Some backends stop callbacks completely. Treat a paused timeout just like
+                // a discarded audio callback, flushing once and rearming the watchdog.
+                Err(_) if stop.load(Ordering::Acquire) => continue,
+                Err(_) if clock.is_paused() => Vec::new(),
                 Err(_) if (me || !cfg!(windows)) && last_input.elapsed().as_secs() >= 5 => {
                     bail!("未收到音频，请检查录音权限和当前声音设备")
                 }
@@ -248,9 +252,7 @@ fn consume(
                 Err(_) => continue,
             };
 
-            {
-                last_input = Instant::now();
-            }
+            last_input = Instant::now();
             if data.is_empty() {
                 if !was_paused {
                     was_paused = true;
@@ -263,7 +265,9 @@ fn consume(
 
                     if !me {
                         peak = 0.;
-                        let _ = tx.send(Event::Level(0.));
+                        if sent > 0 {
+                            let _ = tx.send(Event::Level(0.));
+                        }
                     }
                 }
                 continue;
@@ -368,6 +372,49 @@ pub(crate) fn mono16k(
 mod tests {
     use super::*;
     use rodio::Source;
+    #[test]
+    fn no_callbacks_while_paused_can_resume_after_watchdog_deadline() {
+        let note = Note::new("pause without packets", "test");
+        note.save().unwrap();
+        let dir = folder(&note.id);
+        let (pcm, frames) = std::sync::mpsc::channel();
+        let (tx, events) = std::sync::mpsc::channel();
+        let clock = crate::session::Clock::default();
+        clock.set(true);
+        let stop = Arc::new(AtomicBool::new(false));
+        let active = stop.clone();
+        let watch = clock.clone();
+        let worker = std::thread::spawn(move || {
+            consume(
+                note,
+                Config::default(),
+                false,
+                active,
+                tx,
+                watch,
+                1,
+                16000,
+                frames,
+                || Ok(()),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(5300));
+        assert!(!worker.is_finished());
+        assert!(events.try_recv().is_err());
+        clock.set(false);
+        pcm.send(vec![0.5; 16000]).unwrap();
+        let level = events.recv_timeout(Duration::from_secs(2));
+        stop.store(true, Ordering::Release);
+        worker.join().unwrap().unwrap();
+        assert!(matches!(level,Ok(Event::Level(v)) if v>0.5));
+        assert_eq!(
+            hound::WavReader::open(dir.join("system.wav"))
+                .unwrap()
+                .len(),
+            16000
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn paused_loopback_never_inserts_wall_clock_silence() {
         let clock = crate::session::Clock::default();

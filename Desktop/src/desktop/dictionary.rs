@@ -35,6 +35,8 @@ pub(crate) struct Dictionary {
     sheet: Option<Sheet>,
     draft: Draft,
     voice_error: Option<String>,
+    voice_error_closed: bool,
+    hidden_hint: Option<String>,
     pub(crate) voice_opened: bool,
     voice_revision: (usize, usize),
     file_voices: bool,
@@ -250,7 +252,14 @@ impl Dictionary {
                 r.height() - 6.,
             );
             let hit = target(ui, rect, ("dictionary-tabs", idx));
-            hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+            hit.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::RadioButton,
+                    true,
+                    self.tab == idx,
+                    name,
+                )
+            });
             if hit.clicked() {
                 self.tab = idx;
             }

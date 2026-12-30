@@ -243,7 +243,7 @@ pub(super) fn target(ui: &mut Ui, r: Rect, id: impl std::hash::Hash) -> egui::Re
     let response = ui
         .interact(r, ui.id().with(id), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Tab)) {
+    if response.has_focus() && !ui.input(|i| i.pointer.any_down()) {
         ui.painter().rect_stroke(
             r.expand(2.),
             10,
@@ -273,10 +273,13 @@ pub(super) fn glyph(ui: &mut Ui, at: Pos2, symbol: &str, hint: &str, active: boo
     );
     hit.clicked()
 }
-pub(super) fn toggle(ui: &mut Ui, r: Rect, key: &str, current: bool) -> bool {
+pub(super) fn row_toggle(ui: &mut Ui, r: Rect, center: Pos2, key: &str, current: bool) -> bool {
     let hit = target(ui, r, key);
+    hit.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), current, key)
+    });
     let v = ui.ctx().animate_bool_with_time(hit.id, current, 0.14);
-    let track = Rect::from_center_size(r.center(), vec2(35., 20.));
+    let track = Rect::from_center_size(center, vec2(35., 20.));
     tile(
         ui,
         track,
@@ -304,8 +307,17 @@ pub(super) fn segments(ui: &mut Ui, r: Rect, id: &str, items: &[&str], selected:
             *selected = i;
         }
         let on = *selected == i;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, ui.is_enabled(), on, *name)
+        });
         if on {
-            tile(ui, cell, 6, WHITE, TINT);
+            tile(
+                ui,
+                cell,
+                6,
+                if r.height() >= 38. { PALE } else { WHITE },
+                TINT,
+            );
         } else if response.hovered() {
             tile(ui, cell, 6, HOVER, CLEAR);
         }

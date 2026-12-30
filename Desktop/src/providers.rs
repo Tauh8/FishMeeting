@@ -299,8 +299,14 @@ impl Config {
         }
         out
     }
+    fn uses_file_key(&self) -> bool {
+        !self.file_asr.streaming && !self.file_key.trim().is_empty()
+    }
+    pub fn can_import(&self) -> bool {
+        self.uses_file_key() || !self.speech.trim().is_empty()
+    }
     pub fn file_config(mut self) -> Config {
-        if !self.file_asr.streaming && !self.file_key.trim().is_empty() {
+        if self.uses_file_key() {
             self.speech = self.file_key.clone();
         }
         self

@@ -23,6 +23,14 @@ fn action(ui: &mut Ui, r: Rect, symbol: &str, title: &str, selected: bool) -> bo
     hit.clicked()
 }
 impl App {
+    pub(super) fn end_session(&mut self) {
+        if let Some(stop) = &self.stop {
+            stop.store(true, Ordering::Release);
+            self.stopping = true;
+            self.capture = None;
+        }
+    }
+
     pub(super) fn detail(&mut self, ui: &mut Ui, area: Rect) {
         let i = self.selected;
         let live = self.stop.is_some();
@@ -64,6 +72,9 @@ impl App {
                 .interact(r, Id::new("rename-live"), egui::Sense::click_and_drag())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("修改会议名称");
+            hit.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "修改会议名称")
+            });
             if drag.drag_started_by(egui::PointerButton::Primary)
                 || hit.drag_started_by(egui::PointerButton::Primary)
             {
@@ -72,61 +83,53 @@ impl App {
                 self.dialog(Dialog::Rename, title.clone());
             }
             let paused = self.clock.is_paused();
-            if action(
-                ui,
-                box_at(right - 501., 11., 80., 34.),
-                if paused { "play.fill" } else { "pause.fill" },
-                if paused { "继续" } else { "暂停" },
-                paused,
-            ) && !self.stopping
+            if !self.stopping
+                && action(
+                    ui,
+                    box_at(right - 190., 11., 80., 34.),
+                    if paused { "play.fill" } else { "pause.fill" },
+                    if paused { "继续" } else { "暂停" },
+                    paused,
+                )
             {
                 self.clock.set(!paused);
                 self.watches.barrier(self.clock.elapsed());
                 self.minutes.invalidate();
                 self.alert.clear();
                 self.drafts = Default::default();
-                self.level = 0.;
+                self.level = -1.;
             }
             let end = box_at(right - 98., 11., 98., 34.);
-            tile(ui, end, 10, ACCENT, CLEAR);
-            center(
-                ui,
-                end.center(),
-                if self.stopping {
-                    "保存中…"
-                } else {
-                    "结束会议"
-                },
-                14.,
-                true,
-                WHITE,
-            );
-            if target(ui, end, "end-session").clicked() && !self.stopping {
-                if let Some(stop) = self.stop.as_ref() {
-                    stop.store(true, Ordering::Release);
-                    self.stopping = true;
-                    self.capture = None;
-                }
+            let finish = if self.stopping {
+                let mut progress = child(ui, end, "saving-session");
+                loading(&mut progress, "保存中");
+                false
+            } else {
+                let finish = target(ui, end, "end-session");
+                finish.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "结束会议")
+                });
+                tile(
+                    ui,
+                    end,
+                    10,
+                    if finish.hovered() {
+                        ACCENT_HOVER
+                    } else {
+                        ACCENT
+                    },
+                    CLEAR,
+                );
+                center(ui, end.center(), "结束会议", 14., true, WHITE);
+                finish.clicked()
+            };
+            if finish {
+                self.end_session();
             }
         } else {
             let back = box_at(x - 12., 11., 94., 34.);
             let prev = self.ui_state.previous;
-            if action(
-                ui,
-                back,
-                "chevron.left",
-                if prev == Page::Home {
-                    "首页"
-                } else if prev == Page::Dictionary {
-                    "词典"
-                } else if prev == Page::Tasks {
-                    "待办"
-                } else {
-                    "会议库"
-                },
-                false,
-            ) && !self.busy
-            {
+            if action(ui, back, "chevron.left", "返回", false) && !self.busy {
                 self.go(if prev == Page::Meeting {
                     Page::Library
                 } else {
@@ -137,6 +140,17 @@ impl App {
             let project = &self.notes[i].project;
             let crumb = box_at(x + 87., 11., (right - x - 524.).clamp(130., 295.), 34.);
             let hit = target(ui, crumb, "project-crumb");
+            hit.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    if project.is_empty() {
+                        "加入项目"
+                    } else {
+                        "更换项目"
+                    },
+                )
+            });
             icon(
                 ui,
                 crumb.left_center() + vec2(9., 0.),
@@ -176,7 +190,7 @@ impl App {
         }
         if action(
             ui,
-            box_at(right - 203., 11., 96., 34.),
+            box_at(right - if live { 291. } else { 203. }, 11., 96., 34.),
             "bubble.left.and.bubble.right",
             "问助手",
             self.ui_state.assistant,
@@ -185,7 +199,7 @@ impl App {
         }
         if action(
             ui,
-            box_at(right - 304., 11., 94., 34.),
+            box_at(right - if live { 390. } else { 304. }, 11., 94., 34.),
             "iphone",
             if self.share.is_some() {
                 "共享中"
@@ -196,34 +210,83 @@ impl App {
         ) {
             self.dialog(Dialog::Phone, String::new());
         }
+        let local = self.config.speech.trim().is_empty();
+        let empty = self.notes[i].points.is_empty();
+        let has_speech = !self.notes[i].lines.is_empty();
+        let can_request = !self.stopping
+            && !(live && (self.clock.is_paused() || local))
+            && (self.tab == 0 || (!live && self.tab == 1 && empty && has_speech));
+        let needs_setup = can_request
+            && empty
+            && (live || has_speech)
+            && providers::endpoint(&self.config.for_lane(if live { "slow" } else { "minutes" }))
+                .is_err();
         if self.busy {
-            let mut busy = child(ui, box_at(right - 415., 11., 105., 34.), "wait");
-            busy.horizontal(|ui| {
-                ui.spinner();
-                ui.label(label("整理中", 13., false, MUTED));
-            });
-        } else if action(
-            ui,
-            box_at(right - 416., 11., 105., 34.),
-            "doc.text",
-            if self.notes[i].points.is_empty() {
-                "生成纪要"
-            } else {
-                "重新生成"
-            },
-            false,
-        ) {
-            if self.config.key.is_empty() && !live {
-                self.go(Page::Settings);
-                self.ui_state.settings = 1;
+            let mut busy = child(
+                ui,
+                box_at(right - if live { 501. } else { 415. }, 11., 105., 34.),
+                "wait",
+            );
+            loading(
+                &mut busy,
+                if self.status.contains("转写") {
+                    "转写中"
+                } else {
+                    "整理中"
+                },
+            );
+        } else if !live && self.notes[i].lines.is_empty() && self.tab == 0 {
+            if action(
+                ui,
+                box_at(right - 416., 11., 105., 34.),
+                "waveform",
+                "录音转写",
+                false,
+            ) {
+                self.open_transcription(i);
+            }
+        } else if needs_setup {
+            if action(
+                ui,
+                box_at(right - if live { 501. } else { 416. }, 11., 105., 34.),
+                "gearshape",
+                "配置纪要",
+                false,
+            ) {
+                self.model_settings(settings::Pane::Providers);
                 return;
             }
+        } else if has_speech
+            && can_request
+            && action(
+                ui,
+                box_at(right - if live { 501. } else { 416. }, 11., 105., 34.),
+                "doc.text",
+                if live {
+                    "更新纪要"
+                } else if self.notes[i].points.is_empty() {
+                    "生成纪要"
+                } else {
+                    "重新生成"
+                },
+                false,
+            )
+        {
+            if !empty
+                && providers::endpoint(&self.config.for_lane(if live { "slow" } else { "minutes" }))
+                    .is_err()
+            {
+                self.model_settings(settings::Pane::Providers);
+                return;
+            }
+            self.tab = 0;
             self.ai(String::new());
         }
-        let y = TOP + self.notice(ui, area, TOP);
+        let y = TOP;
         // The outline lives inside the document. Switching tabs must not
         // recenter the title, tab targets, or trailing actions.
-        let top = y + if live { 137. } else { 104. };
+        let hero_height = if local { 52. } else { 137. };
+        let top = y + if live { hero_height } else { 104. };
         let assistant_width = if !self.ui_state.assistant {
             0.
         } else if self.ui_state.chat.expanded {
@@ -245,130 +308,112 @@ impl App {
         let body_x = area.left() + inset;
         let width = right_edge - inset - body_x;
         if live {
-            let hero = box_at(area.left(), y, area.width(), 137.);
+            let hero = box_at(area.left(), y, area.width(), hero_height);
             tile(ui, hero, 0, SUBTLE, CLEAR);
             icon(ui, pos2(x + 7., y + 25.), "waveform", 15., ACCENT);
-            left(ui, pos2(x + 24., y + 25.), "当前正在聊", 13., true, ACCENT);
-            let state = if self.stopping {
+            let dormant = self.stopping || self.clock.is_paused() || self.level < 0.;
+            let heading = if local && self.stopping {
                 "正在保存"
-            } else if self.clock.is_paused() {
-                "已暂停"
-            } else if self.level < 0. {
-                "正在启动"
-            } else if self.level == 0. {
-                "暂无声音"
-            } else {
-                "录音中"
-            };
-            text(
-                ui,
-                pos2(right, y + 25.),
-                Align2::RIGHT_CENTER,
-                state,
-                12.,
-                true,
-                MUTED,
-            );
-            if !self.stopping {
-                let capturing = self.capture.is_some();
-                let bx = right - 203.;
-                let count = self.notes[i].materials.len();
-                let text = if count == 0 {
-                    "添加材料".to_owned()
+            } else if local && self.clock.is_paused() {
+                "录音已暂停"
+            } else if local && self.level < 0. {
+                "正在连接音频设备"
+            } else if dormant || local {
+                if self.mic {
+                    "电脑声音和麦克风"
                 } else {
-                    format!("材料 {count}")
+                    "电脑声音"
+                }
+            } else {
+                "当前正在聊"
+            };
+            let heading_area = left(ui, pos2(x + 24., y + 25.), heading, 13., true, ACCENT);
+            if !dormant {
+                text(
+                    ui,
+                    pos2(right, y + 25.),
+                    Align2::RIGHT_CENTER,
+                    if self.level == 0. {
+                        "暂无声音"
+                    } else {
+                        "录音中"
+                    },
+                    12.,
+                    true,
+                    MUTED,
+                );
+            }
+            if let Some(c) = &self.capture {
+                let state = if c.waiting {
+                    "等待窗口恢复"
+                } else if c.preview.is_none() {
+                    "连接中"
+                } else {
+                    "采集中"
                 };
+                let start = heading_area.right() + 26.;
+                let rect = box_at(start, y + 9., (right - start - 188.).min(380.), 32.);
+                clipped(
+                    ui,
+                    rect,
+                    &format!("{state}  ·  {}", c.window.title),
+                    12.,
+                    false,
+                    MUTED,
+                );
+                ui.interact(rect, Id::new("capture-name"), egui::Sense::hover())
+                    .on_hover_text(&c.window.title);
                 if action(
                     ui,
-                    box_at(bx - 108., y + 8., 100., 34.),
-                    "doc.badge.arrow.up",
-                    &text,
-                    count > 0,
+                    box_at(right - 172., y + 8., 100., 34.),
+                    "stop.fill",
+                    "停止采集",
+                    false,
                 ) {
-                    self.dialog(Dialog::Materials, String::new());
-                }
-                let change = action(
-                    ui,
-                    box_at(bx, y + 8., 104., 34.),
-                    "rectangle.on.rectangle",
-                    if capturing {
-                        "切换窗口"
-                    } else {
-                        "选择窗口"
-                    },
-                    capturing,
-                );
-                if change {
-                    if screen::permitted() {
-                        self.dialog(Dialog::Window, String::new());
-                    } else {
-                        screen::request();
-                    }
-                }
-                if capturing
-                    && glyph(
-                        ui,
-                        pos2(right - 88., y + 25.),
-                        "stop.fill",
-                        "停止采集画面",
-                        true,
-                    )
-                {
                     self.choose_window(None);
                 }
-                if let Some(c) = &self.capture {
-                    let state = if c.waiting {
-                        "等待窗口恢复"
-                    } else if c.preview.is_none() {
-                        "连接中"
-                    } else {
-                        "采集中"
-                    };
-                    let rect = box_at(x + 122., y + 9., bx - x - 238., 32.);
-                    clipped(
-                        ui,
-                        rect,
-                        &format!("{state}  ·  {}", c.window.title),
-                        12.,
-                        false,
-                        MUTED,
-                    );
-                    ui.interact(rect, Id::new("capture-name"), egui::Sense::hover())
-                        .on_hover_text(&c.window.title);
-                }
             }
-            let note = &self.notes[i];
-            let last = if !self.minutes.preview.is_empty() {
-                self.minutes.preview.as_str()
-            } else {
-                note.points
-                    .last()
-                    .map(|p| p.text.as_str())
-                    .or_else(|| note.lines.last().map(|l| l.text.as_str()))
-                    .unwrap_or(if self.config.speech.is_empty() {
-                        "正在本机录音"
-                    } else {
-                        "等待第一段发言…"
-                    })
-            };
-            let mut preview = child(ui, box_at(x, y + 44., right - x, 78.), "latest");
-            preview
-                .add(egui::Label::new(label(last, 18., true, INK).line_height(Some(25.))).wrap());
-            if let Some(l) = note.lines.last().filter(|_| !note.points.is_empty()) {
+            if !local {
+                let note = &self.notes[i];
+                let last = if self.stopping {
+                    "正在保存本场会议"
+                } else if self.clock.is_paused() {
+                    "录音已暂停"
+                } else if self.level < 0. {
+                    "正在连接音频设备"
+                } else if !self.minutes.preview.is_empty() {
+                    self.minutes.preview.as_str()
+                } else {
+                    note.points
+                        .last()
+                        .map(|p| p.text.as_str())
+                        .or_else(|| note.lines.last().map(|l| l.text.as_str()))
+                        .unwrap_or("等待第一段发言…")
+                };
+                let mut preview = child(ui, box_at(x, y + 44., right - x, 78.), "latest");
                 preview.add(
-                    egui::Label::new(label(
-                        &format!(
-                            "{}    {}    {}",
-                            stamp(l.start),
-                            note.speaker(&l.speaker),
-                            l.text
-                        ),
-                        13.5,
-                        false,
-                        MUTED,
-                    ))
-                    .truncate(),
+                    egui::Label::new(label(last, 18., true, INK).line_height(Some(25.))).wrap(),
                 );
+                if let Some(l) = note
+                    .lines
+                    .last()
+                    .filter(|_| !dormant && !note.points.is_empty())
+                {
+                    preview.add(
+                        egui::Label::new(label(
+                            &format!(
+                                "{}    {}    {}",
+                                stamp(l.start),
+                                note.speaker(&l.speaker),
+                                l.text
+                            ),
+                            13.5,
+                            false,
+                            MUTED,
+                        ))
+                        .truncate(),
+                    );
+                }
             }
         } else {
             if action(
@@ -469,53 +514,76 @@ impl App {
         let end = body_x + width;
         let export_width = if show_export { 80. } else { 0. };
         let copy_right = end - export_width;
-        let show_tools = !live && width >= 625.;
-        if show_tools && self.tab != 4 {
-            let tools = box_at(copy_right - 340., top + 4., 240., 34.);
+        let copy_text = if self.tab == 0 {
+            "复制纪要"
+        } else {
+            "复制原文"
+        };
+        let small_copy = width < 560.;
+        let copy_width = if content.is_none() {
+            0.
+        } else if small_copy {
+            38.
+        } else {
+            96.
+        };
+        let has_tool = !live && ((self.tab == 1 && !self.busy) || (self.tab == 0 && !empty));
+        let playback_row = self.tab == 0 && self.reader.is_reading() && width < 625.;
+        let overflow = has_tool && !playback_row && show_export && width < 410.;
+        let mut copy = false;
+        if overflow {
+            // Only the smallest split views need a menu. Keep export visible.
+            let r = box_at(copy_right - 36., top + 4., 36., 34.);
+            let mut menu = child(ui, r, "more-document-actions");
+            menu.visuals_mut().button_frame = false;
+            menu.spacing_mut().button_padding = vec2(7., 6.);
+            let more = menu
+                .menu_button(label("•••", 13., true, INK), |ui| {
+                    ui.set_min_width(122.);
+                    if ui.button(copy_text).clicked() {
+                        copy = true;
+                        ui.close_menu();
+                    }
+                    self.document_tool(ui, i);
+                })
+                .response
+                .on_hover_text("更多操作");
+            more.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "更多操作")
+            });
+        } else if has_tool && !playback_row {
+            let tool_right = copy_right - copy_width;
+            let tools = box_at(tx, top + 4., (tool_right - tx).max(1.), 34.);
             let mut controls = child(ui, tools, "document-actions");
             controls.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().button_padding = vec2(9., 6.);
+                ui.spacing_mut().button_padding = vec2(7., 6.);
                 ui.visuals_mut().button_frame = false;
-                if self.tab == 1 {
-                    self.transcribe_button(ui, i);
-                } else if !self.notes[i].points.is_empty() {
-                    self.reader.controls(
-                        ui,
-                        &self.notes[i],
-                        &self.config,
-                        &self.tx,
-                        &mut self.player,
-                    );
-                }
+                self.document_tool(ui, i);
             });
         }
         if let Some(content) = content {
             if show_export {
                 self.export_menu(ui, box_at(end - 76., top + 4., 76., 34.), i, content);
             }
-            let copy_text = if self.tab == 0 {
-                "复制纪要"
-            } else {
-                "复制原文"
-            };
-            let copy = if compact {
-                width >= 308.
-                    && glyph(
+            if !overflow {
+                copy = if small_copy {
+                    glyph(
                         ui,
                         pos2(copy_right - 17., top + 21.),
                         "doc.on.doc",
                         copy_text,
                         false,
                     )
-            } else {
-                action(
-                    ui,
-                    box_at(copy_right - 90., top + 4., 90., 34.),
-                    "doc.on.doc",
-                    copy_text,
-                    false,
-                )
-            };
+                } else {
+                    action(
+                        ui,
+                        box_at(copy_right - 90., top + 4., 90., 34.),
+                        "doc.on.doc",
+                        copy_text,
+                        false,
+                    )
+                };
+            }
             if copy {
                 let n = &self.notes[i];
                 let text = if self.tab == 1 {
@@ -524,7 +592,11 @@ impl App {
                     format!("# {}\n{}", n.title, minutes::document::markdown(n))
                 };
                 ui.ctx().copy_text(text);
-                self.status = "已复制".into();
+                self.feedback(if self.tab == 1 {
+                    "已复制原文"
+                } else {
+                    "已复制纪要"
+                });
             }
         }
         let height = (body.height() - 48.).max(1.);
@@ -552,12 +624,7 @@ impl App {
             .show(&mut doc, |ui| {
                 ui.add_space(14.);
                 match self.tab {
-                    1 => {
-                        if !show_tools {
-                            self.transcribe_button(ui, i);
-                        }
-                        self.transcription(ui, i)
-                    }
+                    1 => self.transcription(ui, i),
                     4 => {
                         if self.notes[i].photos.is_empty() {
                             placeholder(
@@ -568,7 +635,7 @@ impl App {
                                     "检测到翻页后，截图会显示在这里"
                                 } else {
                                     if live {
-                                        "点击上方「选择窗口」开始采集"
+                                        "从左侧选择窗口，自动捕捉翻页"
                                     } else {
                                         "本场未保存截图"
                                     }
@@ -617,7 +684,7 @@ impl App {
                     }
                     _ => {
                         let n = &mut self.notes[i];
-                        if !n.active && !n.points.is_empty() && !show_tools {
+                        if has_tool && playback_row {
                             ui.horizontal_wrapped(|ui| {
                                 self.reader.controls(
                                     ui,
@@ -631,14 +698,18 @@ impl App {
                         if n.points.is_empty() {
                             let (title, hint) = if self.busy {
                                 ("正在整理纪要", "稍后可在这里查看结论和行动项")
-                            } else if live && self.config.speech.is_empty() {
-                                ("正在本机录音", "会后可在「完整转写」中转写录音")
-                            } else if live && self.config.key.is_empty() {
-                                ("尚未配置纪要模型", "会后可在「模型与服务」中设置")
+                            } else if live && self.stopping {
+                                ("保存中", "正在整理本场录音")
+                            } else if live && self.clock.is_paused() {
+                                ("纪要已暂停更新", "点击「继续」恢复录音")
+                            } else if live && self.config.speech.trim().is_empty() {
+                                ("会后整理纪要", "结束录音后，可用录音转写生成纪要")
+                            } else if !live && n.lines.is_empty() {
+                                ("还没有纪要", "点击「录音转写」识别本场发言")
+                            } else if needs_setup {
+                                ("整理讨论要点", "选择纪要模型后，即可整理这场讨论")
                             } else if live {
                                 ("等待第一段纪要", "讨论开始后，关键内容会在这里更新")
-                            } else if n.lines.is_empty() {
-                                ("还没有纪要", "先在「完整转写」里转写录音")
                             } else {
                                 ("还没有纪要", "点击「生成纪要」整理本场发言")
                             };
@@ -656,28 +727,39 @@ impl App {
         self.images.preview(ui.ctx(), &self.notes[i].photos);
     }
 
-    fn transcribe_button(&mut self, ui: &mut Ui, i: usize) {
-        if !self.notes[i].active && !self.busy {
+    fn open_transcription(&mut self, i: usize) {
+        self.ui_state.tracks = recording::tracks(&self.notes[i].id);
+        self.dialog(Dialog::Transcribe, String::new());
+    }
+    fn document_tool(&mut self, ui: &mut Ui, i: usize) {
+        if self.tab == 0 {
+            self.reader
+                .controls(ui, &self.notes[i], &self.config, &self.tx, &mut self.player);
+        } else {
             let caption = if self.notes[i].lines.is_empty() {
                 "用录音转写"
             } else {
                 "重新转写"
             };
             if ui.button(label(caption, 13., false, ACCENT)).clicked() {
-                self.ui_state.tracks = recording::tracks(&self.notes[i].id);
-                self.dialog(Dialog::Transcribe, String::new());
+                ui.close_menu();
+                self.open_transcription(i);
             }
         }
     }
     fn transcription(&mut self, ui: &mut Ui, i: usize) {
         let n = &mut self.notes[i];
-        if n.lines.is_empty() && self.drafts.iter().all(String::is_empty) {
+        if n.lines.is_empty() && self.drafts.iter().all(String::is_empty) && !self.busy {
             let (title, hint) = if !n.active {
                 ("暂无转写内容", "点击「用录音转写」识别本场发言")
-            } else if self.config.speech.is_empty() {
-                ("正在本机录音", "结束后可用录音转写")
+            } else if self.stopping {
+                ("保存中", "正在整理本场录音")
+            } else if self.clock.is_paused() {
+                ("已暂停记录", "点击「继续」恢复录音")
+            } else if self.config.speech.trim().is_empty() {
+                ("本机录音", "会议结束后，可以把录音转成文字")
             } else {
-                ("等待第一段发言", "转写内容会按发言人排列")
+                ("发言记录", "这里会按时间列出每位发言人的原话")
             };
             placeholder(ui, Art::Recording, title, hint);
         }
@@ -706,6 +788,13 @@ impl App {
                     let hit = hit
                         .on_hover_text("回听这句话")
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    hit.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            format!("回听 {}", stamp(l.start)),
+                        )
+                    });
                     let color = if hit.hovered() || hit.has_focus() {
                         ACCENT
                     } else {
@@ -747,7 +836,8 @@ impl App {
                 .chat
                 .highlight
                 .as_ref()
-                .is_some_and(|(id, ts)| id == &l.id && ts.elapsed().as_secs() < 5);
+                .is_some_and(|(id, ts)| id == &l.id && ts.elapsed().as_secs() < 5)
+                || self.ui_state.search_result.as_ref() == Some(&l.id);
             let row = ui.add(
                 egui::Label::new(
                     label(&l.text, 15., false, INK)

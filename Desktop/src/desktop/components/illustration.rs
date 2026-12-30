@@ -2,7 +2,7 @@ use super::*;
 
 /// Draw at point size, so strokes stay sharp across Retina and Windows scaling.
 #[derive(Clone, Copy)]
-pub(super) enum Art {
+pub(in crate::desktop) enum Art {
     Recording,
     Slides,
     Chat,
@@ -22,7 +22,7 @@ const HIGHLIGHT: Color32 = Color32::from_rgb(198, 219, 255);
 const PEN: Color32 = Color32::from_rgb(52, 104, 205);
 
 impl Art {
-    pub(super) fn draw(self, ui: &Ui, at: Pos2, width: f32) {
+    pub(in crate::desktop) fn draw(self, ui: &Ui, at: Pos2, width: f32) {
         let s = width / 72.;
         let painter = ui.painter();
         let p = |x, y| at + vec2(x - 36., y - 27.) * s;
@@ -181,7 +181,7 @@ impl Art {
 }
 
 /// Reserve the text first. Short panels can omit the illustration without hiding instructions.
-pub(super) fn empty_state(ui: &Ui, r: Rect, art: Art, title: &str, hint: &str) {
+pub(in crate::desktop) fn empty_state(ui: &Ui, r: Rect, art: Art, title: &str, hint: &str) {
     if !ui.is_rect_visible(r) {
         return;
     }
@@ -216,7 +216,7 @@ pub(super) fn empty_state(ui: &Ui, r: Rect, art: Art, title: &str, hint: &str) {
     }
 }
 
-pub(super) fn placeholder(ui: &mut Ui, art: Art, title: &str, hint: &str) {
+pub(in crate::desktop) fn placeholder(ui: &mut Ui, art: Art, title: &str, hint: &str) {
     let h = ui.available_height().clamp(122., 408.);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::hover());
     empty_state(ui, r, art, title, hint);

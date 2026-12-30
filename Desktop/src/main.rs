@@ -9,6 +9,9 @@ use platform::screen;
 mod tap;
 mod updates;
 const NAME: &str = "FishMeeting";
+const RECORDING_FORMATS: &[&str] = &[
+    "wav", "mp3", "m4a", "ogg", "mp4", "mov", "m4v", "flac", "aiff", "aac", "caf",
+];
 mod audio;
 mod detection;
 mod echo;
@@ -45,6 +48,7 @@ enum Event {
     Level(f32),
     Enrolled(String, Result<(String, String), String>),
     Notice(String),
+    SpeechNotice(bool, String),
     Draft(bool, String),
     Line(bool, Line),
     Materials(String, Result<Vec<materials::Material>, String>),
@@ -347,7 +351,9 @@ impl App {
 
         {
             self.ui_state.assistant = false;
+            self.clear_incidents();
             self.ui_state.previous = self.page;
+            self.ui_state.search_result = None;
             self.ui_state.chat = Default::default();
         }
         self.selected = index;
@@ -401,13 +407,13 @@ impl App {
         self.tab = 1;
 
         {
-            self.ui_state.assistant = true;
+            self.ui_state.assistant =
+                crate::providers::endpoint(&self.config.for_lane("chat")).is_ok();
         }
         self.stop = Some(flag);
         self.stopping = false;
         let source = self.window.take();
         self.choose_window(source);
-        self.mic = false;
 
         {
             self.minutes = Default::default();
@@ -416,12 +422,7 @@ impl App {
     }
     fn import(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter(
-                "录音",
-                &[
-                    "wav", "mp3", "m4a", "ogg", "mp4", "mov", "m4v", "flac", "aiff", "aac", "caf",
-                ],
-            )
+            .add_filter("录音", RECORDING_FORMATS)
             .pick_file()
         else {
             return;
@@ -433,7 +434,11 @@ impl App {
         self.status = "正在转写录音…".into();
         let tx = self.tx.clone();
         let config = self.config.clone();
-        let project = self.project.clone();
+        let project = if self.page == Page::Library {
+            self.ui_state.project_filter.clone()
+        } else {
+            self.project.clone()
+        };
 
         let config = config.file_config();
         std::thread::spawn(move || {
@@ -483,7 +488,7 @@ impl App {
                             }
                             self.ui_state.dict.voice_opened = false;
                             self.dirty = true;
-                            self.status = "已登记火山引擎声纹".into();
+                            self.feedback("声纹已登记");
                         }
                         Err(e) => self.status = e,
                     }
@@ -502,6 +507,7 @@ impl App {
                         Err(error) => self.status = format!("导出失败，{error}"),
                     }
                 }
+                Event::SpeechNotice(mic, text) => self.speech_notice(mic, text),
                 Event::Notice(s) | Event::SavedError(s) => self.status = s,
                 Event::Draft(me, text) => {
                     if self.clock.is_paused() {
@@ -530,12 +536,19 @@ impl App {
                 Event::Captured(token, update) => self.capture_update(token, update),
                 Event::Stopped => {
                     self.capture = None;
+                    for lane in [minutes::Lane::Fast, minutes::Lane::Slow] {
+                        self.live_minutes_result(lane, None);
+                    }
+                    if self.status.starts_with("检测到会议已结束") {
+                        self.status.clear();
+                    }
                     {
                         self.watches = Default::default();
                         self.alert.clear();
                         self.minutes.invalidate();
                     }
                     self.stop = None;
+                    self.mic = false;
                     self.stopping = false;
                     self.drafts = Default::default();
                     self.notes[0].active = false;
@@ -544,13 +557,22 @@ impl App {
                         && self.notes[0].photos.is_empty()
                         && self.notes[0].materials.is_empty()
                         && self.ui_state.loading_files.is_none()
-                        && !self.status.is_empty()
+                        && self.notes[0].tasks.is_empty()
+                        && self.notes[0].points.is_empty()
+                        && self.notes[0].chat.is_empty()
                     {
                         let dir = folder(&self.notes[0].id);
-                        if !["system.wav", "mic.wav"]
-                            .iter()
-                            .any(|file| dir.join(file).metadata().is_ok_and(|m| m.len() > 44))
-                        {
+                        let tracks = ["system.wav", "mic.wav"].map(|file| dir.join(file));
+                        // Only discard an empty start when both audio tracks are known
+                        // to be absent or header-only. Preserve unreadable files.
+                        if tracks.iter().all(|path| match path.symlink_metadata() {
+                            Ok(m) => m.is_file() && m.len() <= 44,
+                            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                        }) {
+                            if self.status.is_empty() {
+                                self.status = "未收到音频，请检查录音权限和当前声音设备".into();
+                            }
+                            self.ui_state.dialog = None;
                             self.dirty = false;
                             let empty = self.notes.remove(0);
                             self.title = empty.title;
@@ -560,6 +582,9 @@ impl App {
                             self.tab = 0;
                             let _ = std::fs::remove_file(dir.join("rust-state.json"));
                             let _ = std::fs::remove_file(dir.join("meeting.json"));
+                            for path in tracks {
+                                let _ = std::fs::remove_file(path);
+                            }
                             let _ = std::fs::remove_dir(&dir);
                             continue;
                         }
@@ -735,9 +760,7 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.centered_and_justified(|ui| {
-                            ui.spinner();
-                        });
+                        desktop::library_progress(ui);
                     });
                     ctx.request_repaint_after(Duration::from_millis(150));
                     return;

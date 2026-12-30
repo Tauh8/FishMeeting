@@ -74,44 +74,66 @@ impl App {
             .map(|(name, _)| *name)
             .collect::<Vec<_>>();
         let unavailable = blocked.len() == lanes.len() && n.materials.is_empty();
-        if !blocked.is_empty() {
-            let message = if unavailable {
-                "当前模型不支持文件上传，仅可使用基础功能。".into()
-            } else {
-                format!(
-                    "{}不支持{}，将仅使用可读取的内容。",
-                    blocked.join("、"),
-                    if n.materials.is_empty() {
-                        "文件上传"
-                    } else {
-                        "部分材料"
-                    }
-                )
-            };
-            ui.label(label(&message, 13., false, Color32::from_rgb(154, 90, 10)));
+        let unsupported = self.ui_state.material_message == materials::UNSUPPORTED;
+        let available = lanes.iter().any(|(_, c)| providers::endpoint(c).is_ok());
+        let warning = if unsupported {
+            "当前模型无法读取所选文件，可以继续使用文字功能。".to_owned()
+        } else if unavailable && !available {
+            "选择支持文件的模型，即可添加会议材料。".to_owned()
+        } else if unavailable {
+            "当前模型不支持上传文件，可以继续使用文字功能。".to_owned()
+        } else if !blocked.is_empty() {
+            format!(
+                "{}无法读取{}。",
+                blocked.join("、"),
+                if n.materials.is_empty() {
+                    "文件"
+                } else {
+                    "部分材料"
+                }
+            )
+        } else {
+            String::new()
+        };
+        if !warning.is_empty()
+            && self.ui_state.hidden_material_warning.as_ref() != Some(&warning)
+            && inline_message(ui, &warning, Color32::from_rgb(148, 83, 12))
+        {
+            self.ui_state.hidden_material_warning = Some(warning.clone());
         }
-        if !blocked.is_empty() || self.ui_state.material_message == materials::UNSUPPORTED {
-            if ui.link("切换模型").clicked() {
-                self.ui_state.assistant = true;
-                self.ui_state.chat.history = false;
-                self.ui_state.chat.open_models = true;
+        if !warning.is_empty() {
+            let assistant_only = available && blocked.as_slice() == ["会议助手"];
+            let caption = if assistant_only {
+                "切换助手模型"
+            } else if !available {
+                "配置模型"
+            } else {
+                "选择模型"
+            };
+            if ui.link(caption).clicked() {
+                if assistant_only {
+                    self.ui_state.assistant = true;
+                    self.ui_state.chat.history = false;
+                    self.ui_state.chat.open_models = true;
+                } else {
+                    self.model_settings(if available {
+                        settings::Pane::Models
+                    } else {
+                        settings::Pane::Providers
+                    });
+                }
                 return true;
             }
         }
-        if !self.ui_state.material_message.is_empty() {
-            ui.label(label(&self.ui_state.material_message, 13., false, ACCENT));
+        if !unsupported && inline_message(ui, &self.ui_state.material_message, MUTED) {
+            self.ui_state.material_message.clear();
         }
         if active {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("正在添加材料…");
-            });
-        } else if ui
-            .add_enabled(
-                !unavailable && !self.busy && !self.stopping,
-                primary("＋ 添加材料"),
-            )
-            .clicked()
+            loading(ui, "正在添加材料");
+        } else if !unavailable
+            && ui
+                .add_enabled(!self.busy && !self.stopping, primary("＋ 添加材料"))
+                .clicked()
         {
             if let Some(paths) = rfd::FileDialog::new()
                 .add_filter("会议材料", materials::TYPES)
@@ -123,6 +145,7 @@ impl App {
                         .any(|(_, c)| materials::supports(c, &p.to_string_lossy()))
                 });
                 if !supported {
+                    self.ui_state.hidden_material_warning = None;
                     self.ui_state.material_message = materials::UNSUPPORTED.into();
                     return false;
                 }
@@ -171,6 +194,7 @@ impl App {
         let Some(i) = self.notes.iter().position(|n| n.id == key) else {
             return;
         };
+        let success = result.is_ok();
         self.ui_state.material_message = match result {
             Err(e) => e,
             Ok(files) => {
@@ -181,7 +205,12 @@ impl App {
             }
         };
         if !matches!(self.ui_state.dialog, Some(Dialog::Materials)) {
-            self.status = self.ui_state.material_message.clone();
+            let message = std::mem::take(&mut self.ui_state.material_message);
+            if success {
+                self.feedback(&message);
+            } else {
+                self.status = message;
+            }
         }
         if self.ui_state.finish_after_files {
             self.busy = false;

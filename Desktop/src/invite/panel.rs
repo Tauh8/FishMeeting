@@ -148,17 +148,16 @@ impl Invitation {
                 ui.small("当前任务结束后可以切换配置。");
             }
             if !self.error.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(Color32::from_rgb(169, 62, 25), &self.error);
-                    if !self.active()
-                        && cache::recorded(&Self::file())
-                        && ui.link("清除记录").clicked()
-                    {
-                        if let Err(e) = self.leave(c, &Self::file()) {
-                            self.error = e.to_string()
-                        }
+                if crate::desktop::inline_message(ui, &self.error, Color32::from_rgb(169, 62, 25)) {
+                    self.error.clear();
+                } else if !self.active()
+                    && cache::recorded(&Self::file())
+                    && ui.link("清除记录").clicked()
+                {
+                    if let Err(e) = self.leave(c, &Self::file()) {
+                        self.error = e.to_string()
                     }
-                });
+                }
             }
         });
     }

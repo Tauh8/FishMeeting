@@ -68,6 +68,14 @@ fn nav(ui: &mut Ui, r: Rect, current: Pane, invited: bool) -> Pane {
         }
         let row = box_at(r.left() + 8., y, r.width() - 16., 39.);
         let hit = target(ui, row, ("service-nav", part));
+        hit.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::RadioButton,
+                true,
+                current == part,
+                if invited { "邀请配置" } else { name },
+            )
+        });
         if hit.clicked() {
             selected = part;
         }
@@ -123,52 +131,21 @@ fn accent(text: &str) -> Button<'_> {
 impl App {
     pub(super) fn settings_view(&mut self, ui: &mut Ui, area: Rect) {
         let bounds = area.shrink2(vec2(20f32.max((area.width() - 1000.) * 0.5), 18.));
-        let tabs = box_at(bounds.left(), bounds.top(), bounds.width(), 38.);
+        let tabs = box_at(ui.max_rect().right() - 354., 8., 330., 40.);
         let old = self.ui_state.settings;
-        line(ui, tabs.left_bottom(), tabs.right_bottom());
-        let mut x = tabs.left();
-        for (i, (name, width)) in [("通用", 60.), ("模型与服务", 104.), ("点名提醒", 88.)]
-            .into_iter()
-            .enumerate()
-        {
-            let r = box_at(x, tabs.top(), width, tabs.height());
-            let hit = target(ui, r, ("settings-tabs", i));
-            if hit.clicked() {
-                self.ui_state.settings = i;
-            }
-            let active = self.ui_state.settings == i;
-            if active {
-                tile(
-                    ui,
-                    box_at(x + 6., r.bottom() - 2., width - 12., 2.),
-                    1,
-                    ACCENT,
-                    CLEAR,
-                );
-            }
-            center(
-                ui,
-                r.center() - vec2(0., 2.),
-                name,
-                14.,
-                active,
-                if active || hit.hovered() {
-                    ACCENT
-                } else {
-                    MUTED
-                },
-            );
-            x += width + 12.;
-        }
+        segments(
+            ui,
+            tabs,
+            "settings-tabs",
+            &["通用", "模型与服务", "点名提醒"],
+            &mut self.ui_state.settings,
+        );
         if old != self.ui_state.settings {
             self.invitation.clear();
             self.reader.stop();
             self.ui_state.services.reset_editor();
         }
-        let mut body = Rect::from_min_max(
-            pos2(bounds.left(), tabs.bottom() + 20.),
-            bounds.right_bottom(),
-        );
+        let mut body = bounds;
         let section = self.ui_state.settings;
         if section == 1 {
             let side = if body.width() < 790. { 151. } else { 180. };
@@ -209,7 +186,19 @@ impl App {
         if show_save {
             let save = box_at(body.right() - 114., body.bottom() - 36., 114., 36.);
             let mut inner = child(ui, save, "save-settings");
-            if inner.add_sized(save.size(), accent("保存设置")).clicked() {
+            let shortcut = self.ui_state.dialog.is_none()
+                && !ui.memory(|m| m.any_popup_open())
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
+            if inner
+                .add_sized(save.size(), accent("保存设置"))
+                .on_hover_text(if ui.ctx().os() == egui::os::OperatingSystem::Mac {
+                    "⌘ S"
+                } else {
+                    "Ctrl + S"
+                })
+                .clicked()
+                || shortcut
+            {
                 if section == 2 {
                     self.add_alias();
                 }
@@ -242,12 +231,11 @@ impl App {
                         if previously != self.invitation.active() {
                             self.ui_state.services.reset_editor();
                             self.ui_state.services.pane = Pane::Invite;
-                            self.status = if previously {
+                            self.feedback(if previously {
                                 "已恢复个人模型设置"
                             } else {
                                 "邀请配置已启用"
-                            }
-                            .into();
+                            });
                         }
                         if self.invitation.active() {
                             panel(ui, |ui| {
@@ -258,7 +246,13 @@ impl App {
                     }
                     _ => match pane {
                         Pane::Models => self.default_models(ui),
-                        Pane::Providers => self.providers_panel(ui),
+                        Pane::Providers => {
+                            self.providers_panel(ui);
+                            if !self.ui_state.services.feedback.is_empty() {
+                                let message = std::mem::take(&mut self.ui_state.services.feedback);
+                                self.feedback(&message);
+                            }
+                        }
                         _ => self.speech_panel(ui, pane),
                     },
                 };
@@ -285,7 +279,17 @@ impl App {
             let mut enabled = !self.config.alerts_off;
             switch(ui, "听到名字时提醒我", &mut enabled);
             self.config.alerts_off = !enabled;
-            alert_modes(ui, &mut self.config);
+            if enabled {
+                if self.config.speech.trim().is_empty()
+                    && ui
+                        .link("开启实时转写")
+                        .on_hover_text("识别到名字后即可提醒")
+                        .clicked()
+                {
+                    self.model_settings(Pane::Live);
+                }
+                alert_modes(ui, &mut self.config);
+            }
             ui.separator();
             ui.label(label("名字和昵称", 14., true, INK));
             let mut names = crate::reminders::aliases(&self.config.names)

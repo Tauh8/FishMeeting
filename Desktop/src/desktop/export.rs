@@ -9,6 +9,13 @@ impl App {
         }
         let id = ui.make_persistent_id(("export", &self.notes[i].id, self.tab));
         let hit = target(ui, rect, "export-file");
+        hit.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                format!("导出{}", content.label()),
+            )
+        });
         if hit.clicked() {
             ui.memory_mut(|m| m.toggle_popup(id));
         }
@@ -59,6 +66,9 @@ impl App {
                 {
                     let (area, response) = ui
                         .allocate_exact_size(vec2(ui.available_width(), 34.), egui::Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                    });
                     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if response.hovered() || response.has_focus() {
                         tile(ui, area, 6, PALE, CLEAR);

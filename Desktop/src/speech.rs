@@ -260,6 +260,9 @@ pub struct Reader {
     current: Option<Job>,
 }
 impl Reader {
+    pub fn is_reading(&self) -> bool {
+        self.current.is_some()
+    }
     pub fn stop(&mut self) {
         self.current = None;
     }
@@ -316,6 +319,7 @@ impl Reader {
             })
             .clicked()
         {
+            ui.close_menu();
             let mut options = c.tts.clone();
             if options.key.trim().is_empty() {
                 options.key.clone_from(&c.speech);

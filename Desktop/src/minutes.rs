@@ -226,6 +226,15 @@ impl App {
                 sched.covered
             }
         };
+        if manual {
+            if lane == Lane::Final {
+                if self.status.starts_with("纪要生成失败") {
+                    self.status.clear();
+                }
+            } else {
+                self.live_minutes_result(lane, None);
+            }
+        }
         let watches = reminders::Reminders {
             pending: self.watches.pending.clone(),
             ..Default::default()
@@ -324,18 +333,14 @@ impl App {
                 0,
                 &anyhow::anyhow!(e.clone()),
             );
-            self.status = format!(
-                "{} · {e}",
-                match reply.lane {
-                    Lane::Fast => "当前话题更新失败",
-                    Lane::Slow => "话题整理失败",
-                    Lane::Final => "纪要生成失败",
-                }
-            )
-        } else if ["当前话题更新失败", "话题整理失败", "纪要生成失败"]
-            .iter()
-            .any(|p| self.status.starts_with(p))
-        {
+            if live {
+                self.live_minutes_result(reply.lane, Some(e));
+            } else {
+                self.status = format!("纪要生成失败 · {e}");
+            }
+        } else if live {
+            self.live_minutes_result(reply.lane, None);
+        } else if self.status.starts_with("纪要生成失败") {
             self.status.clear()
         }
     }

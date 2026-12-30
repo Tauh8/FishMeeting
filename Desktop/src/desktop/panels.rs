@@ -33,7 +33,7 @@ pub(super) fn address(ui: &mut Ui, base: &mut String, key: &mut String) {
 pub(super) fn switch(ui: &mut Ui, name: &str, on: &mut bool) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), egui::Sense::hover());
     left(ui, r.left_center(), name, 14., false, INK);
-    if toggle(ui, box_at(r.right() - 44., r.top(), 44., 36.), name, *on) {
+    if row_toggle(ui, r, r.right_center() - vec2(22., 0.), name, *on) {
         *on = !*on;
     }
 }
@@ -81,18 +81,13 @@ impl App {
             ));
         });
     }
-    pub(super) fn tasks(&mut self, ui: &mut Ui) {
-        let mut open = None;
+    pub(super) fn task_tabs(&mut self, ui: &mut Ui, tabs: Rect) {
         let pending = self
             .notes
             .iter()
             .flat_map(|n| &n.tasks)
             .filter(|t| !t.done)
             .count();
-        let (tabs, _) = ui.allocate_exact_size(
-            vec2(ui.available_width().min(354.), 38.),
-            egui::Sense::hover(),
-        );
         segments(
             ui,
             tabs,
@@ -100,6 +95,40 @@ impl App {
             &[&format!("待完成  {pending}"), "已完成", "全部"],
             &mut self.ui_state.task_filter,
         );
+        if let Some(change) = &self.ui_state.task_undo {
+            if let Some(left_for) = Duration::from_secs(6).checked_sub(change.at.elapsed()) {
+                ui.ctx().request_repaint_after(left_for);
+                let mut actions = child(
+                    ui,
+                    box_at(RAIL + 90., tabs.top(), 226., tabs.height()),
+                    "task-change",
+                );
+                let mut undo = false;
+                actions.horizontal_centered(|ui| {
+                    ui.label(label(
+                        if change.done {
+                            "已完成一项待办"
+                        } else {
+                            "已移回待完成"
+                        },
+                        13.,
+                        false,
+                        MUTED,
+                    ));
+                    undo = ui
+                        .add(Button::new(label("撤销", 13., true, ACCENT)).frame(false))
+                        .clicked();
+                });
+                if undo {
+                    self.undo_task();
+                }
+            } else {
+                self.ui_state.task_undo = None;
+            }
+        }
+    }
+    pub(super) fn tasks(&mut self, ui: &mut Ui) {
+        let mut open = None;
         let filter = self.ui_state.task_filter;
         let mut empty = true;
         for (i, n) in self.notes.iter_mut().enumerate() {
@@ -125,7 +154,15 @@ impl App {
                         } else {
                             text
                         };
-                        changed |= checkbox(ui, &mut item.done, text).changed();
+                        if checkbox(ui, &mut item.done, text).changed() {
+                            changed = true;
+                            self.ui_state.task_undo = Some(TaskChange {
+                                meeting: n.id.clone(),
+                                task: item.id.clone(),
+                                done: item.done,
+                                at: Instant::now(),
+                            });
+                        }
                         for info in [&item.owner, &item.deadline].into_iter().flatten() {
                             ui.label(label(info, 12.5, false, MUTED));
                         }
@@ -151,6 +188,22 @@ impl App {
         }
     }
 
+    fn undo_task(&mut self) {
+        let Some(change) = self.ui_state.task_undo.take() else {
+            return;
+        };
+        if let Some(n) = self.notes.iter_mut().find(|n| n.id == change.meeting) {
+            if let Some(t) = n
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == change.task && t.done == change.done)
+            {
+                t.done = !change.done;
+                let _ = self.writer.send(n.clone());
+            }
+        }
+    }
+
     pub(crate) fn offer_setup(&mut self) {
         let c = &self.config;
         if c.setup_seen
@@ -173,6 +226,13 @@ impl App {
         self.ui_state.dialog = Some(Dialog::Setup);
     }
 
+    fn import_pane(&self) -> settings::Pane {
+        if self.config.file_asr.streaming {
+            settings::Pane::Live
+        } else {
+            settings::Pane::Files
+        }
+    }
     pub(super) fn show_dialog(&mut self, ctx: &egui::Context) {
         let Some(kind) = self.ui_state.dialog else {
             return;
@@ -188,18 +248,19 @@ impl App {
             }))
             .backdrop_color(Color32::from_rgba_unmultiplied(24, 36, 58, 46))
             .show(ctx, |ui| {
-                ui.set_width(414.);
+                ui.set_width(446.);
                 ui.horizontal(|ui| {
                     ui.label(label(
                         match kind {
                             Dialog::Setup => "欢迎使用 FishMeeting",
-                            Dialog::Notice => "异常详情",
+                            Dialog::Notice => "提示详情",
                             Dialog::Names => "点名提醒",
                             Dialog::Window => "选择会议窗口",
                             Dialog::Materials => "会议材料",
                             Dialog::Project(None) if self.page == Page::Library => "新建项目",
                             Dialog::Project(_) => "选择项目",
                             Dialog::Phone => "连接 iPhone",
+                            Dialog::ImportSetup => "开启录音导入",
                             Dialog::Transcribe => "转写本场录音",
                             Dialog::Rename => "修改会议名称",
                         },
@@ -209,7 +270,13 @@ impl App {
                     ));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if matches!(kind, Dialog::Setup) {
-                            close = ui.link("稍后设置").clicked();
+                            close = ui
+                                .add(
+                                    Button::new(label("先用本机录音", 13., true, ACCENT))
+                                        .frame(false),
+                                )
+                                .on_hover_text("以后可在「设置 → 模型与服务」中开启转写与纪要")
+                                .clicked();
                         } else if ui.button("关闭").clicked() {
                             close = true;
                         }
@@ -217,7 +284,7 @@ impl App {
                 });
                 match kind {
                     Dialog::Setup => {
-                        ui.label(label("选择模型配置方式", 14., false, MUTED));
+                        ui.label(label("开启实时转写和 AI 纪要", 14., false, MUTED));
                         ui.add_space(3.);
                         for (pane, glyph, name, detail) in [
                             (
@@ -225,7 +292,7 @@ impl App {
                                 Art::Invite,
                                 "输入邀请码",
                                 if self.invitation.needs_profile() {
-                                    "载入邀请文件 profile.fm，再输入邀请码"
+                                    "选择邀请人发来的邀请文件，再输入邀请码"
                                 } else {
                                     "使用邀请人共享的模型和语音服务"
                                 },
@@ -241,29 +308,7 @@ impl App {
                                 vec2(ui.available_width(), 76.),
                                 egui::Sense::hover(),
                             );
-                            let response = target(ui, r, ("setup", pane));
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
-                            });
-                            let hot = response.hovered() || response.has_focus();
-                            tile(
-                                ui,
-                                r,
-                                10,
-                                if hot { PALE } else { WHITE },
-                                if hot { ACCENT } else { LINE },
-                            );
-                            let at = r.left_center();
-                            glyph.draw(ui, at + vec2(39., 0.), 46.);
-                            left(ui, at + vec2(79., -11.), name, 15., true, INK);
-                            left(ui, at + vec2(79., 12.), detail, 13., false, MUTED);
-                            icon(
-                                ui,
-                                r.right_center() - vec2(23., 0.),
-                                "chevron.right",
-                                14.,
-                                if hot { ACCENT } else { MUTED },
-                            );
+                            let response = illustrated_action(ui, r, glyph, name, detail, false);
                             if response.clicked() {
                                 setup_choice = Some(pane);
                                 close = true;
@@ -272,12 +317,17 @@ impl App {
                     }
                     Dialog::Notice => {
                         ui.add_space(8.);
-                        ui.add(
-                            egui::Label::new(&self.ui_state.input)
-                                .selectable(true)
-                                .wrap(),
-                        );
+                        egui::ScrollArea::vertical()
+                            .max_height(ui.ctx().screen_rect().height() * 0.52)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(&self.ui_state.input)
+                                        .selectable(true)
+                                        .wrap(),
+                                );
+                            });
                         if self.ui_state.input.starts_with("会议助手 ·")
+                            || self.ui_state.input.starts_with("会中纪要更新失败")
                             || self.ui_state.input.contains("纪要生成失败")
                             || self.ui_state.input.contains("话题")
                         {
@@ -371,20 +421,53 @@ impl App {
                             close = true;
                         }
                     }
+                    Dialog::ImportSetup => {
+                        ui.label(label(
+                            "配置豆包语音后，即可将音频或视频转为逐字稿。",
+                            14.,
+                            false,
+                            INK,
+                        ));
+                        ui.add_space(6.);
+                        ui.horizontal(|ui| {
+                            if ui.add(primary("配置录音导入")).clicked() {
+                                self.model_settings(self.import_pane());
+                                close = true;
+                            }
+                            if !self.invitation.active() && ui.link("使用邀请码").clicked() {
+                                self.model_settings(settings::Pane::Invite);
+                                close = true;
+                            }
+                        });
+                    }
                     Dialog::Names => {
                         ui.label("名字和昵称");
-                        ui.add(
+                        let input = ui.add(
                             TextEdit::singleline(&mut self.ui_state.input)
                                 .hint_text("多个名字用逗号分隔")
                                 .margin(10.)
                                 .desired_width(f32::INFINITY),
                         );
-                        if ui
-                            .add_enabled(
-                                !self.ui_state.input.trim().is_empty(),
-                                primary("开启提醒"),
-                            )
-                            .clicked()
+                        if std::mem::take(&mut self.ui_state.dialog_focus) {
+                            input.request_focus();
+                        }
+                        let enabled = !self.ui_state.input.trim().is_empty();
+                        let enter = enabled
+                            && input.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if enter
+                            || ui
+                                .add_enabled(
+                                    enabled,
+                                    primary(
+                                        if self.config.names.is_empty() || self.config.alerts_off {
+                                            "开启提醒"
+                                        } else {
+                                            "保存名字"
+                                        },
+                                    ),
+                                )
+                                .clicked()
                         {
                             self.config.names = self.ui_state.input.trim().to_owned();
                             self.config.alerts_off = false;
@@ -394,12 +477,15 @@ impl App {
                     }
                     Dialog::Materials => close |= self.materials_panel(ui),
                     Dialog::Window => {
-                        ui.add(
+                        let search = ui.add(
                             TextEdit::singleline(&mut self.ui_state.input)
                                 .margin(9.)
                                 .hint_text("搜索应用或窗口")
                                 .desired_width(f32::INFINITY),
                         );
+                        if std::mem::take(&mut self.ui_state.dialog_focus) {
+                            search.request_focus();
+                        }
                         let selected = self
                             .capture
                             .as_ref()
@@ -424,14 +510,28 @@ impl App {
                         egui::ScrollArea::vertical()
                             .max_height(310.)
                             .show(ui, |ui| {
-                                if self.windows.is_empty() {
-                                    ui.label("暂未找到可用窗口");
+                                let query = self.ui_state.input.trim().to_lowercase();
+                                let mut matches = self
+                                    .windows
+                                    .iter()
+                                    .filter(|w| w.title.to_lowercase().contains(&query))
+                                    .peekable();
+                                if matches.peek().is_none() {
+                                    if self.scanning && self.windows.is_empty() {
+                                        loading(ui, "正在查找窗口");
+                                    } else if query.is_empty() {
+                                        ui.label("请打开要记录的会议或课件窗口");
+                                    } else {
+                                        ui.horizontal(|ui| {
+                                            ui.label("没找到匹配的窗口");
+                                            if ui.link("清除搜索").clicked() {
+                                                self.ui_state.input.clear();
+                                                search.request_focus();
+                                            }
+                                        });
+                                    }
                                 }
-                                for w in self.windows.iter().filter(|w| {
-                                    w.title
-                                        .to_lowercase()
-                                        .contains(&self.ui_state.input.to_lowercase())
-                                }) {
+                                for w in matches {
                                     let text = if w.hidden {
                                         format!("后台  ·  {}", w.title)
                                     } else {
@@ -462,6 +562,9 @@ impl App {
                                 .hint_text("会议名称")
                                 .margin(9.),
                         );
+                        if std::mem::take(&mut self.ui_state.dialog_focus) {
+                            edit.request_focus();
+                        }
                         let name = self.ui_state.input.trim();
                         if (ui.add_enabled(!name.is_empty(), primary("保存")).clicked()
                             || edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
@@ -475,10 +578,20 @@ impl App {
                         }
                     }
                     Dialog::Transcribe => {
-                        ui.label(label("豆包录音文件识别 2.0", 15., true, INK));
                         if self.ui_state.tracks.is_empty() {
                             ui.label("没有可读取的录音");
+                            return;
                         }
+                        ui.label(label(
+                            if self.config.file_asr.streaming {
+                                "豆包流式语音识别 2.0"
+                            } else {
+                                "豆包录音文件识别 2.0"
+                            },
+                            15.,
+                            true,
+                            INK,
+                        ));
                         for t in &mut self.ui_state.tracks {
                             let available = t.seconds.is_none_or(|s| s < 18000.);
                             let duration = t.seconds.map(stamp).unwrap_or_default();
@@ -493,13 +606,9 @@ impl App {
                         if !self.notes[self.selected].lines.is_empty() {
                             ui.label("成功后备份原转写和人物标注，再替换全文。已有纪要保留。");
                         }
-                        if self.config.file_key.trim().is_empty()
-                            && self.config.speech.trim().is_empty()
-                        {
+                        if !self.config.can_import() {
                             if ui.button("配置录音识别").clicked() {
-                                self.go(Page::Settings);
-                                self.ui_state.settings = 1;
-                                self.ui_state.services.pane = settings::Pane::Files;
+                                self.model_settings(self.import_pane());
                                 close = true;
                             }
                         } else if ui
@@ -519,12 +628,7 @@ impl App {
             self.ui_state.dialog = None;
             if matches!(kind, Dialog::Setup) {
                 if let Some(pane) = setup_choice {
-                    self.go(Page::Settings);
-                    self.ui_state.settings = 1;
-                    self.ui_state.services.pane = pane;
-                    if pane == settings::Pane::Invite {
-                        self.invitation.focus();
-                    }
+                    self.model_settings(pane);
                 }
                 self.config.setup_seen = true;
                 self.save_config(false);

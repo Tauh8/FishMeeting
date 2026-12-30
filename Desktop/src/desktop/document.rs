@@ -142,7 +142,7 @@ fn navigation(
             .inner;
     }
     let count = chapters.iter().filter(|c| c.kind == Kind::Topic).count();
-    if chapters.is_empty() || (count < 2 && tasks == 0 && chapters.len() == 1) {
+    if chapters.len() < 2 {
         return None;
     }
     let mut jump = None;
@@ -169,16 +169,6 @@ fn navigation(
                 .clicked()
         {
             jump = Some(chapters.len());
-        }
-        if frames > 0
-            && ui
-                .add(
-                    Button::new(label(&format!("会议画面  {frames}"), 13., false, ACCENT))
-                        .frame(false),
-                )
-                .clicked()
-        {
-            jump = Some(chapters.len() + 1);
         }
     });
     ui.add_space(9.);

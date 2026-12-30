@@ -66,6 +66,9 @@ fn vendor_grid(ui: &mut Ui, selected: Option<&str>, skip: &[Connection]) -> Opti
             );
             let hit = target(ui, cell, ("vendor", id));
             let active = Some(id) == selected;
+            hit.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, active, name)
+            });
             tile(
                 ui,
                 cell,
@@ -108,11 +111,6 @@ pub(super) struct Editor {
     switching: bool,
 }
 impl Editor {
-    fn new() -> Self {
-        let mut s = Self::default();
-        s.preset(VENDORS[VENDORS.len() - 1]);
-        s
-    }
     fn preset(&mut self, (vendor, name, base): (&str, &str, &str)) {
         self.item = Connection {
             vendor: vendor.into(),
@@ -307,6 +305,7 @@ impl Services {
     ) {
         let response = target(ui, r, ("model-scope", scope));
         let selected = self.picked == Some(scope);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
         let hot = response.hovered() || response.has_focus();
         let color = if selected || hot { ACCENT } else { INK };
         tile(
@@ -362,7 +361,28 @@ impl Services {
 impl App {
     pub(in crate::desktop) fn default_models(&mut self, ui: &mut Ui) {
         let sources = self.preferences.connections();
+        let empty = sources.is_empty()
+            && self.config.key.trim().is_empty()
+            && self.config.routes.values().all(|r| r.key.trim().is_empty());
         panel(ui, |ui| {
+            if empty {
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 82.), egui::Sense::hover());
+                if illustrated_action(
+                    ui,
+                    r,
+                    Art::Services,
+                    "添加模型服务商",
+                    "配置后即可生成纪要、向会议助手提问",
+                    false,
+                )
+                .clicked()
+                {
+                    self.ui_state.services.reset_editor();
+                    self.ui_state.services.pane = Pane::Providers;
+                }
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 title(ui, "sparkles", "默认模型");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -537,7 +557,6 @@ impl App {
             });
         ui.horizontal_wrapped(|ui| {
             if ui.link("添加服务商").clicked() {
-                s.edit = Some(Editor::new());
                 s.pane = Pane::Providers;
                 s.picked = None;
             }
@@ -719,10 +738,10 @@ impl App {
                     }
                 });
                 if !idle {
-                    ui.spinner();
+                    loading(ui, "正在连接服务商");
                 }
-                if !edit.message.is_empty() {
-                    ui.label(label(&edit.message, 13., false, MUTED));
+                if inline_message(ui, &edit.message, MUTED) {
+                    edit.message.clear();
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(idle, accent("保存服务商")).clicked() {
@@ -792,66 +811,61 @@ impl App {
             return;
         }
         let sources = self.preferences.connections();
-        panel(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                title(ui, "globe", "服务商");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(accent("添加服务商")).clicked() {
-                        s.edit = Some(Editor::new());
+        if !sources.is_empty() {
+            panel(ui, |ui| {
+                title(ui, "globe", "我的服务商");
+                for item in &sources {
+                    ui.separator();
+                    let (r, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::hover());
+                    let hit = target(ui, r, ("provider", &item.id));
+                    hit.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            format!("编辑 {}", item.name),
+                        )
+                    });
+                    if hit.hovered() {
+                        tile(ui, r, 7, SUBTLE, CLEAR);
+                    }
+                    let badge = box_at(r.left() + 6., r.top() + 10., 44., 44.);
+                    provider_logo(ui, &item.vendor, badge.center(), 34.);
+                    let top = box_at(r.left() + 65., r.top() + 6., r.width() - 105., 25.);
+                    clipped(ui, top, &item.name, 15., true, INK);
+                    let host = reqwest::Url::parse(&item.base)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_owned))
+                        .unwrap_or_default();
+                    let detail = format!(
+                        "{host}    {} 个模型    {}",
+                        item.models.len(),
+                        if item.key.is_empty() {
+                            "待配置"
+                        } else {
+                            "已配置"
+                        }
+                    );
+                    clipped(ui, top.translate(vec2(0., 25.)), &detail, 12., false, MUTED);
+                    icon(
+                        ui,
+                        r.right_center() - vec2(14., 0.),
+                        "chevron.right",
+                        16.,
+                        MUTED,
+                    );
+                    if hit.clicked() {
+                        s.edit = Some(Editor {
+                            item: item.clone(),
+                            ..Default::default()
+                        });
                         s.feedback.clear();
                     }
-                });
+                }
             });
-            if !s.feedback.is_empty() {
-                ui.colored_label(ACCENT, &s.feedback);
-            }
-            if sources.is_empty() {
-                help(ui, "添加服务商并保存 API Key，即可为各项任务选择模型。");
-            }
-            for item in &sources {
-                ui.separator();
-                let (r, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::hover());
-                let hit = target(ui, r, ("provider", &item.id));
-                if hit.hovered() {
-                    tile(ui, r, 7, SUBTLE, CLEAR);
-                }
-                let badge = box_at(r.left() + 6., r.top() + 10., 44., 44.);
-                provider_logo(ui, &item.vendor, badge.center(), 34.);
-                let top = box_at(r.left() + 65., r.top() + 6., r.width() - 105., 25.);
-                clipped(ui, top, &item.name, 15., true, INK);
-                let host = reqwest::Url::parse(&item.base)
-                    .ok()
-                    .and_then(|u| u.host_str().map(str::to_owned))
-                    .unwrap_or_default();
-                let detail = format!(
-                    "{host}    {} 个模型    {}",
-                    item.models.len(),
-                    if item.key.is_empty() {
-                        "待配置"
-                    } else {
-                        "已配置"
-                    }
-                );
-                clipped(ui, top.translate(vec2(0., 25.)), &detail, 12., false, MUTED);
-                icon(
-                    ui,
-                    r.right_center() - vec2(14., 0.),
-                    "chevron.right",
-                    16.,
-                    MUTED,
-                );
-                if hit.clicked() {
-                    s.edit = Some(Editor {
-                        item: item.clone(),
-                        ..Default::default()
-                    });
-                    s.feedback.clear();
-                }
-            }
-        });
+        }
         panel(ui, |ui| {
-            ui.label(label("可添加的服务商", 14., true, INK));
+            title(ui, "globe", "添加服务商");
             ui.add_space(2.);
             if let Some(preset) = vendor_grid(ui, None, &sources) {
                 let mut editor = Editor::default();

@@ -108,13 +108,15 @@ impl App {
                 n.lines = lines;
                 n.names.clear();
                 n.candidates.clear();
-                self.status = if n.points.is_empty() {
-                    "本场录音已转写".into()
+                let message = if n.points.is_empty() {
+                    "录音已转写"
                 } else {
-                    "转写已更新，可重新生成纪要。".into()
+                    "转写已更新，可重新生成纪要"
                 };
                 let _ = self.writer.send(n.clone());
                 self.dirty = true;
+                self.status.clear();
+                self.feedback(message);
             }
             Err(e) => self.status = e,
         }

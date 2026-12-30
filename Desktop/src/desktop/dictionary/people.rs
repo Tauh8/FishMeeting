@@ -121,6 +121,7 @@ impl Dictionary {
                 }
                 Err(e) => {
                     app.voices.clear();
+                    self.voice_error_closed = false;
                     self.voice_error = Some(e.to_string());
                 }
             }
@@ -189,13 +190,7 @@ impl Dictionary {
             if configured {
                 self.open(Sheet::Voice(Operation::Create));
             } else {
-                app.go(Page::Settings);
-                app.ui_state.settings = 1;
-                app.ui_state.services.pane = if app.invitation.active() {
-                    settings::Pane::Invite
-                } else {
-                    settings::Pane::Live
-                };
+                app.model_settings(settings::Pane::Live);
                 return;
             }
         }
@@ -229,29 +224,22 @@ impl Dictionary {
             }
         }
         if let Some(err) = &self.voice_error {
-            clipped(
+            let mut feedback = child(
                 ui,
-                box_at(x, y + 94., r.width() - 115., 34.),
-                err,
-                13.,
-                false,
-                RED,
+                Rect::from_min_max(pos2(x, y + 94.), r.max),
+                "voice-load",
             );
-            if button(
-                ui,
-                box_at(r.right() - 100., y + 94., 100., 34.),
-                "voice-retry",
-                "重新加载",
-                false,
-                true,
-            ) {
+            if !self.voice_error_closed && inline_message(&mut feedback, err, RED) {
+                self.voice_error_closed = true;
+            }
+            if feedback.button("重新加载声纹库").clicked() {
                 self.voice_opened = false;
             }
             return;
         }
         let mut top = y + 95.;
         let hint = if !configured {
-            "请先配置豆包语音 API Key"
+            ""
         } else if app.invitation.active() {
             "当前使用共享语音密钥，登记和删除会影响共享账户"
         } else if self.file_voices || app.config.speech.trim().is_empty() {
@@ -267,9 +255,12 @@ impl Dictionary {
         } else {
             ""
         };
-        if !hint.is_empty() {
-            clipped(ui, box_at(x, top, r.width(), 24.), hint, 13., false, MUTED);
-            top += 34.;
+        if !hint.is_empty() && self.hidden_hint.as_deref() != Some(hint) {
+            let mut info = child(ui, box_at(x, top, r.width(), 94.), "voice-info");
+            if inline_message(&mut info, hint, MUTED) {
+                self.hidden_hint = Some(hint.into());
+            }
+            top += info.min_rect().height() + 12.;
         }
         if self.show_pending || !app.voices.is_empty() {
             search(
@@ -460,7 +451,7 @@ impl Dictionary {
                     .clicked()
                     {
                         ui.ctx().copy_text(cloud_id.clone());
-                        app.status = "声纹 ID 已复制".into();
+                        app.ui_state.confirm("声纹 ID 已复制");
                     }
                     for (j, title) in ["更换录音", "改名", "删除"].iter().enumerate() {
                         let b = box_at(
@@ -550,10 +541,7 @@ impl Dictionary {
         if let Some(rx) = &d.extracting {
             let result = match rx.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("正在更新火山引擎声纹库…");
-                    });
+                    loading(ui, "正在更新火山引擎声纹库");
                     return Ok(false);
                 }
                 Err(_) => Err("声纹请求中断".into()),
@@ -571,7 +559,7 @@ impl Dictionary {
                 }
             }
             self.filter_people.clear();
-            app.status = "声纹库已更新".into();
+            app.feedback("声纹库已更新");
             return Ok(true);
         }
         let original = op.name();

@@ -218,10 +218,7 @@ pub(super) struct Transcriber<'a> {
 
 impl Transcriber<'_> {
     fn notice(&self, text: &str) {
-        let label = if self.me { "麦克风" } else { "电脑声音" };
-        let _ = self
-            .tx
-            .send(Event::Notice(format!("豆包实时转写 · {label} · {text}")));
+        let _ = self.tx.send(Event::SpeechNotice(self.me, text.to_owned()));
     }
     async fn open(&self, report: &mut Report, speakers: &LiveSpeakers) -> Result<Socket, Issue> {
         let mut request = self

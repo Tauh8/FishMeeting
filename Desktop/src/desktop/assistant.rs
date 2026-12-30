@@ -15,6 +15,7 @@ pub(crate) struct Chat {
     composing: bool,
     search: String,
     model_filter: String,
+    hidden_material_warning: Option<(String, Vec<String>)>,
     pub(super) open_models: bool,
     copied: Option<(usize, Instant)>,
 }
@@ -100,27 +101,30 @@ impl App {
         ) {
             chat.expanded = !chat.expanded;
         }
-        if glyph(
-            ui,
-            pos2(right - 68., y),
-            "clock.arrow.circlepath",
-            "对话记录",
-            chat.history,
-        ) && !busy
+        if !busy
+            && !n.chat.is_empty()
+            && glyph(
+                ui,
+                pos2(right - 68., y),
+                "clock.arrow.circlepath",
+                "对话记录",
+                chat.history,
+            )
         {
             chat.history = !chat.history;
             chat.picker = false;
         }
-        if glyph(
-            ui,
-            pos2(right - 102., y),
-            "square.and.pencil",
-            "新对话",
-            false,
-        ) && !busy
+        if !busy
+            && (from < n.chat.len() || chat.history)
+            && glyph(
+                ui,
+                pos2(right - 102., y),
+                "square.and.pencil",
+                "新对话",
+                false,
+            )
         {
             chat.select(n.chat.len());
-            self.question.clear();
         }
         let mut do_next = None;
         let mut stop = false;
@@ -139,7 +143,8 @@ impl App {
             let h = height.clamp(37., (r.height() * 0.21).clamp(44., 130.));
             let quote_h = if chat.quote.is_some() { 38. } else { 0. };
             let input = box_at(x, bottom - h - 59. - quote_h, w, h + 59. + quote_h);
-            tile(ui, input, 12, WHITE, if active { ACCENT } else { EDGE });
+            shadow(ui, input, 17, 16, 13);
+            tile(ui, input, 17, WHITE, if active { ACCENT } else { EDGE });
             if let Some(q) = &chat.quote {
                 let reference = box_at(x + 10., input.top() + 10., w - 20., 32.);
                 tile(ui, reference, 6, PALE, CLEAR);
@@ -265,7 +270,10 @@ impl App {
                     ui.set_min_width(195.);
                     for (title, template) in prompts(n.active) {
                         if ui.button(title).clicked() {
-                            self.question = template.into();
+                            if !self.question.trim().is_empty() {
+                                self.question.push('\n');
+                            }
+                            self.question.push_str(template);
                             chat.focus = true;
                             ui.close_menu();
                         }
@@ -323,210 +331,237 @@ impl App {
                 );
                 margin += 34.;
             }
-            let materials_at = pos2(x + margin + 9., foot);
-            if glyph(
-                ui,
-                materials_at,
-                "plus",
-                "添加会议材料",
-                !n.materials.is_empty(),
-            ) {
-                do_next = Some(Action::Materials);
-            }
-            margin += 32.;
-            let model = box_at(x + margin, foot - 16., w - margin - 52., 32.);
+            let model_limit = (w - margin - 52.).max(40.);
             let ready = !chat.composing && !self.question.trim().is_empty();
-            let model_name = if let Some(route) = self.config.route("chat") {
-                route.model.as_str()
-            } else if self.config.key.trim().is_empty() {
-                "配置模型"
+            // With no choices, the empty state already leads to setup.
+            let has_choices = (!self.config.key.trim().is_empty()
+                && !self.config.model.trim().is_empty())
+                || self
+                    .config
+                    .routes
+                    .values()
+                    .any(|r| !r.key.trim().is_empty() && !r.model.is_empty())
+                || (!self.invitation.active()
+                    && self
+                        .preferences
+                        .connections()
+                        .iter()
+                        .any(|c| !c.key.trim().is_empty() && !c.models.is_empty()));
+            if !has_choices && std::mem::take(&mut chat.open_models) {
+                do_next = Some(Action::Settings);
+            }
+            if has_choices || !n.chat.is_empty() {
+                let model_name = if let Some(route) = self.config.route("chat") {
+                    route.model.as_str()
+                } else if self.config.key.trim().is_empty() {
+                    "选择模型"
+                } else {
+                    &self.config.model
+                };
+
+                let name_w = ui
+                    .painter()
+                    .layout_no_wrap(model_name.into(), font(12., false), MUTED)
+                    .size()
+                    .x
+                    .min(model_limit - 31.);
+                let model = box_at(
+                    send_at.x - 24. - name_w - 31.,
+                    foot - 15.,
+                    name_w + 31.,
+                    30.,
+                );
+                let model_hit = target(ui, model, "chat-model")
+                    .on_hover_text(format!("{} · 切换模型", model_name));
+                tile(
+                    ui,
+                    model,
+                    14,
+                    if model_hit.hovered() { PALE } else { SUBTLE },
+                    CLEAR,
+                );
+                clipped(
+                    ui,
+                    box_at(model.left() + 9., model.top(), name_w + 2., 30.),
+                    model_name,
+                    12.,
+                    false,
+                    if model_hit.hovered() { ACCENT } else { MUTED },
+                );
+                icon(
+                    ui,
+                    model.right_center() - vec2(11., 0.),
+                    "chevron.down",
+                    12.,
+                    MUTED,
+                );
+                let menu = Id::new("assistant-models");
+                model_hit.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        true,
+                        format!("切换模型 {model_name}"),
+                    )
+                });
+                if std::mem::take(&mut chat.open_models) {
+                    chat.model_filter.clear();
+                    ui.memory_mut(|m| m.open_popup(menu));
+                } else if model_hit.clicked() {
+                    chat.model_filter.clear();
+                    ui.memory_mut(|m| m.toggle_popup(menu));
+                }
+                egui::popup_above_or_below_widget(
+                    ui,
+                    menu,
+                    &model_hit,
+                    egui::AboveOrBelow::Above,
+                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| {
+                        ui.set_width(278.);
+                        ui.spacing_mut().item_spacing = vec2(5., 5.);
+                        let mut choices = Vec::new();
+                        let current = self.config.for_lane("chat");
+                        if !self.invitation.active() {
+                            for source in self
+                                .preferences
+                                .connections()
+                                .iter()
+                                .filter(|s| !s.key.trim().is_empty())
+                            {
+                                for name in &source.models {
+                                    let r = source.route(name);
+                                    if !choices.iter().any(|(_, v)| v == &r) {
+                                        choices.push((source.name.clone(), r));
+                                    }
+                                }
+                            }
+                        }
+                        for lane in ["chat", "minutes", "fast", "slow"] {
+                            let c = self.config.for_lane(lane);
+                            let r = providers::Route {
+                                base: c.base,
+                                key: c.key,
+                                model: c.model,
+                            };
+                            if !r.key.is_empty()
+                                && !r.model.is_empty()
+                                && !choices.iter().any(|(_, v)| v == &r)
+                            {
+                                choices.push((String::new(), r));
+                            }
+                        }
+                        choices.sort_by_key(|(_, r)| {
+                            !(r.base == current.base
+                                && r.key == current.key
+                                && r.model == current.model)
+                        });
+                        if choices.len() > 6 {
+                            ui.add(
+                                TextEdit::singleline(&mut chat.model_filter)
+                                    .hint_text("搜索模型")
+                                    .margin(6.)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
+                        let q = chat.model_filter.trim().to_lowercase();
+                        egui::ScrollArea::vertical()
+                            .max_height(208.)
+                            .show(ui, |ui| {
+                                let mut shown = 0;
+                                for (name, route) in choices {
+                                    let mut text = route.model.clone();
+                                    if !name.is_empty()
+                                        && !text.to_lowercase().starts_with(&name.to_lowercase())
+                                    {
+                                        text.push_str(&format!("   ·   {name}"));
+                                    }
+                                    if !text.to_lowercase().contains(&q) {
+                                        continue;
+                                    }
+                                    shown += 1;
+                                    let on = route.model == current.model
+                                        && route.key == current.key
+                                        && route.base == current.base;
+                                    let (r, hit) = ui.allocate_exact_size(
+                                        vec2(ui.available_width(), 34.),
+                                        egui::Sense::click(),
+                                    );
+                                    hit.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::WidgetType::Button,
+                                            true,
+                                            &text,
+                                        )
+                                    });
+                                    if on || hit.hovered() {
+                                        tile(ui, r, 7, if on { PALE } else { HOVER }, CLEAR);
+                                    }
+                                    clipped(
+                                        ui,
+                                        box_at(r.left() + 9., r.top(), r.width() - 40., 34.),
+                                        &text,
+                                        13.,
+                                        on,
+                                        if on { ACCENT } else { INK },
+                                    );
+                                    if on {
+                                        icon(
+                                            ui,
+                                            r.right_center() - vec2(16., 0.),
+                                            "checkmark",
+                                            14.,
+                                            ACCENT,
+                                        );
+                                    }
+                                    if hit
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(text)
+                                        .clicked()
+                                    {
+                                        if !on {
+                                            do_next = Some(Action::Model(route));
+                                        }
+                                        ui.close_menu();
+                                    }
+                                }
+                                if shown == 0 && !q.is_empty() {
+                                    ui.label(label("没有匹配的模型", 13., false, MUTED));
+                                }
+                            });
+                        ui.separator();
+                        if ui
+                            .link(if self.invitation.active() {
+                                "管理邀请配置"
+                            } else {
+                                "＋ 配置新模型"
+                            })
+                            .clicked()
+                        {
+                            do_next = Some(Action::Settings);
+                            ui.close_menu();
+                        }
+                    },
+                );
+            }
+            let send_rect = Rect::from_center_size(send_at, Vec2::splat(34.));
+            let control = if busy || ready {
+                target(ui, send_rect, "send")
             } else {
-                &self.config.model
+                ui.interact(send_rect, ui.id().with("send"), egui::Sense::hover())
             };
-            let model_hit =
-                target(ui, model, "chat-model").on_hover_text(format!("{} · 切换模型", model_name));
-            let name_w = ui
-                .painter()
-                .layout_no_wrap(model_name.into(), font(12., false), MUTED)
-                .size()
-                .x
-                .min(model.width() - 19.);
-            clipped(
-                ui,
-                box_at(model.right() - name_w - 18., model.top(), name_w + 3., 32.),
-                model_name,
-                12.,
-                false,
-                if model_hit.hovered() { ACCENT } else { MUTED },
-            );
-            icon(
-                ui,
-                model.right_center() - vec2(6., 0.),
-                "chevron.down",
-                12.,
-                MUTED,
-            );
-            let menu = Id::new("assistant-models");
-            model_hit.widget_info(|| {
+            control.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::WidgetType::Button,
-                    true,
-                    format!("切换模型 {model_name}"),
+                    busy || ready,
+                    if busy { "停止回答" } else { "发送" },
                 )
             });
-            if std::mem::take(&mut chat.open_models) {
-                chat.model_filter.clear();
-                ui.memory_mut(|m| m.open_popup(menu));
-            } else if model_hit.clicked() {
-                chat.model_filter.clear();
-                ui.memory_mut(|m| m.toggle_popup(menu));
-            }
-            egui::popup_above_or_below_widget(
-                ui,
-                menu,
-                &model_hit,
-                egui::AboveOrBelow::Above,
-                egui::PopupCloseBehavior::CloseOnClickOutside,
-                |ui| {
-                    ui.set_width(278.);
-                    ui.spacing_mut().item_spacing = vec2(5., 5.);
-                    let mut choices = Vec::new();
-                    let current = self.config.for_lane("chat");
-                    if !self.invitation.active() {
-                        for source in self
-                            .preferences
-                            .connections()
-                            .iter()
-                            .filter(|s| !s.key.trim().is_empty())
-                        {
-                            for name in &source.models {
-                                let r = source.route(name);
-                                if !choices.iter().any(|(_, v)| v == &r) {
-                                    choices.push((source.name.clone(), r));
-                                }
-                            }
-                        }
-                    }
-                    for lane in ["chat", "minutes", "fast", "slow"] {
-                        let c = self.config.for_lane(lane);
-                        let r = providers::Route {
-                            base: c.base,
-                            key: c.key,
-                            model: c.model,
-                        };
-                        if !r.key.is_empty()
-                            && !r.model.is_empty()
-                            && !choices.iter().any(|(_, v)| v == &r)
-                        {
-                            choices.push((String::new(), r));
-                        }
-                    }
-                    choices.sort_by_key(|(_, r)| {
-                        !(r.base == current.base
-                            && r.key == current.key
-                            && r.model == current.model)
-                    });
-                    if choices.len() > 6 {
-                        ui.add(
-                            TextEdit::singleline(&mut chat.model_filter)
-                                .hint_text("搜索模型")
-                                .margin(6.)
-                                .desired_width(f32::INFINITY),
-                        );
-                    }
-                    let q = chat.model_filter.trim().to_lowercase();
-                    egui::ScrollArea::vertical()
-                        .max_height(208.)
-                        .show(ui, |ui| {
-                            let mut shown = 0;
-                            for (name, route) in choices {
-                                let mut text = route.model.clone();
-                                if !name.is_empty()
-                                    && !text.to_lowercase().starts_with(&name.to_lowercase())
-                                {
-                                    text.push_str(&format!("   ·   {name}"));
-                                }
-                                if !text.to_lowercase().contains(&q) {
-                                    continue;
-                                }
-                                shown += 1;
-                                let on = route.model == current.model
-                                    && route.key == current.key
-                                    && route.base == current.base;
-                                let (r, hit) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 34.),
-                                    egui::Sense::click(),
-                                );
-                                hit.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &text)
-                                });
-                                if on || hit.hovered() {
-                                    tile(ui, r, 7, if on { PALE } else { HOVER }, CLEAR);
-                                }
-                                clipped(
-                                    ui,
-                                    box_at(r.left() + 9., r.top(), r.width() - 40., 34.),
-                                    &text,
-                                    13.,
-                                    on,
-                                    if on { ACCENT } else { INK },
-                                );
-                                if on {
-                                    icon(
-                                        ui,
-                                        r.right_center() - vec2(16., 0.),
-                                        "checkmark",
-                                        14.,
-                                        ACCENT,
-                                    );
-                                }
-                                if hit
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(text)
-                                    .clicked()
-                                {
-                                    if !on {
-                                        do_next = Some(Action::Model(route));
-                                    }
-                                    ui.close_menu();
-                                }
-                            }
-                            if shown == 0 {
-                                ui.label(label(
-                                    if q.is_empty() {
-                                        "尚未配置模型"
-                                    } else {
-                                        "没有匹配的模型"
-                                    },
-                                    13.,
-                                    false,
-                                    MUTED,
-                                ));
-                            }
-                        });
-                    ui.separator();
-                    if ui
-                        .link(if self.invitation.active() {
-                            "管理邀请配置"
-                        } else {
-                            "＋ 配置新模型"
-                        })
-                        .clicked()
-                    {
-                        do_next = Some(Action::Settings);
-                        ui.close_menu();
-                    }
-                },
-            );
-            let control = target(
-                ui,
-                Rect::from_center_size(send_at, Vec2::splat(34.)),
-                "send",
-            )
-            .on_hover_text(if busy {
+            let control = control.on_hover_text(if busy {
                 "停止回答"
-            } else {
+            } else if ready {
                 "发送 ↵   换行 ⇧↵"
+            } else {
+                "输入问题后发送"
             });
             ui.painter().circle_filled(
                 send_at,
@@ -559,41 +594,36 @@ impl App {
             }
             bottom = input.top() - 13.;
             if !n.materials.is_empty() {
-                let warning = materials::warning(&self.config.for_lane("chat"), &n.materials);
-                let title = if warning.is_some() {
-                    "模型不支持部分材料 · 切换模型".to_string()
-                } else {
-                    format!(
-                        "本场材料  {}  ·  {}",
-                        n.materials.len(),
-                        n.materials[0].name
-                    )
-                };
-                let bar = box_at(x + 4., bottom - 22., w - 8., 22.);
-                clipped(
-                    ui,
-                    bar,
-                    &title,
-                    12.,
-                    true,
-                    if warning.is_some() {
-                        Color32::from_rgb(155, 82, 0)
-                    } else {
-                        ACCENT
-                    },
-                );
-                let blocked = warning.is_some();
-                if target(ui, bar, "attached")
-                    .on_hover_text(warning.unwrap_or("管理会议材料".into()))
-                    .clicked()
-                {
-                    if blocked {
-                        chat.open_models = true;
-                    } else {
-                        do_next = Some(Action::Materials);
+                let config = self.config.for_lane("chat");
+                if let Some(warning) = materials::warning(&config, &n.materials) {
+                    let key = (
+                        config.model.clone(),
+                        n.materials.iter().map(|f| f.digest.clone()).collect(),
+                    );
+                    if chat.hidden_material_warning.as_ref() != Some(&key) {
+                        let bar = box_at(x + 4., bottom - 30., w - 38., 28.);
+                        clipped(ui, bar, "部分材料无法读取，切换模型", 12.5, true, ACCENT);
+                        let select = target(ui, bar, "attached");
+                        select.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "切换模型")
+                        });
+                        if select.on_hover_text(warning).clicked() {
+                            chat.open_models = true;
+                        }
+                        if glyph(
+                            ui,
+                            pos2(x + w - 15., bar.center().y),
+                            "xmark",
+                            "关闭材料提示",
+                            false,
+                        ) {
+                            chat.hidden_material_warning = Some(key);
+                        }
+                        bottom -= 34.;
                     }
+                } else {
+                    chat.hidden_material_warning = None;
                 }
-                bottom -= 28.;
             }
         }
         if chat.picker {
@@ -686,16 +716,36 @@ impl App {
                 }
                 let history = &n.chat[from..completion::end(n, from)];
                 if history.is_empty() && !busy && chat.error.is_none() {
-                    if let Some(q) = welcome(ui, conversation.height(), n.active) {
-                        if self.question.is_empty() && chat.quote.is_none() {
-                            do_next = Some(Action::Send(q.into()));
-                        } else if self.question.is_empty() {
+                    let h = conversation.height();
+                    if providers::endpoint(&self.config.for_lane("chat")).is_err() {
+                        let caption = if self.invitation.active() {
+                            "查看邀请码"
+                        } else {
+                            "配置模型"
+                        };
+                        if assistant_start(ui, h, "让助手帮你梳理会议", caption) {
+                            do_next = Some(Action::Settings);
+                        }
+                    } else if !n.active
+                        && n.lines.is_empty()
+                        && n.points.is_empty()
+                        && n.materials.is_empty()
+                    {
+                        if assistant_start(ui, h, "这场会议还没有转写", "添加会议材料")
+                        {
+                            do_next = Some(Action::Materials);
+                        }
+                    } else if self.question.trim().is_empty() {
+                        if let Some(q) = welcome(ui, h, n.active, chat.quote.is_some()) {
                             self.question = q.into();
                             chat.focus = true;
-                        } else {
-                            self.question.push_str(q);
-                            chat.focus = true;
                         }
+                    } else if h > 160. {
+                        let (area, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), h - 12.),
+                            egui::Sense::hover(),
+                        );
+                        Art::Chat.draw(ui, area.center(), 67.);
                     }
                 }
                 for (i, pair) in history.chunks(2).enumerate() {
@@ -749,10 +799,7 @@ impl App {
                     bubble(ui, &v.question);
                     if v.answer.is_empty() || v.hide_json && v.answer.trim_start().starts_with('{')
                     {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(15.).color(ACCENT));
-                            ui.label(label("正在查阅本场发言…", 13.5, false, MUTED));
-                        });
+                        loading(ui, "正在查阅本场发言");
                     } else {
                         ui.push_id("streaming-reply", |ui| {
                             answer(ui, &v.answer, n, &mut do_next, &mut self.ui_state.excerpt)
@@ -760,25 +807,57 @@ impl App {
                     }
                 }
                 if let Some((q, error)) = &chat.error {
-                    bubble(ui, q);
-                    ui.label(label(error, 13.5, false, MUTED));
-                    ui.horizontal(|ui| {
-                        if providers::endpoint(&self.config.for_lane("chat")).is_err() {
-                            if ui.button("配置模型").clicked() {
+                    let missing = providers::endpoint(&self.config.for_lane("chat")).is_err();
+                    let stopped = error == "已停止回答";
+                    let unsent = q == self.question.trim()
+                        || (!self.question.trim().is_empty()
+                            && q.ends_with(&format!("\n\n{}", self.question.trim())));
+                    if !unsent {
+                        bubble(ui, q);
+                    }
+                    let short = if missing {
+                        "选好模型就可以发出这条问题"
+                    } else if error == "请在「模型与服务」中配置会议助手。" {
+                        "模型已就绪"
+                    } else if error.chars().count() > 52 {
+                        "回答未完成"
+                    } else {
+                        error
+                    };
+                    let close = inline_message(ui, short, MUTED);
+                    ui.horizontal_wrapped(|ui| {
+                        if missing {
+                            if ui.link("配置模型").clicked() {
                                 do_next = Some(Action::Settings);
                             }
-                        } else if ui.button("重新发送").clicked() {
+                        } else if ui
+                            .link(if stopped {
+                                "再问一次"
+                            } else {
+                                "重新发送"
+                            })
+                            .clicked()
+                        {
                             do_next = Some(Action::Send(q.clone()));
                         }
-                        if error != "已停止回答" && ui.link("查看详情").clicked() {
+                        if !missing
+                            && !stopped
+                            && short != error
+                            && short != "模型已就绪"
+                            && ui.link("查看详情").clicked()
+                        {
                             do_next = Some(Action::Error(error.clone()));
                         }
-                        if ui.button("编辑问题").clicked() {
+                        if !unsent && self.question.is_empty() && ui.link("编辑问题").clicked()
+                        {
                             self.question = q.clone();
                             chat.focus = true;
                             chat.quote = None;
                         }
                     });
+                    if close {
+                        chat.error = None;
+                    }
                 }
                 if chat.bottom {
                     ui.scroll_to_cursor(Some(Align::BOTTOM));
@@ -820,16 +899,7 @@ impl App {
                 Action::Error(e) => self.dialog(Dialog::Notice, format!("会议助手 · {e}")),
                 Action::Materials => self.dialog(Dialog::Materials, String::new()),
                 Action::Settings => {
-                    self.ui_state.services.reset_editor();
-                    self.ui_state.services.pane = if self.invitation.active() {
-                        settings::Pane::Invite
-                    } else {
-                        settings::Pane::Providers
-                    };
-                    self.ui_state.settings = 1;
-                    self.ui_state.meeting_settings = true;
-                    self.player = None;
-                    self.ui_state.excerpt = None;
+                    self.model_settings(settings::Pane::Providers);
                 }
                 Action::Model(route) => {
                     self.config.routes.insert("chat".into(), route);
@@ -875,7 +945,28 @@ fn prompts(live: bool) -> [(&'static str, &'static str); 3] {
     }
 }
 
-fn welcome(ui: &mut Ui, h: f32, live: bool) -> Option<&'static str> {
+fn assistant_start(ui: &mut Ui, h: f32, title: &str, action: &str) -> bool {
+    let art = h > 184.;
+    ui.add_space(((h - if art { 156. } else { 76. }) * 0.42).max(0.));
+    ui.vertical_centered(|ui| {
+        if art {
+            let (r, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 64.), egui::Sense::hover());
+            Art::Chat.draw(ui, r.center(), 76.);
+        }
+        ui.label(label(title, 15., true, INK));
+        ui.add(
+            Button::new(label(action, 14., true, ACCENT))
+                .fill(PALE)
+                .min_size(vec2(126., 35.))
+                .corner_radius(10),
+        )
+        .clicked()
+    })
+    .inner
+}
+
+fn welcome(ui: &mut Ui, h: f32, live: bool, quoted: bool) -> Option<&'static str> {
     let mut selected = None;
     let row_h = if h < 225. { 32. } else { 40. };
     let art_h = if h > 290. {
@@ -898,7 +989,9 @@ fn welcome(ui: &mut Ui, h: f32, live: bool) -> Option<&'static str> {
     center(
         ui,
         heading.center(),
-        if live {
+        if quoted {
+            "想了解这段话的哪一点？"
+        } else if live {
             "想跟上哪段讨论？"
         } else {
             "想回顾哪部分？"
@@ -908,15 +1001,37 @@ fn welcome(ui: &mut Ui, h: f32, live: bool) -> Option<&'static str> {
         INK,
     );
     ui.add_space(4.);
-    for ((title, q), symbol) in
+    let choices = if quoted {
+        [
+            ("解释一下这段话", "结合上下文，解释一下这段话的意思。"),
+            (
+                "前后还提到了什么？",
+                "简述这段话前后的讨论，标出可以回听的原话。",
+            ),
+            (
+                "后来有结论吗？",
+                "这段话提到的事情后来有结论吗？请给出依据。",
+            ),
+        ]
+    } else {
         prompts(live)
+    };
+    for ((title, q), symbol) in
+        choices
             .into_iter()
             .zip(["list.bullet", "person.2", "bubble.left.and.bubble.right"])
     {
         let (row, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
         let hit = target(ui, row, ("suggest", symbol));
-        tile(ui, row, 7, if hit.hovered() { PALE } else { CLEAR }, CLEAR);
+        hit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+        tile(
+            ui,
+            row,
+            10,
+            if hit.hovered() { PALE } else { WHITE },
+            if hit.hovered() { TINT } else { LINE },
+        );
         icon(ui, row.left_center() + vec2(22., 0.), symbol, 15., ACCENT);
         left(
             ui,
