@@ -105,20 +105,18 @@ pub fn decoder_until(
     open(&decoded)
 }
 
-pub fn upload_file(pcm: &std::path::Path) -> std::path::PathBuf {
-    pcm.with_extension("m4a")
-}
-pub fn prepare_upload(pcm: &std::path::Path, dest: &std::path::Path) -> Result<()> {
+pub fn prepare_upload(pcm: &std::path::Path) -> Result<std::path::PathBuf> {
+    let dest = pcm.with_extension("m4a");
     let ok = run_converter(
         std::process::Command::new("/usr/bin/afconvert")
             .args(["-f", "m4af", "-d", "aac@16000", "-b", "48000"])
             .arg(pcm)
-            .arg(dest),
+            .arg(&dest),
         &std::sync::atomic::AtomicBool::new(false),
     )?;
     ensure!(
         ok && dest.metadata()?.len() > 0,
         "无法生成导入录音，请检查磁盘空间"
     );
-    Ok(())
+    Ok(dest)
 }

@@ -27,11 +27,41 @@ impl Drop for Share {
         self.stop.store(true, Ordering::Release)
     }
 }
+fn is_direct_lan_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !v4.is_unspecified()
+                && !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_multicast()
+                && !v4.is_broadcast()
+                && !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                && !(o[0] == 100 && (o[1] & 0xC0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => !v6.is_unspecified() && !v6.is_loopback(),
+    }
+}
+
+fn local_ip() -> Result<std::net::IpAddr> {
+    let probed = UdpSocket::bind("0.0.0.0:0")
+        .and_then(|probe| {
+            probe.connect("192.0.2.1:9")?;
+            Ok(probe.local_addr()?.ip())
+        })
+        .ok();
+    if let Some(ip) = probed.filter(|ip| is_direct_lan_ip(*ip)) {
+        return Ok(ip);
+    }
+    if let Some(ip) = crate::platform::lan_ipv4() {
+        return Ok(std::net::IpAddr::V4(ip));
+    }
+    probed.ok_or_else(|| anyhow!("无法获取局域网地址"))
+}
+
 impl Share {
     pub fn start(n: &Note, audio: bool) -> Result<Self> {
-        let probe = UdpSocket::bind("0.0.0.0:0")?;
-        probe.connect("192.0.2.1:9")?;
-        let listener = TcpListener::bind((probe.local_addr()?.ip(), 0))?;
+        let listener = TcpListener::bind((local_ip()?, 0))?;
         listener.set_nonblocking(true)?;
         let mut secret = [0u8; 32];
         OsRng.fill_bytes(&mut secret);
@@ -139,4 +169,25 @@ fn serve(
         .map_err(|_| anyhow!("发送失败"))?;
     ensure!(!stop.load(Ordering::Acquire), "共享已关闭");
     send(c, &[nonce.as_slice(), encrypted.as_slice()].concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn direct_lan_filter_rejects_virtual_tun_and_link_local() {
+        assert!(!is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1))));
+        assert!(!is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(
+            198, 19, 255, 1
+        ))));
+        assert!(!is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1))));
+        assert!(!is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 1, 1))));
+        assert!(!is_direct_lan_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(
+            192, 168, 0, 108
+        ))));
+        assert!(is_direct_lan_ip(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))));
+    }
 }

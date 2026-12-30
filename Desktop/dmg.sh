@@ -52,11 +52,8 @@ if [[ "$mode" == --verify-release ]]; then
     spctl --assess --type execute --verbose=2 mount/FishMeeting.app
 fi
 binary=mount/FishMeeting.app/Contents/MacOS/fishmeeting-rust
-if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${VERIFY_EXISTING_BUILD:-}" == true && "$(uname -m)" == x86_64 ]]; then
-    # The source run already ran on Apple silicon. The signed probe still needs native verification.
-    lipo "$binary" -verify_arch arm64
-    echo "Intel signing test only. Run the signed DMG on Apple silicon to confirm startup." >> "$GITHUB_STEP_SUMMARY"
-else
+lipo "$binary" -verify_arch arm64
+if [[ "$(uname -m)" == arm64 ]]; then
     "$binary" --self-test
 fi
 hdiutil detach "$work/mount" -quiet

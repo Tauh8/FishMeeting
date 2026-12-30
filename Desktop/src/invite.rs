@@ -15,7 +15,7 @@ mod seal;
 mod tests;
 
 const BUNDLE: &str = include_str!("invite/profile.fm");
-const INVALID: &str = "邀请码不匹配，请检查是否复制完整，或选择对应的邀请文件。";
+const INVALID: &str = "邀请码不太对，请检查是否复制完整，或核对邀请文件哦。";
 
 // This allowlist deliberately excludes names, reminders, prompts, projects,
 // screenshot consent, dictionary, unselected accounts and personal preferences.
@@ -140,10 +140,7 @@ impl Invitation {
 
     fn submit(&mut self, c: &mut Config) -> Result<()> {
         let text = self.selected.as_ref().unwrap_or(&self.bundle).clone();
-        ensure!(
-            !text.is_empty(),
-            "请先选择与邀请码一起收到的 profile.fm 文件"
-        );
+        ensure!(!text.is_empty(), "请先选择与邀请码一起收到的邀请文件");
         let path = Self::file();
         if self.selected.is_some() {
             // Reject a mismatched file before touching a previously usable profile.
@@ -180,7 +177,7 @@ impl Invitation {
         let bundle = match Self::installed_bundle() {
             Ok(v) => v,
             Err(_) => {
-                state.error = "无法读取邀请文件，请重新选择 profile.fm。".into();
+                state.error = "无法读取这份邀请文件，请重新选择试试。".into();
                 return state;
             }
         };

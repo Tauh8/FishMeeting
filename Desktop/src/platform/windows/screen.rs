@@ -5,12 +5,32 @@ use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessagin
 extern "system" {
     fn PrintWindow(window: HWND, dc: HDC, flags: u32) -> i32;
 }
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmGetWindowAttribute(
+        hwnd: HWND,
+        attribute: u32,
+        value: *mut std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+unsafe fn is_cloaked(w: HWND) -> bool {
+    const DWMWA_CLOAKED: u32 = 14;
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(
+        w,
+        DWMWA_CLOAKED,
+        (&mut cloaked as *mut u32).cast(),
+        std::mem::size_of::<u32>() as u32,
+    ) == 0
+        && cloaked != 0
+}
 pub fn windows() -> Vec<Window> {
     unsafe extern "system" fn visit(w: HWND, ctx: LPARAM) -> i32 {
         let mut buf = [0u16; 512];
         let mut pid = 0;
         GetWindowThreadProcessId(w, &mut pid);
-        if pid != std::process::id() && IsWindowVisible(w) != 0 {
+        if pid != std::process::id() && IsWindowVisible(w) != 0 && !is_cloaked(w) {
             let length = GetWindowTextW(w, buf.as_mut_ptr(), 512);
             if length > 0 {
                 let out = &mut *(ctx as *mut Vec<Window>);
@@ -53,6 +73,7 @@ pub fn capture(w: &Window) -> Option<RgbImage> {
         if pid != w.pid
             || IsWindowVisible(h) == 0
             || IsIconic(h) != 0
+            || is_cloaked(h)
             || GetClientRect(h, &mut r) == 0
         {
             return None;

@@ -177,16 +177,63 @@ pub(crate) fn version(v: &str) -> Option<[u32; 3]> {
     let numbers = [next()?, next()?, next()?];
     pieces.next().is_none().then_some(numbers)
 }
+const REPO: &str = "https://github.com/Tauh8/FishMeeting";
+const REQUIRED_ASSETS: [&str; 2] = ["windows-x64.zip", "arm64.dmg"];
+
 pub(crate) fn latest() -> anyhow::Result<String> {
-    let response: serde_json::Value = reqwest::blocking::Client::builder()
+    let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("FishMeeting/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(12))
-        .build()?
+        .build()?;
+    if let Ok(resp) = client
         .get("https://api.github.com/repos/Tauh8/FishMeeting/releases/latest")
+        .send()
+        .and_then(|r| r.error_for_status())
+    {
+        if let Ok(json) = resp.json::<serde_json::Value>() {
+            return release_version(&json);
+        }
+    }
+    latest_from_web(&client)
+}
+fn tag_from_release_url(location: &str) -> anyhow::Result<String> {
+    let tag = location
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('/')
+        .next()
+        .and_then(|v| v.strip_prefix("desktop-v"))
+        .filter(|v| version(v).is_some())
+        .ok_or_else(|| anyhow::anyhow!("发布版本无效"))?;
+    Ok(tag.to_owned())
+}
+fn verify_assets_html(tag: &str, html: &str) -> anyhow::Result<String> {
+    for suffix in REQUIRED_ASSETS {
+        let file = format!("FishMeeting-{tag}-{suffix}");
+        anyhow::ensure!(html.contains(&file), "缺少 {file}");
+    }
+    Ok(tag.to_owned())
+}
+fn latest_from_web(client: &reqwest::blocking::Client) -> anyhow::Result<String> {
+    let no_redirect = reqwest::blocking::Client::builder()
+        .user_agent(concat!("FishMeeting/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()?;
+    let head = no_redirect.get(format!("{REPO}/releases/latest")).send()?;
+    let location = head
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| anyhow::anyhow!("缺少最新发布跳转地址"))?;
+    let tag = tag_from_release_url(location)?;
+    let html = client
+        .get(format!("{REPO}/releases/expanded_assets/desktop-v{tag}"))
         .send()?
         .error_for_status()?
-        .json()?;
-    release_version(&response)
+        .text()?;
+    verify_assets_html(&tag, &html)
 }
 fn release_version(response: &serde_json::Value) -> anyhow::Result<String> {
     let tag = response["tag_name"]
@@ -194,7 +241,7 @@ fn release_version(response: &serde_json::Value) -> anyhow::Result<String> {
         .and_then(|v| v.strip_prefix("desktop-v"))
         .filter(|v| version(v).is_some())
         .ok_or_else(|| anyhow::anyhow!("发布版本无效"))?;
-    for suffix in ["windows-x64.zip", "arm64.dmg"] {
+    for suffix in REQUIRED_ASSETS {
         let file = format!("FishMeeting-{tag}-{suffix}");
         anyhow::ensure!(
             response["assets"]
@@ -224,6 +271,30 @@ mod tests {
         assert_eq!(release_version(&v).unwrap(), "1.25.0");
         v["tag_name"] = "desktop-v1.25.1".into();
         assert!(release_version(&v).is_err());
+    }
+
+    #[test]
+    fn web_fallback_validates_redirect_tag_and_assets() {
+        assert_eq!(
+            tag_from_release_url(
+                "https://github.com/Tauh8/FishMeeting/releases/tag/desktop-v1.27.0"
+            )
+            .unwrap(),
+            "1.27.0"
+        );
+        assert!(
+            tag_from_release_url("https://github.com/Tauh8/FishMeeting/releases/tag/v1.27.0")
+                .is_err()
+        );
+        assert_eq!(
+            verify_assets_html(
+                "1.27.0",
+                "FishMeeting-1.27.0-windows-x64.zip FishMeeting-1.27.0-arm64.dmg"
+            )
+            .unwrap(),
+            "1.27.0"
+        );
+        assert!(verify_assets_html("1.27.0", "FishMeeting-1.27.0-windows-x64.zip").is_err());
     }
 
     use super::*;

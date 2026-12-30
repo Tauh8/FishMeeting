@@ -131,7 +131,6 @@ mod tests {
         let folder = std::env::temp_dir().join(crate::model::id());
         std::fs::create_dir(&folder).unwrap();
         let wav = folder.join("tone.wav");
-        let path = folder.join("system.m4a");
         let mut signal = hound::WavWriter::create(
             &wav,
             hound::WavSpec {
@@ -151,7 +150,7 @@ mod tests {
             signal.write_sample(y).unwrap();
         }
         signal.finalize().unwrap();
-        crate::platform::codec::prepare_upload(&wav, &path).unwrap();
+        let path = crate::platform::codec::prepare_upload(&wav).unwrap();
         let stop = AtomicBool::new(false);
         let sample = |t| read(&path, t, Duration::from_millis(250), &stop);
         let early = sample(0.3).unwrap().collect::<Vec<_>>();

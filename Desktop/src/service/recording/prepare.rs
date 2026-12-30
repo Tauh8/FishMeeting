@@ -9,23 +9,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Recording(PathBuf);
+pub(super) struct Recording {
+    dir: PathBuf,
+    upload: PathBuf,
+}
 impl Drop for Recording {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 impl Recording {
     fn private() -> Result<Self> {
         let dir = std::env::temp_dir().join(format!("fishmeeting-{}", id()));
         crate::platform::private_dir().create(&dir)?;
-        Ok(Self(dir))
+        let upload = dir.join("source.wav");
+        Ok(Self { dir, upload })
     }
     fn pcm(&self) -> PathBuf {
-        self.0.join("source.wav")
+        self.dir.join("source.wav")
     }
     fn copy(&self) -> PathBuf {
-        crate::platform::codec::upload_file(&self.pcm())
+        self.upload.clone()
     }
     pub(super) fn new(path: &Path, streaming: bool) -> Result<Self> {
         let source = path.canonicalize()?;
@@ -33,7 +37,7 @@ impl Recording {
             source.is_file() && source.metadata()?.len() > 0,
             "录音文件不可用"
         );
-        let work = Self::private()?;
+        let mut work = Self::private()?;
         let decoder =
             crate::audio::decoder(&source).context("无法读取音轨，请选择可播放的本机录音或视频")?;
         let duration = decoder.total_duration().map(|d| d.as_secs_f64());
@@ -62,7 +66,7 @@ impl Recording {
         if streaming {
             return Ok(work);
         }
-        crate::platform::codec::prepare_upload(&work.pcm(), &work.copy())?;
+        work.upload = crate::platform::codec::prepare_upload(&work.pcm())?;
         Ok(work)
     }
     pub(super) fn transcribe(&self, c: &Config, project: &str) -> Result<Vec<Line>> {
@@ -119,7 +123,7 @@ mod tests {
     #[test]
     fn right_channel_only_survives_downmix_and_staged_publish() {
         let stage = Recording::private().unwrap();
-        let input = stage.0.join("stereo.wav");
+        let input = stage.dir.join("stereo.wav");
         let mut w = hound::WavWriter::create(
             &input,
             hound::WavSpec {
@@ -139,7 +143,7 @@ mod tests {
         let work = Recording::new(&input, false).unwrap();
         let upload = crate::audio::decoder(&work.copy()).unwrap();
         assert!(upload.into_iter().any(|s| s > 3000));
-        let tmp = work.0.clone();
+        let tmp = work.dir.clone();
         let mut reader = hound::WavReader::open(work.pcm()).unwrap();
         assert_eq!(reader.spec().channels, 1);
         assert_eq!(reader.spec().sample_rate, 16000);

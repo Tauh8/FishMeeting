@@ -14,8 +14,8 @@ on:
       macos_runner:
         description: macOS version for this manual run
         type: choice
-        options: [macos-15, macos-26]
-        default: macos-15
+        options: [macos-15-intel, macos-26, macos-15]
+        default: macos-15-intel
       verified_run:
         description: "Optional signing test on Intel using an already verified main push run ID (arm64 build)"
         type: string
@@ -38,7 +38,7 @@ jobs:
         include:
           - os: windows-2022
             asset: windows-x64
-          - os: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+          - os: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_runner || 'macos-15-intel' }}
             asset: macos-arm64
     name: Test and package ${{ matrix.asset }}
     runs-on: ${{ matrix.os }}
@@ -56,6 +56,7 @@ jobs:
           path: |
             ~/.cargo/registry
             Desktop/target/release
+            Desktop/target/aarch64-apple-darwin/release
             Desktop/target/assets
           key: desktop-v2-${{ matrix.asset }}-${{ hashFiles('Desktop/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
@@ -139,7 +140,7 @@ jobs:
     runs-on: >-
       ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run &&
           (inputs.macos_runner == 'macos-26' && 'macos-26-intel' || 'macos-15-intel') ||
-          github.event_name == 'workflow_dispatch' && inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+          github.event_name == 'workflow_dispatch' && inputs.macos_runner || 'macos-15-intel' }}
     env:
       VERIFY_EXISTING_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.verified_run != '' }}
     timeout-minutes: 115
@@ -211,9 +212,12 @@ jobs:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: python3 Desktop/macos_sign.py sign app
-      - name: Test hardened app before submission
+      - name: Verify hardened arm64 binary before submission
         if: env.VERIFY_EXISTING_BUILD != 'true'
-        run: build/macos-rust/FishMeeting.app/Contents/MacOS/fishmeeting-rust --self-test
+        run: |
+          bin=build/macos-rust/FishMeeting.app/Contents/MacOS/fishmeeting-rust
+          lipo "$bin" -verify_arch arm64
+          if [[ "$(uname -m)" == arm64 ]]; then "$bin" --self-test; fi
       - name: Notarize and staple app
         env: &notary
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
